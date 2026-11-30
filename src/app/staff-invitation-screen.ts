@@ -19,7 +19,7 @@ export interface StaffInvitationUiPort {
 }
 
 /** 未確認の本人へ公演情報を出さず、受諾後にこの端末の申請だけを案内する。 */
-export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: string) {
+export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: string, openTestVerificationLink?: () => Promise<void>) {
   const root = el('section', 'stack staff-invitation-screen');
   const panel = el('section', 'panel stack');
   let identity: HumanIdentity | null = null;
@@ -122,6 +122,7 @@ export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: 
   const authentication = createAuthenticationScreen(port.authentication, false, {
     register: (email, password) => port.register(email, password),
     onIdentity: identityChanged,
+    openTestVerificationLink,
   });
   root.append(el('h1', '', '公演スタッフの招待'), authentication.element, panel);
   render();

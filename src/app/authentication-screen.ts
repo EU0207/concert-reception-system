@@ -19,6 +19,7 @@ export interface AuthenticationUiPort {
 interface InvitationAuthentication {
   register(email: string, password: string): Promise<void>;
   onIdentity(identity: HumanIdentity | null): void;
+  openTestVerificationLink?: (() => Promise<void>) | undefined;
 }
 
 /** 資格情報を表示・保存せず、利用者が対処できる認証エラーだけを返す。 */
@@ -45,6 +46,7 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
   const root = el('section', 'panel authentication-screen');
   let identity: HumanIdentity | null = null, initialized = false, busy = false, disposed = false, version = 0;
   let email = '', password = '', reauth = false, error = '', notice = '';
+  let verificationSentFor: string | undefined;
   let inputError: { field: 'email' | 'password'; reason: string } | undefined;
 
   /** メールとパスワードをDOMの値として入力し、HTML属性や保存先へ書き出さない。 */
@@ -135,7 +137,7 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
     const actions = el('div', 'authentication-actions');
     if (!identity) {
       const google = button('Googleでログイン', () => { void act(() => port.google()); });
-      if (invitation) root.append(el('p', '', '招待されたメールアドレスを入力してください。'));
+      if (invitation) root.append(el('p', '', '招待されたメールアドレスで、初めて使う場合は「初回登録」、登録済みの場合は「メールでログイン」を選んでください。'));
       else root.append(el('p', '', '管理者・代理管理者はGoogle、公演限定スタッフはメールとパスワードでログインします。'), google);
       const form = el('form', 'authentication-form');
       form.noValidate = true;
@@ -165,9 +167,20 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
     } else {
       root.append(el('p', 'pill', identity.emailVerified ? (preview ? '見本：本人認証後の表示' : '本人認証済み') : 'メール確認が必要です'));
       if (!identity.emailVerified) {
-        root.append(el('p', '', '確認メールのリンクを開いた後、「確認状況を更新」を押してください。'));
-        actions.append(button(invitation ? '確認メールを送信' : '確認メールを再送', () => { void act(() => port.verification(), '確認メールを送信しました。'); }, 'button secondary'),
-          button('確認状況を更新', () => { void act(() => port.refresh()); }, 'button secondary'));
+        const openTestLink = invitation?.openTestVerificationLink;
+        const uid = identity.uid;
+        root.append(el('p', '', openTestLink
+          ? '「確認メールを送信」を押すと、ここにテスト用の確認リンクを開くボタンが表示されます。'
+          : '確認メールのリンクを開いた後、「確認状況を更新」を押してください。'));
+        actions.append(button(invitation ? '確認メールを送信' : '確認メールを再送', () => {
+          void act(async () => { await port.verification(); verificationSentFor = uid; }, '確認メールを送信しました。');
+        }, 'button secondary'));
+        if (openTestLink && verificationSentFor === uid) {
+          actions.append(button('テスト用の確認リンクを開く', () => {
+            void act(async () => { await openTestLink(); await port.refresh(); }, 'メールアドレスを確認しました。');
+          }));
+        }
+        actions.append(button('確認状況を更新', () => { void act(() => port.refresh()); }, 'button secondary'));
       } else if (!invitation) {
         root.append(el('p', '', '公演の権限と端末準備は未確認です。本人認証だけでは業務操作を開始できません。'));
         if (reauth) {

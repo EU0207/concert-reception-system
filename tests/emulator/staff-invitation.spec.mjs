@@ -20,10 +20,10 @@ async function openInvitation(page, scope, token) {
 }
 
 /** 招待URLから、公開情報を表示せずに受諾画面をローカル試験用の入口へ接続する。 */
-async function mountInvitation(page, url, settings) {
+async function mountInvitation(page, url, settings, showTestLink = false) {
   await page.goto(url);
   await page.waitForFunction(() => window.deviceFixtureReady === true);
-  await page.evaluate(async (settings) => {
+  await page.evaluate(async ({ settings, showTestLink }) => {
     const { takeStaffInvitationToken } = await import('/src/app/staff-invitation-url.ts');
     const { createFirebasePrincipals } = await import('/src/adapters/firebase/principals.ts');
     const { createStaffInvitationUiPort } = await import('/src/adapters/firebase/staff-invitation-ui-port.ts');
@@ -31,10 +31,10 @@ async function mountInvitation(page, url, settings) {
     const token = takeStaffInvitationToken(new URL(location.href), () => history.replaceState(null, '', '#/staff-invitation'));
     const principals = createFirebasePrincipals(settings, 9291);
     const port = createStaffInvitationUiPort(principals, settings.environmentId, { emulatorDatabasePort: 9100 });
-    const screen = createStaffInvitationScreen(port, token);
+    const screen = createStaffInvitationScreen(port, token, showTestLink ? window.openFixtureVerificationLink : undefined);
     document.body.replaceChildren(screen.element);
     window.invitedHumanAuth = principals.humanAuth;
-  }, settings);
+  }, { settings, showTestLink });
 }
 
 /** 送信された確認メールの代わりに、利用者が押す検証コードをローカルAuthへ適用する。 */
@@ -199,8 +199,11 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
     }, email);
     const url = staffInvitationUrl('http://127.0.0.1:4181/tests/emulator/device-management-fixture.html', invitation.token);
     expect(new URL(url).search).toBe('');
-    await mountInvitation(incoming, url, fixture.settings);
+    await incoming.exposeFunction('openFixtureVerificationLink', () => verifyEmail(fixture.settings.firebase.projectId, email));
+    await mountInvitation(incoming, url, fixture.settings, true);
     await expect(incoming.getByRole('heading', { name: '公演スタッフの招待' })).toBeVisible();
+    const testLink = incoming.getByRole('button', { name: 'テスト用の確認リンクを開く' });
+    await expect(testLink).toHaveCount(0);
     expect(new URL(incoming.url()).hash).toBe('#/staff-invitation');
     await expect(incoming.getByRole('button', { name: '招待を受諾する' })).toHaveCount(0);
     expect(dbConnections).toHaveLength(0);
@@ -209,8 +212,10 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
     await incoming.getByLabel('パスワード', { exact: true }).fill('Fictional123');
     await incoming.getByRole('button', { name: '初回登録' }).click();
     await expect(incoming.getByText('メール確認が必要です', { exact: true })).toBeVisible();
+    await expect(testLink).toHaveCount(0);
     await incoming.getByRole('button', { name: '確認メールを送信' }).click();
     await expect(incoming.getByRole('status')).toContainText('確認メールを送信しました');
+    await expect(testLink).toBeVisible();
     expect(dbConnections).toHaveLength(0);
     await expect(incoming.getByRole('button', { name: '招待を受諾する' })).toHaveCount(0);
 
