@@ -55,7 +55,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
   function showLink(token: string) {
     const body = el('div', 'stack');
     const url = staffInvitationUrl(publicUrl, token);
-    const label = el('label', 'seat-field', '招待URL');
+    const label = el('label', 'seat-field staff-invitation-link', '招待URL');
     const value = el('input');
     value.readOnly = true; value.value = url; label.append(value);
     const copyResult = el('p', 'muted');
