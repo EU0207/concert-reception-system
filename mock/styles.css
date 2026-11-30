@@ -20,9 +20,15 @@ button:disabled {
   cursor:not-allowed;
   opacity:.5
 }
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {
+button:focus-visible,
+input:is([type='button'], [type='submit'], [type='reset'], [type='image'], [type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color']):focus-visible {
   outline:3px solid #087e75;
   outline-offset:2px
+}
+/* 製品と同じく、入力欄のフォーカスは境界の内側に収める。 */
+:where(input:not([type='button'], [type='submit'], [type='reset'], [type='image'], [type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color']), select, textarea):focus-visible {
+  outline:2px solid #5e6b68;
+  outline-offset:-2px
 }
 h1,h2,h3,p {
   margin-top:0

@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { person, principals, setup } from './management-fixture.mjs';
 import { staffInvitationUrl } from '../../src/app/staff-invitation-url.ts';
+import { expectInsetFieldFocus } from '../fixtures/form-focus.mjs';
 
 /** 試験用の公演台帳から、受諾後の役割と端末状態を照合する。 */
 async function readPerformance(fixture) {
@@ -81,19 +82,6 @@ async function expectPanelGap(panels) {
   const first = await panels.nth(0).boundingBox();
   const next = await panels.nth(1).boundingBox();
   expect(next.y - (first.y + first.height)).toBeGreaterThanOrEqual(16);
-}
-
-/** フォーカス枠が境界の内側に収まり、文字の前にも余白があることを確認する。 */
-async function expectInsetFocus(field) {
-  await expect(field).toBeFocused();
-  const focus = await field.evaluate((control) => {
-    const style = getComputedStyle(control);
-    return { outer: parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset),
-      width: parseFloat(style.outlineWidth), padding: parseFloat(style.paddingLeft) };
-  });
-  expect(focus.width).toBeGreaterThan(0);
-  expect(focus.outer).toBeLessThanOrEqual(0);
-  expect(focus.padding).toBeGreaterThan(focus.width);
 }
 
 test('INV330-S01 通常SDKで一度だけ割当を確定し、本人が同じ結果を回収して端末を申請する', async ({ page, browser }) => {
@@ -271,11 +259,11 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
     await expect(form.getByLabel('招待先メールアドレス')).toHaveAttribute('aria-invalid', 'true');
     await form.getByLabel('招待先メールアドレス').click();
-    await expectInsetFocus(form.getByLabel('招待先メールアドレス'));
+    await expectInsetFieldFocus(form.getByLabel('招待先メールアドレス'));
     await form.getByLabel('招待先メールアドレス').fill(recipient.email);
     await page.keyboard.press('Tab');
     const role = form.getByLabel('割り当てる役割');
-    await expectInsetFocus(role);
+    await expectInsetFieldFocus(role);
     await page.keyboard.press('Space');
     await expect(page.locator('.authentication-form select:open')).toHaveCount(1);
     const picker = await role.evaluate((control) => {
@@ -287,9 +275,9 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await expect(page.locator('.authentication-form select:open')).toHaveCount(0);
     await expect(role).toBeFocused();
     await page.keyboard.press('Tab');
-    await expectInsetFocus(form.getByLabel('役割の利用開始'));
+    await expectInsetFieldFocus(form.getByLabel('役割の利用開始'));
     await form.getByLabel('役割の利用開始').click({ position: { x: 20, y: 22 } });
-    await expectInsetFocus(form.getByLabel('役割の利用開始'));
+    await expectInsetFieldFocus(form.getByLabel('役割の利用開始'));
     const now = Date.now();
     await form.getByLabel('役割の利用終了').fill(localInput(now + 120 * 60_000));
     await form.getByLabel('招待リンクの有効期限').fill(localInput(now + 20 * 60_000));

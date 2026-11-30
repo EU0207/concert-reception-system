@@ -1,5 +1,6 @@
 // 管理者の追加端末を、発行・新端末での確認と結果回収までPC・スマートフォン幅で確認する。
 import {test,expect} from '@playwright/test';
+import { expectInsetFieldFocus } from '../fixtures/form-focus.mjs';
 const route='/#/events/00000000-0000-4000-8000-000000000001/owner-devices';
 
 /** 見本で発行したリンクを取得し、平文の表示を閉じる。 */
@@ -129,6 +130,12 @@ test('OWNER317-B07 URLをコピーせず閉じても再発行でき、旧リン�
   const dialog = page.getByRole('dialog');
   const urlField = dialog.getByRole('textbox', { name: '追加端末リンク', exact: true });
   const previousUrl = await urlField.inputValue();
+  await urlField.click();
+  await expectInsetFieldFocus(urlField);
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'リンクをコピー', exact: true })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expectInsetFieldFocus(urlField);
   await expect(dialog.getByText('閉じると、このリンクは再表示できません。')).toBeVisible();
   await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
 
