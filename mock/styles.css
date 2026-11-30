@@ -162,6 +162,21 @@ h3 {
   place-items:center;
   padding:0 4px
 }
+.attention-badge {
+  position: absolute;
+  left: -4px;
+  top: -7px;
+  min-width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
+  background: #774100;
+  color: #fff;
+  font-size: .78rem;
+  font-weight: 700;
+}
+
 .identity {
   font-size:.82rem;
   line-height:1.35
@@ -764,12 +779,24 @@ h3 {
 .result h2 {
   font-size:2rem
 }
+.result-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
 .result-symbol {
   font-size:4rem;
   font-weight:800;
   color:#167266
 }
-.result.danger .result-symbol {
+.result.danger .result-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.result-symbol {
   color:#b12d36
 }
 .modalwrap {

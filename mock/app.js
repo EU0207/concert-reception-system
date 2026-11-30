@@ -159,6 +159,7 @@ const screens = {
   result: '受付結果',
   venue: '会場席管理',
   messages: 'スタッフ連絡',
+  rolePreparation: '臨時管理者の追加準備',
   management: '当日管理',
   close: '公演終了・締め'
 };
@@ -193,11 +194,12 @@ function toast(message) {
 function header() {
   const day = dayScreens.has(S.screen);
   const back = day && S.screen !== 'day';
+  const appointment = pendingTemporaryAppointment();
   return `<header class="top"><div class="top-left">` +
     `<button class="iconbtn menu-toggle" data-action="menuOpen" aria-label="メニューを開く" aria-controls="app-menu" aria-expanded="${S.drawerOpen}">☰</button>` +
     `${back ? `<button class="iconbtn" data-action="back" aria-label="前の画面へ戻る">←</button>` : ''}` +
     `<div class="identity"><strong>${esc(S.form.title)}</strong>2027/10/10 · ${esc(S.role)}</div></div>` +
-    `<div class="top-right">${day && S.screen !== 'result' ? `<button class="iconbtn" data-action="messages" aria-label="スタッフ連絡、未読${S.unread}件">♧${S.unread ? `<span class="badge">${S.unread > 9 ? '9+' : S.unread}</span>` : ''}</button>` : ''}` +
+    `<div class="top-right">${day && S.screen !== 'result' ? `<button class="iconbtn" data-action="messages" aria-label="スタッフ連絡、未読${S.unread}件${appointment ? '、対応が必要' : ''}">♧${appointment ? '<span class="attention-badge" aria-hidden="true">!</span>' : ''}${S.unread ? `<span class="badge">${S.unread > 9 ? '9+' : S.unread}</span>` : ''}</button>` : ''}` +
     `<button class="iconbtn" data-action="connection" aria-label="通信状態を確認">${S.online ? '◉' : '⊘'}</button></div></header>`;
 }
 
@@ -507,6 +509,7 @@ function camera() {
   '追加読取りの停止、連絡表示、戻る操作を確認します。');
 }
 
+// 受付結果と、結果に応じて使える操作を表示する。
 function result() {
   let data = {
     success: ['✓', '受付しました', '1階 C列 C-5', ''],
@@ -515,8 +518,12 @@ function result() {
     special: ['!', '確認が必要です', '特別案内：受付で確認', '対応済みにしてください'],
     failure: ['×', '受付は記録されていません', '再試行するか、紙受付へ切り替えてください', '']
   };
-  let d = data[S.result];
-  return `<div class="result ${['invalid', 'failure'].includes(S.result) ? 'danger' : ''}"><div><div class="result-symbol">${d[0]}</div><h2>${d[1]}</h2><p>${d[2]}</p><p>${d[3]}</p>${S.result === 'duplicate' ? btn('理由を選ぶ', 'reason') : ''} ${S.result === 'invalid' ? btn('例外を仮登録', 'exception') : ''}<p>${btn('次へ', 'next', 'primary')}</p></div></div>`;
+  const detail = data[S.result];
+  const reason = S.result === 'duplicate' ? btn('理由を選ぶ', 'reason') : '';
+  const exception = S.result === 'invalid' ? btn('例外を仮登録', 'exception') : '';
+
+  return `<div class="result ${['invalid', 'failure'].includes(S.result) ? 'danger' : ''}"><div><div class="result-symbol">${detail[0]}</div><h2>${detail[1]}</h2><p>${detail[2]}</p><p>${detail[3]}</p>` +
+    `<div class="result-actions">${reason}${exception}${btn('次へ', 'next', 'primary')}</div></div></div>`;
 }
 
 function venueSvg() {
@@ -577,6 +584,7 @@ function body() {
     result,
     venue,
     messages,
+    rolePreparation,
     management,
     close
   }[S.screen] || home)();
