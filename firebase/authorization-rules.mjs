@@ -12,6 +12,7 @@ import { performanceBusinessInitializationRules } from './performance-business-i
 import { performanceVenueRules } from './performance-venue-rules.mjs';
 import { venueImageRules } from './venue-image-rules.mjs';
 import { sharedSeatRules } from './shared-seat-rules.mjs';
+import { invitationEnvironmentRules, invitationPerformanceRules } from './staff-invitation-rules.mjs';
 
 /** 指定した子キーの値を参照するRules式を作る。 */
 const field = (node, key) => `${node}.child('${key}').val()`;
@@ -84,6 +85,15 @@ export function preparedAuthorization(performance = '$performanceId') {
   return `(${currentAuthorization(performance)} && ${field(ownDevice, 'preparedRoleRevision')} === ${field(ownRole, 'revision')}
     && ${field(ownSession, 'roleRevision')} === ${field(ownRole, 'revision')}
     && ${field(ownDevice, 'preparedRole')} === ${field(ownRole, 'role')})`;
+}
+
+/** 対象公演の現在の管理権限を、環境直下の招待リンクから照合する。 */
+function invitationManager(performance) {
+  const performanceRoot = `root.child('environments').child($environmentId).child('performances').child(${performance})`;
+  const device = `${performanceRoot}.child('devices').child(auth.uid)`;
+  const role = field(`${performanceRoot}.child('roles').child(${field(device, 'humanUid')})`, 'role');
+
+  return `(${preparedAuthorization(performance)} && (${role} === 'owner' || ${role} === 'deputy'))`;
 }
 
 /** 必須項目と許可・拒否の条件を持つ、厳密なレコード規則を作る。 */
@@ -162,9 +172,12 @@ export function authorizationRules() {
     preparedAuthorization,
     manager,
   });
+  const invitations = invitationPerformanceRules({ manager, integer });
 
   managementRules.roles.$humanUid['.write'] =
-    `(${managementRules.roles.$humanUid['.write']}) || (${roleWrite})`;
+    `(${managementRules.roles.$humanUid['.write']}) || (${roleWrite}) || (${invitations.roleWrite})`;
+  const profiles = managementRules.temporaryPermissionProfiles.$humanUid.$roleVersion;
+  profiles['.write'] = `(${profiles['.write']}) || (${invitations.profileWrite})`;
 
   const { pendingDeviceWrite, ...registrationRules } = deviceRegistrationRules({
     root,
@@ -213,6 +226,8 @@ export function authorizationRules() {
     ...deviceRules,
     ...registrationRules,
     ...ownerLinkRules,
+    staffInvitations: invitations.rows,
+    staffInvitationKeys: invitations.keys,
     performanceVenue: performanceVenueRules({ root, manager, preparedAuthorization, integer }),
     images: venueImages.images,
     ...sharedSeats.seatRules,
@@ -252,6 +267,7 @@ export function generateDatabaseRules() {
       '.write': false,
       environments: {
         $environmentId: {
+          ...invitationEnvironmentRules({ managerFor: invitationManager, integer }),
           performances: { $performanceId: authorizationRules() },
         },
       },

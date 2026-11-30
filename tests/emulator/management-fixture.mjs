@@ -8,7 +8,7 @@ const project = 'demo-concert-reception-product', performanceId = '00000000-0000
 const endpoint = 'http://127.0.0.1:9291/identitytoolkit.googleapis.com/v1/';
 
 /** 架空の確認済みパスワード本人をローカルAuthに作成する。 */
-async function person() {
+export async function person() {
   const email = `fictional-${randomUUID()}@example.invalid`, password = 'Fictional123';
   const response = await fetch(endpoint + 'accounts:signUp?key=demo-key', { method: 'POST',
     headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }) });
@@ -22,7 +22,7 @@ async function person() {
 }
 
 /** 同じ公演で、別々の本人・匿名端末のAuthを用意する。 */
-async function principals(page, settings, user, google) {
+export async function principals(page, settings, user, google) {
   await page.goto('http://127.0.0.1:4181/tests/emulator/device-management-fixture.html');
   await page.waitForFunction(() => window.deviceFixtureReady === true);
   return page.evaluate(async ({ settings, user, google }) => {

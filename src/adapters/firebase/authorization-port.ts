@@ -39,6 +39,7 @@ import { createOwnerHandoverPort } from './owner-handover-port.ts';
 import { createDeviceManagementPort } from './device-management-port.ts';
 import { createDeviceRegistrationPort } from './device-registration-port.ts';
 import { createOwnerDeviceLinkPort } from './owner-device-link-port.ts';
+import { createStaffInvitationAcceptancePort, createStaffInvitationManagerPort } from './staff-invitation-port.ts';
 
 interface ConnectionOptions {
   appCheckSiteKey?: string;
@@ -69,6 +70,26 @@ interface PerformanceVenue extends Scope {
 const appChecks = new Map<string, { siteKey: string; instance: AppCheck }>();
 const emulatorConnections = new WeakMap<Database, number>();
 
+/** ローカルAuthと組になるdemo用DBのポートを検査する。 */
+function validateEmulator(principals: FirebasePrincipals, port: number) {
+  requireValue(principals.humanApp.options.projectId?.startsWith('demo-')
+    && principals.humanAuth.emulatorConfig?.host === '127.0.0.1'
+    && principals.deviceAuth.emulatorConfig?.host === '127.0.0.1'
+    && Number.isSafeInteger(port) && port >= 1024 && port <= 65535, 'INVALID_EMULATOR_CONFIGURATION');
+}
+
+/** 同じdemo用DBを異なるポートに切り替えないよう接続を設定する。 */
+function connectLocalDatabase(database: Database, port: number) {
+  const previous = emulatorConnections.get(database);
+  if (previous === undefined) {
+    connectDatabaseEmulator(database, '127.0.0.1', port);
+    emulatorConnections.set(database, port);
+    return;
+  }
+
+  requireValue(previous === port, 'FIREBASE_CONNECTION_MODE_MISMATCH');
+}
+
 /** 指定したFirebase AppのApp Checkを初期化・再利用する。 */
 function appCheckFor(app: FirebasePrincipals['humanApp'], siteKey: string): AppCheck {
   const prior = appChecks.get(app.name);
@@ -87,6 +108,37 @@ function appCheckFor(app: FirebasePrincipals['humanApp'], siteKey: string): AppC
   appChecks.set(app.name, { siteKey, instance });
 
   return instance;
+}
+
+/** 公演の割当前に、確認済み本人だけが使用できる招待の入口を開く。 */
+export async function createFirebaseInvitationAcceptance(
+  principals: FirebasePrincipals,
+  environmentId: string,
+  options: ConnectionOptions,
+) {
+  requireValue(isId(environmentId) && principals.humanApp.name === `concert:${environmentId}:human`, 'FIREBASE_ENVIRONMENT_MISMATCH');
+
+  /** 招待の確認・受諾の直前に、現在の本人とApp Checkを確認する。 */
+  async function verify() {
+    const human = await readHumanIdentity(principals);
+    requireValue(human.emailVerified && human.provider === 'password', 'INVITATION_EMAIL_VERIFICATION_REQUIRED');
+    if (options.emulatorDatabasePort === undefined) {
+      const key = options.appCheckSiteKey;
+      requireValue(key, 'APP_CHECK_REQUIRED');
+      await getToken(appCheckFor(principals.humanApp, key));
+    }
+
+    return human;
+  }
+
+  const port = options.emulatorDatabasePort;
+  if (port !== undefined) validateEmulator(principals, port);
+  else requireValue(!principals.humanAuth.emulatorConfig, 'FIREBASE_CONNECTION_MODE_MISMATCH');
+  await verify();
+  const database = getDatabase(principals.humanApp);
+  if (port !== undefined) connectLocalDatabase(database, port);
+
+  return createStaffInvitationAcceptancePort({ environmentId, database, verify });
 }
 
 /** 本人・端末用の接続と、現在認可・本人証跡の操作窓口を作る。 */
@@ -113,6 +165,7 @@ export async function createAuthorizationPort(
     devices: ReturnType<typeof createDeviceManagementPort>;
     registration: ReturnType<typeof createDeviceRegistrationPort>;
     ownerDeviceLinks: ReturnType<typeof createOwnerDeviceLinkPort>;
+    staffInvitations: ReturnType<typeof createStaffInvitationManagerPort>;
     images: ReturnType<typeof createVenueImagePort>;
     sharedSeats: ReturnType<typeof createSharedSeatPort>;
   }
@@ -136,15 +189,7 @@ export async function createAuthorizationPort(
   let checks: AppCheck[] = [];
 
   if (emulator) {
-    requireValue(
-      principals.humanApp.options.projectId?.startsWith('demo-') &&
-        principals.humanAuth.emulatorConfig?.host === '127.0.0.1' &&
-        principals.deviceAuth.emulatorConfig?.host === '127.0.0.1' &&
-        Number.isSafeInteger(options.emulatorDatabasePort) &&
-        options.emulatorDatabasePort! >= 1024 &&
-        options.emulatorDatabasePort! <= 65535,
-      'INVALID_EMULATOR_CONFIGURATION',
-    );
+    validateEmulator(principals, options.emulatorDatabasePort!);
   } else {
     requireValue(
       typeof options.appCheckSiteKey === 'string' && options.appCheckSiteKey.length > 0,
@@ -160,18 +205,8 @@ export async function createAuthorizationPort(
     deviceDatabase = getDatabase(principals.deviceApp);
 
   if (emulator) {
-    for (const database of [humanDatabase, deviceDatabase]) {
-      const priorPort = emulatorConnections.get(database);
-
-      if (priorPort === undefined) {
-        connectDatabaseEmulator(database, '127.0.0.1', options.emulatorDatabasePort!);
-        emulatorConnections.set(database, options.emulatorDatabasePort!);
-      } else
-        requireValue(
-          priorPort === options.emulatorDatabasePort,
-          'FIREBASE_CONNECTION_MODE_MISMATCH',
-        );
-    }
+    connectLocalDatabase(humanDatabase, options.emulatorDatabasePort!);
+    connectLocalDatabase(deviceDatabase, options.emulatorDatabasePort!);
   }
 
   const root = `environments/${scope.environmentId}/performances/${scope.performanceId}`;
@@ -629,6 +664,7 @@ export async function createAuthorizationPort(
   return {
     devices: createDeviceManagementPort({ deviceDatabase, root, verify: verified, fetchCurrent }),
     registration,
+    staffInvitations: createStaffInvitationManagerPort({ scope, database: deviceDatabase, fetchCurrent }),
     ownerDeviceLinks: createOwnerDeviceLinkPort({
       deviceDatabase,
       deviceUid,
