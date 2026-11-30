@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | In Review |
+| 状態 | Approved（PR #328）。2026-11-30に開発者が承認 |
 | 更新日・関連 | 2026-11-30、[#327](https://github.com/EU0207/concert-reception-system/issues/327)、親[#263](https://github.com/EU0207/concert-reception-system/issues/263) |
 | 読者・目的 | 開発者と試験担当者が、公演の招待から承認済み端末での事前準備までの接続条件を確認する |
 | 根拠 | [BD-04-02](../basic-design/authentication-authorization-design.md#bd-04-02-アカウント登録と初期設定)、[BD-06-05](../basic-design/screen-flow-wireframe-design.md#bd-06-05-招待登録練習端末準備)、[BD-08-03](../basic-design/operations-recovery-design.md#bd-08-03-初期環境招待端末準備)、[AC-014・030・033](../../client/acceptance-criteria.md) |
@@ -21,7 +21,7 @@
 
 ## 保存・認可の方式案
 
-保存・認可には既存のRTDBとSecurity Rulesを使う案を推奨する。方式の比較と採用条件は[ADR-023](../decisions/ADR-023-staff-invitation-acceptance.md)を参照する。
+保存・認可には既存のRTDBとSecurity Rulesを使う。方式の比較と採用条件は[ADR-023](../decisions/ADR-023-staff-invitation-acceptance.md)を参照する。
 
 - URLには不透明なトークンだけを入れる。管理側は発行単位の状態を一覧で確認できる。トークンと受諾照合用のキーを一覧、監査、問い合わせログに残さない。ログインとメール確認前は招待の内容を取得しない。
 - 招待の単件照会は、現在の環境とメール確認済み本人が一致した場合に許可する。照会で分かる範囲は本人の手続きに必要な情報に限る。既存のメール正規化と認証側の値で確実に一致を検査できることを確認する。未確認・不一致では公演名や招待先を明かさない。
@@ -59,7 +59,3 @@
 **依頼者に確認してください**
 
 - なし。公演別・スタッフ別の招待と端末承認は承認済みの基本設計を適用する。
-
-**開発者が確認してください**
-
-- **決めてください**　スタッフ招待を既存のRTDBとSecurity Rulesで実装する方針を採用するか。受諾と役割の一体確定をローカルで確認し、成立しない場合は費用・構成の変更前に再設計する案を推奨する。
