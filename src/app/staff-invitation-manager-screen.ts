@@ -6,6 +6,7 @@ import { SeatDomainError } from '../domain/seats/validation.ts';
 import type { StaffInvitationInput, StaffInvitationRow } from '../adapters/firebase/staff-invitation-port.ts';
 
 const pageSize = 30;
+const defaultInvitationDuration = 30 * 60_000;
 
 export interface StaffInvitationManagerUiPort {
   directory(limit: number): Promise<{ rows: StaffInvitationRow[]; hasMore: boolean; serverNow: number; staffDeadline: number }>;
@@ -91,9 +92,17 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     }
     role.value = previous?.role ?? 'receptionist';
     const start = el('input'), end = el('input'), expiry = el('input');
-    for (const field of [start, end, expiry]) { field.type = 'datetime-local'; field.required = true; }
-    start.value = localDateTime(previous?.startsAt ?? serverNow + (performance.now() - loadedAt));
-    if (previous) { end.value = localDateTime(previous.endsAt); expiry.value = localDateTime(previous.expiresAt); }
+    const openedAt = Math.floor(serverNow + (performance.now() - loadedAt));
+    const fields = [
+      { field: start, time: previous?.startsAt ?? openedAt },
+      { field: end, time: previous?.endsAt ?? staffDeadline },
+      { field: expiry, time: previous?.expiresAt ?? Math.min(openedAt + defaultInvitationDuration, staffDeadline) },
+    ].map(({ field, time }) => {
+      field.type = 'datetime-local';
+      field.required = true;
+      field.value = localDateTime(time);
+      return { field, time, initialValue: field.value };
+    });
     const error = formError('入力を確認してください');
 
     /** 操作可能な入力欄を日本語のラベルに結び付ける。 */
@@ -139,7 +148,9 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (submit.disabled || !authorized || disposed) return;
-      const values = [start, end, expiry].map((field) => new Date(field.value).getTime());
+      // 未編集の値は、分表示で省略される秒やミリ秒を維持する。
+      const values = fields.map(({ field, time, initialValue }) =>
+        field.value === initialValue ? time : new Date(field.value).getTime());
       const [startsAt, endsAt, expiresAt] = values as [number, number, number];
       const validation = validate(startsAt, endsAt, expiresAt);
       if (validation) {

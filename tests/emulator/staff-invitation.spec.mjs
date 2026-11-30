@@ -219,6 +219,12 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await mountManager(page, fixture);
     await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
     const form = page.getByRole('dialog');
+    const startDefault = await form.getByLabel('役割の利用開始').inputValue();
+    const endDefault = await form.getByLabel('役割の利用終了').inputValue();
+    const expiryDefault = await form.getByLabel('招待リンクの有効期限').inputValue();
+    expect(endDefault).toBe(localInput((await readPerformance(fixture)).control.staffDeadline));
+    const defaultLinkMinutes = (Date.parse(expiryDefault) - Date.parse(startDefault)) / 60_000;
+    expect(defaultLinkMinutes).toBe(30);
     await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
     await expect(form.getByLabel('招待先メールアドレス')).toHaveAttribute('aria-invalid', 'true');
     await form.getByLabel('招待先メールアドレス').click();
@@ -248,8 +254,8 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await expect(form.getByText('役割の利用終了を、この公演のスタッフ利用期限までに設定してください。')).toBeVisible();
     await expect(form.getByLabel('役割の利用終了')).toBeFocused();
     expect((await readPerformance(fixture)).staffInvitations).toBeUndefined();
-    await form.getByLabel('役割の利用終了').fill(localInput(now + 30 * 60_000));
-    await form.getByLabel('招待リンクの有効期限').fill(localInput(now + 20 * 60_000));
+    await form.getByLabel('役割の利用終了').fill(endDefault);
+    await form.getByLabel('招待リンクの有効期限').fill(expiryDefault);
     await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
     const link = page.getByRole('dialog', { name: '招待リンクを発行しました' });
     const firstUrl = await link.getByLabel('招待URL').inputValue();
