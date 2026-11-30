@@ -225,7 +225,18 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await expectInsetFocus(form.getByLabel('招待先メールアドレス'));
     await form.getByLabel('招待先メールアドレス').fill(recipient.email);
     await page.keyboard.press('Tab');
-    await expectInsetFocus(form.getByLabel('割り当てる役割'));
+    const role = form.getByLabel('割り当てる役割');
+    await expectInsetFocus(role);
+    await page.keyboard.press('Space');
+    await expect(page.locator('.authentication-form select:open')).toHaveCount(1);
+    const picker = await role.evaluate((control) => {
+      const style = getComputedStyle(control, '::picker(select)');
+      return { border: style.borderTopWidth, margin: style.marginBlockStart };
+    });
+    expect(picker).toEqual({ border: '1px', margin: '6px' });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.authentication-form select:open')).toHaveCount(0);
+    await expect(role).toBeFocused();
     await page.keyboard.press('Tab');
     await expectInsetFocus(form.getByLabel('役割の利用開始'));
     await form.getByLabel('役割の利用開始').click({ position: { x: 20, y: 22 } });

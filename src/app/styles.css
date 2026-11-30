@@ -964,6 +964,44 @@ p {
   color: #173b39;
   font-weight: 400;
 }
+.authentication-form select {
+  background-color: #f0f6f3;
+  cursor: pointer;
+}
+
+/* 選択肢の一覧を独立した枠で表示し、下の入力欄と見分けられるようにする。 */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .authentication-form select,
+  .authentication-form select::picker(select) {
+    appearance: base-select;
+  }
+
+  .authentication-form select {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .authentication-form select::picker(select) {
+    margin-block: 6px;
+    padding: 4px;
+    border: 1px solid #698579;
+    border-radius: 8px;
+    background: #fff;
+    color: #173b39;
+    box-shadow: 0 5px 14px rgb(23 59 57 / 20%);
+  }
+
+  .authentication-form option {
+    padding: 8px 10px;
+    border-radius: 4px;
+  }
+
+  .authentication-form option:checked {
+    background-color: #e5f1eb;
+    font-weight: 700;
+  }
+}
 .authentication-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
 .authentication-screen .button { min-height: 44px; white-space: normal; }
 .authentication-screen .field-error { color: #a12622; }
