@@ -51,18 +51,23 @@ async function verifyEmail(project, email) {
 
 /** 通常の管理者画面と既存の端末管理画面を、同じ公演のSDKへ接続する。 */
 async function mountManager(page, fixture) {
-  await page.evaluate(async ({ scope, binding }) => {
+  await page.evaluate(async ({ scope, binding, google }) => {
     const { createStaffInvitationManagerPort } = await import('/src/adapters/firebase/staff-invitation-port.ts');
     const { createStaffInvitationManagement } = await import('/src/app/staff-invitation-management.ts');
-    const { getFictionalDeviceDatabase } = await import('/tests/emulator/sdk-fixture.mjs');
+    const { getFictionalDeviceDatabase, reauthenticateFictionalGoogle } = await import('/tests/emulator/sdk-fixture.mjs');
     const database = getFictionalDeviceDatabase(window.devicePrincipals);
     const authorization = window.managementPort;
     window.invitationMetrics = [];
     window.makeDirectory = () => createStaffInvitationManagerPort({ scope, database,
       fetchCurrent: () => authorization.fetchCurrent(), measure: sample => window.invitationMetrics.push(sample) });
-    const screen = createStaffInvitationManagement(authorization, binding, location.href);
+    const currentTime = Date.now;
+    const screen = createStaffInvitationManagement(authorization, binding, location.href, async () => {
+      Date.now = currentTime;
+      await reauthenticateFictionalGoogle(window.devicePrincipals, google);
+      await authorization.issueSession(Date.now() + 30 * 60_000);
+    });
     document.body.replaceChildren(screen.element);
-  }, { scope: fixture.scope, binding: fixture.binding });
+  }, { scope: fixture.scope, binding: fixture.binding, google: fixture.ownerGoogle });
 }
 
 /** 同じ端末時刻で入力する日時を、設定用の文字列にする。 */
@@ -141,6 +146,39 @@ test('INV330-S01 通常SDKで一度だけ割当を確定し、本人が同じ結
   } finally {
     await secondContext.close();
     await invitedContext.close();
+    await fixture.other.close();
+  }
+});
+
+test('INV330-S05 本人確認切れを更新し、入力済みの招待を明示操作で発行する', async ({ page, browser }) => {
+  const fixture = await setup(page, browser);
+  try {
+    await mountManager(page, fixture);
+    await page.getByRole('button', { name: 'スタッフを招待' }).click();
+    const form = page.getByRole('dialog', { name: 'スタッフを招待' });
+    const email = form.getByLabel('招待先メールアドレス');
+    const expiry = form.getByLabel('招待リンクの有効期限');
+    const expiryValue = await expiry.inputValue();
+    const recipient = 'invitation-review@example.invalid';
+    await email.fill(recipient);
+
+    // 入力中に15分が経過した状態を、実時間の待機を挟まず作る。
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 16 * 60_000;
+    });
+    const issue = form.getByRole('button', { name: 'リンクを発行', exact: true });
+    await issue.click();
+    await expect(form.getByText('管理者の本人確認が必要です')).toBeVisible();
+    await expect(form.getByText('入力を確認してください')).toHaveCount(0);
+    await form.getByRole('button', { name: '本人確認を更新', exact: true }).click();
+    await expect(form.getByText('本人確認を更新しました。', { exact: false })).toBeVisible();
+    await expect(email).toHaveValue(recipient);
+    await expect(expiry).toHaveValue(expiryValue);
+    expect((await readPerformance(fixture)).staffInvitations).toBeUndefined();
+    await issue.click();
+    await expect(page.getByRole('dialog', { name: '招待リンクを発行しました' })).toBeVisible();
+  } finally {
     await fixture.other.close();
   }
 });

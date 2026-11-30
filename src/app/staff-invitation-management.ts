@@ -12,6 +12,7 @@ export function createStaffInvitationManagement(
   authorization: Awaited<ReturnType<typeof createAuthorizationPort>>,
   binding: DeviceKeyScope,
   publicUrl: string,
+  renewVerification?: () => Promise<void>,
 ) {
   const element = el('div', 'stack');
   let current: { dispose(): void } | undefined;
@@ -22,6 +23,7 @@ export function createStaffInvitationManagement(
     const screen = createStaffInvitationManagerScreen({
       ...authorization.staffInvitations,
       onInvalidate: authorization.onInvalidate,
+      renewVerification,
     }, publicUrl, openDevices);
     current = screen;
     element.replaceChildren(screen.element);

@@ -13,6 +13,13 @@ export interface StaffInvitationManagerUiPort {
   issue(input: StaffInvitationInput, previous?: StaffInvitationRow): Promise<{ token: string }>;
   cancel(row: StaffInvitationRow): Promise<void>;
   onInvalidate(listener: () => void): () => void;
+  renewVerification?: (() => Promise<void>) | undefined;
+}
+
+/** 再認証が必要な期限切れを、入力エラーと区別する。 */
+function verificationExpired(cause: unknown): boolean {
+  return cause instanceof SeatDomainError &&
+    ['RECENT_AUTH_REQUIRED', 'SESSION_EXPIRED_OR_INVALID'].includes(cause.code);
 }
 
 /** この端末の日時入力に使う分単位の文字列を作る。 */
@@ -30,6 +37,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
   let rows: StaffInvitationRow[] = [], more = false, serverNow = 0, staffDeadline = 0, loadedAt = 0, count = pageSize;
   let busy = false, authorized = false, disposed = false, generation = 0;
   let dialog: HTMLDialogElement | undefined;
+  let renewingDialog: HTMLDialogElement | undefined;
 
   /** 照会後の版が一致する行だけ表示する。 */
   async function load(limit = count) {
@@ -56,8 +64,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
 
   /** 本人確認の期限切れと送信結果が不明な状態で、次の操作を案内する。 */
   function invitationError(cause: unknown, fallback: string): string {
-    if (cause instanceof SeatDomainError &&
-      ['RECENT_AUTH_REQUIRED', 'SESSION_EXPIRED_OR_INVALID'].includes(cause.code)) {
+    if (verificationExpired(cause)) {
       return '管理者の本人確認の有効時間が過ぎました。再認証してから、もう一度操作してください。';
     }
     return fallback;
@@ -104,6 +111,11 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       return { field, time, initialValue: field.value };
     });
     const error = formError('入力を確認してください');
+    const verificationError = formError('管理者の本人確認が必要です');
+    const verificationStatus = el('p', 'muted');
+    verificationStatus.setAttribute('role', 'status');
+    verificationStatus.hidden = true;
+    const renew = port.renewVerification;
 
     /** 操作可能な入力欄を日本語のラベルに結び付ける。 */
     function label(name: string, control: HTMLElement) {
@@ -113,15 +125,45 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     }
 
     const submit = button(previous ? 'リンクを再発行' : 'リンクを発行', () => form.requestSubmit());
+    const refresh = button('本人確認を更新', () => { void refreshVerification(); }, 'button secondary');
+    refresh.hidden = true;
     const deadlineHelp = el('p', 'muted', `利用終了は、この公演のスタッフ利用期限（${new Date(staffDeadline).toLocaleString('ja-JP')}）までに設定してください。`);
     deadlineHelp.id = `invitation-deadline-${crypto.randomUUID()}`;
     end.setAttribute('aria-describedby', deadlineHelp.id);
     form.noValidate = true;
     form.append(label('招待先メールアドレス', email), label('割り当てる役割', role),
       label('役割の利用開始', start), label('役割の利用終了', end), deadlineHelp,
-      label('招待リンクの有効期限', expiry), error.element);
-    dialog = showDialog(previous ? '招待リンクを再発行' : 'スタッフを招待', form, [submit], 'キャンセル');
+      label('招待リンクの有効期限', expiry), error.element, verificationError.element, verificationStatus);
+    dialog = showDialog(previous ? '招待リンクを再発行' : 'スタッフを招待', form, [submit, refresh], 'キャンセル');
     const currentDialog = dialog;
+
+    /** 同じ本人の確認を更新し、再送せずに入力中のフォームを操作できる状態へ戻す。 */
+    async function refreshVerification() {
+      if (!renew || refresh.disabled || disposed || !currentDialog.open) return;
+      renewingDialog = currentDialog;
+      refresh.disabled = true;
+      submit.disabled = true;
+      try {
+        await renew();
+        await load();
+        if (!authorized) throw new Error('AUTHORIZATION_RECHECK_REQUIRED');
+        if (!currentDialog.open || disposed) return;
+
+        verificationError.show('');
+        verificationStatus.textContent = '本人確認を更新しました。入力内容を確認して、リンクを発行してください。';
+        verificationStatus.hidden = false;
+        submit.disabled = false;
+        submit.focus();
+        refresh.hidden = true;
+      } catch {
+        if (currentDialog.open && !disposed) {
+          verificationError.show('本人確認を更新できませんでした。接続を確認して、もう一度更新してください。');
+        }
+      } finally {
+        renewingDialog = undefined;
+        refresh.disabled = false;
+      }
+    }
 
     /** 期限と日時の順序を照合し、修正すべき欄を特定する。 */
     function validate(startsAt: number, endsAt: number, expiresAt: number) {
@@ -161,6 +203,8 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
 
       submit.disabled = true;
       error.show('');
+      verificationError.show('');
+      verificationStatus.hidden = true;
       try {
         const result = await port.issue({ email: email.value, role: role.value as StaffInvitationInput['role'], startsAt, endsAt, expiresAt }, previous);
         if (disposed || !authorized || !currentDialog.open) return;
@@ -171,11 +215,19 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
         if (cause instanceof SeatDomainError && cause.code === 'INVITATION_STAFF_DEADLINE_EXCEEDED') {
           error.show('公演のスタッフ利用期限が変更されました。最新の状態を確認し、利用終了を設定し直してください。', [end]);
           end.focus();
+        } else if (verificationExpired(cause)) {
+          verificationError.show(renew
+            ? '本人確認の有効時間が過ぎました。「本人確認を更新」を押してください。'
+            : '本人確認の有効時間が過ぎました。再認証してから、もう一度操作してください。');
+          if (renew) {
+            refresh.hidden = false;
+            refresh.focus();
+          }
         } else {
-          error.show(invitationError(cause, 'リンクを発行できませんでした。結果が不明な場合は一覧を更新してください。'));
+          error.show('リンクを発行できませんでした。結果が不明な場合は一覧を更新してください。');
         }
       } finally {
-        submit.disabled = false;
+        submit.disabled = !refresh.hidden;
       }
     });
   }
@@ -230,7 +282,8 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
 
   const unsubscribe = port.onInvalidate(() => {
     generation++; authorized = false; rows = []; more = busy = false;
-    dialog?.close(); status.textContent = '現在の認可を確認し直してください。';
+    if (dialog !== renewingDialog) dialog?.close();
+    status.textContent = '現在の認可を確認し直してください。';
     render();
   });
   void load();
