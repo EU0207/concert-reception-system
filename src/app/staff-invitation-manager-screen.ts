@@ -1,6 +1,6 @@
 // 管理者が対象公演の招待を発行・再発行・取消しし、端末承認画面へ進む。
 
-import { actionGroup, button, el, formError, showDialog } from './dom.ts';
+import { actionGroup, button, el, formError, issuedLinkCopy, showDialog } from './dom.ts';
 import { staffInvitationUrl } from './staff-invitation-url.ts';
 import { SeatDomainError } from '../domain/seats/validation.ts';
 import type { StaffInvitationInput, StaffInvitationRow } from '../adapters/firebase/staff-invitation-port.ts';
@@ -73,19 +73,13 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
   /** 発行直後にだけURLを表示し、コピーしてスタッフ本人へ共有できるようにする。 */
   function showLink(token: string) {
     const body = el('div', 'stack');
-    const url = staffInvitationUrl(publicUrl, token);
     const label = el('label', 'seat-field staff-invitation-link', '招待URL');
     const value = el('input');
-    value.readOnly = true; value.value = url; label.append(value);
-    const copyResult = el('p', 'muted');
-    copyResult.setAttribute('role', 'status');
-    body.append(el('p', '', '招待したスタッフ本人に、このリンクを送ってください。'), label, copyResult);
-    const copy = button('URLをコピー', () => {
-      void navigator.clipboard.writeText(url).then(() => { copyResult.textContent = 'URLをコピーしました。'; }, () => {
-        value.focus(); value.select(); copyResult.textContent = 'URLを選択しました。コピーして送ってください。';
-      });
-    });
+    value.readOnly = true; value.value = staffInvitationUrl(publicUrl, token); label.append(value);
+    const { guidance, status, copy } = issuedLinkCopy(value);
+    body.append(el('p', '', '招待したスタッフ本人に、このリンクを送ってください。'), guidance, label, status);
     dialog = showDialog('招待リンクを発行しました', body, [copy]);
+    dialog.addEventListener('close', () => { value.value = ''; }, { once: true });
   }
 
   /** 発行内容を入力し、同じダイアログで宛先と期限を確認してから送信する。 */

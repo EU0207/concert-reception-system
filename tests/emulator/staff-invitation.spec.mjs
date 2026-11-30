@@ -302,6 +302,16 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
     const link = page.getByRole('dialog', { name: '招待リンクを発行しました' });
     const firstUrl = await link.getByLabel('招待URL').inputValue();
+    await expect(link.getByText('閉じると、このリンクは再表示できません。')).toBeVisible();
+    await page.evaluate(() => {
+      window.linkCopyCount = 0;
+      Object.defineProperty(navigator.clipboard, 'writeText', { value: async () => { window.linkCopyCount++; } });
+    });
+    const copy = link.getByRole('button', { name: 'リンクをコピー', exact: true });
+    await copy.click();
+    await expect(link.getByRole('status')).toHaveText('コピーしました。');
+    await copy.click();
+    expect(await page.evaluate(() => window.linkCopyCount)).toBe(2);
     await link.getByRole('button', { name: '閉じる' }).click();
     await expect(page.getByText('発行済み', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'リンクを再発行', exact: true }).click();
