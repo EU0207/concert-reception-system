@@ -2,12 +2,13 @@
 
 import { actionGroup, button, el, formError, showDialog } from './dom.ts';
 import { staffInvitationUrl } from './staff-invitation-url.ts';
+import { SeatDomainError } from '../domain/seats/validation.ts';
 import type { StaffInvitationInput, StaffInvitationRow } from '../adapters/firebase/staff-invitation-port.ts';
 
 const pageSize = 30;
 
 export interface StaffInvitationManagerUiPort {
-  directory(limit: number): Promise<{ rows: StaffInvitationRow[]; hasMore: boolean; serverNow: number }>;
+  directory(limit: number): Promise<{ rows: StaffInvitationRow[]; hasMore: boolean; serverNow: number; staffDeadline: number }>;
   issue(input: StaffInvitationInput, previous?: StaffInvitationRow): Promise<{ token: string }>;
   cancel(row: StaffInvitationRow): Promise<void>;
   onInvalidate(listener: () => void): () => void;
@@ -25,7 +26,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
   const status = el('p', 'muted');
   status.setAttribute('role', 'status');
   const feedback = formError('スタッフ招待を確認してください');
-  let rows: StaffInvitationRow[] = [], more = false, serverNow = 0, count = pageSize;
+  let rows: StaffInvitationRow[] = [], more = false, serverNow = 0, staffDeadline = 0, loadedAt = 0, count = pageSize;
   let busy = false, authorized = false, disposed = false, generation = 0;
   let dialog: HTMLDialogElement | undefined;
 
@@ -40,15 +41,25 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     try {
       const page = await port.directory(limit);
       if (disposed || current !== generation) return;
-      rows = page.rows; more = page.hasMore; serverNow = page.serverNow; count = limit; authorized = true;
+      rows = page.rows; more = page.hasMore; serverNow = page.serverNow; staffDeadline = page.staffDeadline;
+      loadedAt = performance.now(); count = limit; authorized = true;
       status.textContent = `${rows.length}件を表示しています。`;
-    } catch {
+    } catch (cause) {
       if (disposed || current !== generation) return;
       authorized = false; rows = []; more = false;
-      feedback.show('最新の招待を確認できません。本人確認または通信状態を確認してください。');
+      feedback.show(invitationError(cause, '最新の招待を確認できません。本人確認または通信状態を確認してください。'));
     } finally {
       if (!disposed && current === generation) { busy = false; render(); }
     }
+  }
+
+  /** 本人確認の期限切れと送信結果が不明な状態で、次の操作を案内する。 */
+  function invitationError(cause: unknown, fallback: string): string {
+    if (cause instanceof SeatDomainError &&
+      ['RECENT_AUTH_REQUIRED', 'SESSION_EXPIRED_OR_INVALID'].includes(cause.code)) {
+      return '管理者の本人確認の有効時間が過ぎました。再認証してから、もう一度操作してください。';
+    }
+    return fallback;
   }
 
   /** 発行直後にだけURLを表示し、コピーしてスタッフ本人へ共有できるようにする。 */
@@ -81,7 +92,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     role.value = previous?.role ?? 'receptionist';
     const start = el('input'), end = el('input'), expiry = el('input');
     for (const field of [start, end, expiry]) { field.type = 'datetime-local'; field.required = true; }
-    start.value = localDateTime(previous?.startsAt ?? serverNow);
+    start.value = localDateTime(previous?.startsAt ?? serverNow + (performance.now() - loadedAt));
     if (previous) { end.value = localDateTime(previous.endsAt); expiry.value = localDateTime(previous.expiresAt); }
     const error = formError('入力を確認してください');
 
@@ -93,11 +104,36 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     }
 
     const submit = button(previous ? 'リンクを再発行' : 'リンクを発行', () => form.requestSubmit());
+    const deadlineHelp = el('p', 'muted', `利用終了は、この公演のスタッフ利用期限（${new Date(staffDeadline).toLocaleString('ja-JP')}）までに設定してください。`);
+    deadlineHelp.id = `invitation-deadline-${crypto.randomUUID()}`;
+    end.setAttribute('aria-describedby', deadlineHelp.id);
     form.noValidate = true;
     form.append(label('招待先メールアドレス', email), label('割り当てる役割', role),
-      label('役割の利用開始', start), label('役割の利用終了', end), label('招待リンクの有効期限', expiry), error.element);
+      label('役割の利用開始', start), label('役割の利用終了', end), deadlineHelp,
+      label('招待リンクの有効期限', expiry), error.element);
     dialog = showDialog(previous ? '招待リンクを再発行' : 'スタッフを招待', form, [submit], 'キャンセル');
     const currentDialog = dialog;
+
+    /** 期限と日時の順序を照合し、修正すべき欄を特定する。 */
+    function validate(startsAt: number, endsAt: number, expiresAt: number) {
+      if (!email.validity.valid) {
+        return { message: 'メールアドレスを正しい形式で入力してください。', fields: [email] };
+      }
+      const missing = [start, end, expiry].filter((field) => !field.validity.valid);
+      if (missing.length) {
+        return { message: '利用開始・終了と招待の有効期限を入力してください。', fields: missing };
+      }
+      if (endsAt > staffDeadline) {
+        return { message: '役割の利用終了を、この公演のスタッフ利用期限までに設定してください。', fields: [end] };
+      }
+      if (startsAt >= endsAt) {
+        return { message: '役割の利用終了を、利用開始より後に設定してください。', fields: [end] };
+      }
+      const now = serverNow + (performance.now() - loadedAt);
+      if (expiresAt <= now || expiresAt > endsAt) {
+        return { message: '招待リンクの有効期限は、現在より後で役割の利用終了までに設定してください。', fields: [expiry] };
+      }
+    }
 
     // 明示的な送信だけを受け取り、入力を作り直さずにエラーを知らせる。
     form.addEventListener('submit', async (event) => {
@@ -105,12 +141,10 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       if (submit.disabled || !authorized || disposed) return;
       const values = [start, end, expiry].map((field) => new Date(field.value).getTime());
       const [startsAt, endsAt, expiresAt] = values as [number, number, number];
-      const invalid = !email.validity.valid ? [email] : [start, end, expiry].filter((field) => !field.validity.valid);
-      if (invalid.length || !(startsAt < endsAt && serverNow < expiresAt && expiresAt <= endsAt)) {
-        const fields = invalid.length ? invalid : [start, end, expiry];
-        error.show(!email.validity.valid ? 'メールアドレスを正しい形式で入力してください。'
-          : '利用開始・終了と招待の有効期限を確認してください。', fields);
-        fields[0]?.focus();
+      const validation = validate(startsAt, endsAt, expiresAt);
+      if (validation) {
+        error.show(validation.message, validation.fields);
+        validation.fields[0]?.focus();
         return;
       }
 
@@ -122,8 +156,13 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
         currentDialog.close();
         showLink(result.token);
         void load();
-      } catch {
-        error.show('リンクを発行できませんでした。期限や通信状態を確認し、結果が不明な場合は一覧を更新してください。');
+      } catch (cause) {
+        if (cause instanceof SeatDomainError && cause.code === 'INVITATION_STAFF_DEADLINE_EXCEEDED') {
+          error.show('公演のスタッフ利用期限が変更されました。最新の状態を確認し、利用終了を設定し直してください。', [end]);
+          end.focus();
+        } else {
+          error.show(invitationError(cause, 'リンクを発行できませんでした。結果が不明な場合は一覧を更新してください。'));
+        }
       } finally {
         submit.disabled = false;
       }

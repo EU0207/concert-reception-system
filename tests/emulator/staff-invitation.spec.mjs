@@ -242,6 +242,12 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await form.getByLabel('役割の利用開始').click({ position: { x: 20, y: 22 } });
     await expectInsetFocus(form.getByLabel('役割の利用開始'));
     const now = Date.now();
+    await form.getByLabel('役割の利用終了').fill(localInput(now + 120 * 60_000));
+    await form.getByLabel('招待リンクの有効期限').fill(localInput(now + 20 * 60_000));
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    await expect(form.getByText('役割の利用終了を、この公演のスタッフ利用期限までに設定してください。')).toBeVisible();
+    await expect(form.getByLabel('役割の利用終了')).toBeFocused();
+    expect((await readPerformance(fixture)).staffInvitations).toBeUndefined();
     await form.getByLabel('役割の利用終了').fill(localInput(now + 30 * 60_000));
     await form.getByLabel('招待リンクの有効期限').fill(localInput(now + 20 * 60_000));
     await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
@@ -274,6 +280,16 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     const assigned = Object.values(saved.devices).find(device => device.humanUid === recipient.uid);
     expect(assigned).toMatchObject({ active: true, approved: true, preparedRoleRevision: 0 });
     expect(saved.devices[fixture.staffDevice].approved).toBe(false);
+
+    await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
+    await page.getByRole('button', { name: 'スタッフ招待に戻る' }).click();
+    const sessionUrl = new URL(fixture.root);
+    sessionUrl.pathname = sessionUrl.pathname.replace(/\.json$/, `/sessions/${fixture.binding.deviceUid}/humanAuthTime.json`);
+    const expired = await fetch(sessionUrl, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
+      body: JSON.stringify(now - 16 * 60_000) });
+    expect(expired.status).toBe(200);
+    await page.getByRole('button', { name: '最新の状態を確認' }).click();
+    await expect(page.getByText('管理者の本人確認の有効時間が過ぎました。', { exact: false })).toBeVisible();
   } finally {
     await guest.close();
     await fixture.other.close();

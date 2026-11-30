@@ -158,7 +158,7 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
       requireValue(current.size >= Math.min(limit, version.count), 'INVITATION_LIST_INCOMPLETE');
       cached = { actor, head: version, rows: current, through };
       const sorted = [...current.keys()].sort().slice(0, limit).map((id) => current.get(id)!);
-      return { rows: sorted, hasMore: version.count > sorted.length, serverNow };
+      return { rows: sorted, hasMore: version.count > sorted.length, serverNow, staffDeadline: snapshot.staffDeadline };
     }
 
     throw new Error('INVITATION_LIST_CHANGED');
@@ -173,6 +173,7 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     requireValue([input.startsAt, input.endsAt, input.expiresAt].every(Number.isSafeInteger)
       && input.startsAt >= 0 && input.startsAt < input.endsAt
       && serverNow < input.expiresAt && input.expiresAt <= input.endsAt, 'INVALID_INVITATION_PERIOD');
+    requireValue(input.endsAt <= snapshot.staffDeadline, 'INVITATION_STAFF_DEADLINE_EXCEEDED');
     requireValue(!previous || (isId(previous.inviteId) && previous.performanceId === context.scope.performanceId
       && previous.status !== 'accepted'), 'INVALID_INVITATION_REISSUE');
 
