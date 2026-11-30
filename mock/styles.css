@@ -779,12 +779,24 @@ h3 {
 .result h2 {
   font-size:2rem
 }
+.result-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
 .result-symbol {
   font-size:4rem;
   font-weight:800;
   color:#167266
 }
-.result.danger .result-symbol {
+.result.danger .result-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.result-symbol {
   color:#b12d36
 }
 .modalwrap {

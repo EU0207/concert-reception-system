@@ -509,6 +509,7 @@ function camera() {
   '追加読取りの停止、連絡表示、戻る操作を確認します。');
 }
 
+// 受付結果と、結果に応じて使える操作を表示する。
 function result() {
   let data = {
     success: ['✓', '受付しました', '1階 C列 C-5', ''],
@@ -517,8 +518,12 @@ function result() {
     special: ['!', '確認が必要です', '特別案内：受付で確認', '対応済みにしてください'],
     failure: ['×', '受付は記録されていません', '再試行するか、紙受付へ切り替えてください', '']
   };
-  let d = data[S.result];
-  return `<div class="result ${['invalid', 'failure'].includes(S.result) ? 'danger' : ''}"><div><div class="result-symbol">${d[0]}</div><h2>${d[1]}</h2><p>${d[2]}</p><p>${d[3]}</p>${S.result === 'duplicate' ? btn('理由を選ぶ', 'reason') : ''} ${S.result === 'invalid' ? btn('例外を仮登録', 'exception') : ''}<p>${btn('次へ', 'next', 'primary')}</p></div></div>`;
+  const detail = data[S.result];
+  const reason = S.result === 'duplicate' ? btn('理由を選ぶ', 'reason') : '';
+  const exception = S.result === 'invalid' ? btn('例外を仮登録', 'exception') : '';
+
+  return `<div class="result ${['invalid', 'failure'].includes(S.result) ? 'danger' : ''}"><div><div class="result-symbol">${detail[0]}</div><h2>${detail[1]}</h2><p>${detail[2]}</p><p>${detail[3]}</p>` +
+    `<div class="result-actions">${reason}${exception}${btn('次へ', 'next', 'primary')}</div></div></div>`;
 }
 
 function venueSvg() {
