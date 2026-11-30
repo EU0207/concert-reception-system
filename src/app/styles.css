@@ -366,6 +366,15 @@ p {
 }
 
 /* 公演準備の情報枠と機能ボタン。 */
+.stack:where(:not([hidden])) {
+  display: grid;
+  gap: 16px;
+}
+
+.stack > button {
+  justify-self: start;
+}
+
 .panel {
   background: #fff;
   border: 1px solid #dce2d8;

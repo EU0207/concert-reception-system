@@ -71,6 +71,13 @@ function localInput(time) {
   return new Date(time - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
+/** 描画後の隣接パネルの外枠を測り、余白が確保されていることを確認する。 */
+async function expectPanelGap(panels) {
+  const first = await panels.nth(0).boundingBox();
+  const next = await panels.nth(1).boundingBox();
+  expect(next.y - (first.y + first.height)).toBeGreaterThanOrEqual(16);
+}
+
 test('INV330-S01 通常SDKで一度だけ割当を確定し、本人が同じ結果を回収して端末を申請する', async ({ page, browser }) => {
   const fixture = await setup(page, browser), recipient = await person();
   const invitedContext = await browser.newContext(), invited = await invitedContext.newPage();
@@ -219,6 +226,8 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await incoming.getByLabel('メールアドレス', { exact: true }).fill(recipient.email);
     await incoming.getByLabel('パスワード', { exact: true }).fill(recipient.password);
     await incoming.getByRole('button', { name: 'メールでログイン' }).click();
+    await expect(incoming.getByRole('heading', { name: '招待を受諾する' })).toBeVisible();
+    await expectPanelGap(incoming.locator('.staff-invitation-screen > .panel'));
     await incoming.getByRole('button', { name: '招待を受諾する' }).click();
     await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
     await expect(incoming.getByText('端末の承認待ちです。管理者に承認を依頼してください。')).toBeVisible();
@@ -288,6 +297,10 @@ test('INV330-S04 一覧をページ単位で取得し、同版再訪では本文
     expect(samples.delta.filter(read => read.kind !== 'head').every(read => read.kind === 'delta' && read.records <= 2)).toBe(true);
     expect(samples.delta.some(read => read.kind === 'delta')).toBe(true);
     console.log('INV330-S04 SDK本文計測', JSON.stringify(samples));
+    await page.getByRole('button', { name: '最新の状態を確認' }).click();
+    const panels = page.locator('.staff-invitation-manager > article.panel');
+    await expect(panels).toHaveCount(30);
+    await expectPanelGap(panels);
   } finally {
     await fixture.other.close();
   }
