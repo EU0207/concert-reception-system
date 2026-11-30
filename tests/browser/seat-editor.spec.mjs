@@ -153,7 +153,12 @@ test('DD91-T43 右端の未2マスへ2回移動するとキャンバスも動き
   await create.getByLabel('縦', { exact: true }).fill('1');
   await create.getByLabel('横', { exact: true }).fill('5');
   await create.getByRole('button', { name: '追加する', exact: true }).click();
-  await page.getByLabel('選択方法').selectOption('range');
+  const mode = page.getByLabel('選択方法');
+  await expect(mode).toHaveCSS('appearance', 'base-select');
+  await mode.press('Space');
+  await expect(page.locator('select:open')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await mode.selectOption('range');
   await page.getByRole('button', { name: '1行1列 未', exact: true }).click();
   await page.getByRole('button', { name: '1行3列 未', exact: true }).click();
   await page.getByRole('button', { name: '席に', exact: true }).click();
