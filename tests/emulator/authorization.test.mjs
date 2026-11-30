@@ -397,13 +397,21 @@ function inviteWrites(manager, email, role = 'receptionist', previous = null) {
     revision: (previous?.link.revision ?? 0) + 1, role,
     startsAt: now - 1000, endsAt: now + 3600000, expiresAt: now + 1800000,
   };
-  const row = { ...link, email, status: 'pending', issuedAt: { '.sv': 'timestamp' }, issuedBy: manager.human.uid };
+  const row = { ...link, email, status: 'pending', issuedAt: { '.sv': 'timestamp' }, issuedBy: manager.human.uid,
+    changedAt: { '.sv': 'timestamp' }, acceptedUid: '' };
   const perf = `performances/${performanceId}`;
   return { digest, link, row, writes: {
     [`staffInvitationLinks/${digest}`]: link,
     [`${perf}/staffInvitations/${link.inviteId}`]: row,
     [`${perf}/staffInvitationKeys/${link.inviteId}`]: digest,
+    [`${perf}/staffInvitationHead`]: invitationHead(link.inviteId, !previous),
   } };
+}
+
+/** 一覧の版を更新するRTDBのサーバー値を組み立てる。 */
+function invitationHead(inviteId, isNew) {
+  return { inviteId, revision: { '.sv': { increment: 1 } }, changedAt: { '.sv': 'timestamp' },
+    count: { '.sv': { increment: isNew ? 1 : 0 } } };
 }
 
 /** 公演の招待を現在の本人が受諾する入力と、任命時の初期設定を組み立てる。 */
@@ -415,9 +423,10 @@ function inviteAcceptance(invite, row, human) {
   };
   const writes = {
     [`staffInvitationReceipts/${invite.digest}`]: result,
-    [`${perf}/staffInvitations/${inviteId}`]: { ...row, status: 'accepted' },
+    [`${perf}/staffInvitations/${inviteId}`]: { ...row, status: 'accepted', changedAt: { '.sv': 'timestamp' }, acceptedUid: human.uid },
     [`${perf}/roles/${human.uid}`]: { ...scope, humanUid: human.uid, role, active: true,
       revision: 1, startsAt, endsAt, lastOperationId: inviteId },
+    [`${perf}/staffInvitationHead`]: invitationHead(inviteId, false),
   };
   if (role === 'temporary') {
     writes[`${perf}/temporaryPermissionProfiles/${human.uid}/1`] = {
@@ -458,8 +467,27 @@ test('INV330-R01 管理者が発行し、本人だけが招待を読み、再発
   assert.equal((await request(linkPath, 'GET', undefined, human.token)).status, 401);
   assert.equal((await request(`${env}/staffInvitationLinks/${replacement.digest}`, 'GET', undefined, human.token)).status, 200);
   const row = `${root}/staffInvitations/${replacement.link.inviteId}`;
-  assert.equal((await request(row, 'PATCH', { status: 'cancelled' }, manager.device.token)).status, 200);
+  assert.equal((await request(row, 'PATCH', { status: 'cancelled' }, manager.device.token)).status, 401);
+  const perf = `performances/${performanceId}`;
+  assert.equal((await request(env, 'PATCH', {
+    [`${perf}/staffInvitations/${replacement.link.inviteId}/status`]: 'cancelled',
+    [`${perf}/staffInvitations/${replacement.link.inviteId}/changedAt`]: { '.sv': 'timestamp' },
+    [`${perf}/staffInvitationHead`]: invitationHead(replacement.link.inviteId, false),
+  }, manager.device.token)).status, 200);
   assert.equal((await request(`${env}/staffInvitationLinks/${replacement.digest}`, 'GET', undefined, human.token)).status, 401);
+
+  // 時計の待機に依存せず、発行時点では有効だった招待が今は期限切れの状態を作る。
+  const expired = inviteWrites(manager, human.email);
+  const past = Date.now() - 10_000;
+  const expiredLink = { ...expired.link, startsAt: past - 2000, expiresAt: past };
+  const expiredRow = { ...expired.row, ...expiredLink, issuedAt: past - 1000, changedAt: past - 1000 };
+  assert.equal((await request(env, 'PATCH', {
+    ...expired.writes,
+    [`staffInvitationLinks/${expired.digest}`]: expiredLink,
+    [`${perf}/staffInvitations/${expired.link.inviteId}`]: expiredRow,
+  })).status, 200);
+  assert.equal((await request(`${env}/staffInvitationLinks/${expired.digest}`, 'GET', undefined, human.token)).status, 401);
+  assert.equal((await request(env, 'PATCH', inviteAcceptance({ ...expired, link: expiredLink }, expiredRow, human), human.token)).status, 401);
 });
 
 test('INV330-R03 管理一覧を30件までに制限し、31件目はカーソルの次へ送る', async () => {
@@ -467,6 +495,7 @@ test('INV330-R03 管理一覧を30件までに制限し、31件目はカーソ�
   const env = `environments/${environmentId}`;
   const inventory = `${root}/staffInvitations`;
   assert.equal((await request(inventory, 'DELETE')).status, 200);
+  assert.equal((await request(`${root}/staffInvitationHead`, 'DELETE')).status, 200);
   assert.equal((await request(`${root}/sessions/${manager.device.uid}`, 'PUT', manager.session, manager.human.token)).status, 200);
   const results = await Promise.all(Array.from({ length: 31 }, (_, index) =>
     request(env, 'PATCH', inviteWrites(manager, `staff-${index}@example.invalid`).writes, manager.device.token)));

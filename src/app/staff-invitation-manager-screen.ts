@@ -1,0 +1,195 @@
+// 管理者が対象公演の招待を発行・再発行・取消しし、端末承認画面へ進む。
+
+import { actionGroup, button, el, formError, showDialog } from './dom.ts';
+import { staffInvitationUrl } from './staff-invitation-url.ts';
+import type { StaffInvitationInput, StaffInvitationRow } from '../adapters/firebase/staff-invitation-port.ts';
+
+const pageSize = 30;
+
+export interface StaffInvitationManagerUiPort {
+  directory(limit: number): Promise<{ rows: StaffInvitationRow[]; hasMore: boolean; serverNow: number }>;
+  issue(input: StaffInvitationInput, previous?: StaffInvitationRow): Promise<{ token: string }>;
+  cancel(row: StaffInvitationRow): Promise<void>;
+  onInvalidate(listener: () => void): () => void;
+}
+
+/** この端末の日時入力に使う分単位の文字列を作る。 */
+function localDateTime(time: number) {
+  const date = new Date(time);
+  return new Date(time - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+/** 公演に限った既存招待と、本人へ渡す一回限りのリンク発行を表示する。 */
+export function createStaffInvitationManagerScreen(port: StaffInvitationManagerUiPort, publicUrl: string, openDevices: (humanUid: string) => void) {
+  const root = el('section', 'panel stack staff-invitation-manager');
+  const status = el('p', 'muted');
+  status.setAttribute('role', 'status');
+  const feedback = formError('スタッフ招待を確認してください');
+  let rows: StaffInvitationRow[] = [], more = false, serverNow = 0, count = pageSize;
+  let busy = false, authorized = false, disposed = false, generation = 0;
+  let dialog: HTMLDialogElement | undefined;
+
+  /** 照会後の版が一致する行だけ表示する。 */
+  async function load(limit = count) {
+    if (disposed || busy) return;
+    const current = ++generation;
+    busy = true;
+    status.textContent = '招待を確認しています…';
+    feedback.show('');
+    render();
+    try {
+      const page = await port.directory(limit);
+      if (disposed || current !== generation) return;
+      rows = page.rows; more = page.hasMore; serverNow = page.serverNow; count = limit; authorized = true;
+      status.textContent = `${rows.length}件を表示しています。`;
+    } catch {
+      if (disposed || current !== generation) return;
+      authorized = false; rows = []; more = false;
+      feedback.show('最新の招待を確認できません。本人確認または通信状態を確認してください。');
+    } finally {
+      if (!disposed && current === generation) { busy = false; render(); }
+    }
+  }
+
+  /** 発行直後にだけURLを表示し、コピーしてスタッフ本人へ共有できるようにする。 */
+  function showLink(token: string) {
+    const body = el('div', 'stack');
+    const url = staffInvitationUrl(publicUrl, token);
+    const label = el('label', 'seat-field', '招待URL');
+    const value = el('input');
+    value.readOnly = true; value.value = url; label.append(value);
+    const copyResult = el('p', 'muted');
+    copyResult.setAttribute('role', 'status');
+    body.append(el('p', '', '招待したスタッフ本人に、このリンクを送ってください。'), label, copyResult);
+    const copy = button('URLをコピー', () => {
+      void navigator.clipboard.writeText(url).then(() => { copyResult.textContent = 'URLをコピーしました。'; }, () => {
+        value.focus(); value.select(); copyResult.textContent = 'URLを選択しました。コピーして送ってください。';
+      });
+    });
+    dialog = showDialog('招待リンクを発行しました', body, [copy]);
+  }
+
+  /** 発行内容を入力し、同じダイアログで宛先と期限を確認してから送信する。 */
+  function showIssue(previous?: StaffInvitationRow) {
+    const form = el('form', 'authentication-form');
+    const email = el('input');
+    email.type = 'email'; email.required = true; email.maxLength = 254; email.value = previous?.email ?? '';
+    const role = el('select');
+    for (const [value, label] of [['receptionist', '一般受付担当者'], ['temporary', '臨時管理者']]) {
+      const option = el('option', '', label); option.value = value!; role.append(option);
+    }
+    role.value = previous?.role ?? 'receptionist';
+    const start = el('input'), end = el('input'), expiry = el('input');
+    for (const field of [start, end, expiry]) { field.type = 'datetime-local'; field.required = true; }
+    start.value = localDateTime(previous?.startsAt ?? serverNow);
+    if (previous) { end.value = localDateTime(previous.endsAt); expiry.value = localDateTime(previous.expiresAt); }
+    const error = formError('入力を確認してください');
+
+    /** 操作可能な入力欄を日本語のラベルに結び付ける。 */
+    function label(name: string, control: HTMLElement) {
+      const wrapper = el('label', 'seat-field', name);
+      wrapper.append(control);
+      return wrapper;
+    }
+
+    const submit = button(previous ? 'リンクを再発行' : 'リンクを発行', () => form.requestSubmit());
+    form.noValidate = true;
+    form.append(label('招待先メールアドレス', email), label('割り当てる役割', role),
+      label('役割の利用開始', start), label('役割の利用終了', end), label('招待リンクの有効期限', expiry), error.element);
+    dialog = showDialog(previous ? '招待リンクを再発行' : 'スタッフを招待', form, [submit], 'キャンセル');
+    const currentDialog = dialog;
+
+    // 明示的な送信だけを受け取り、入力を作り直さずにエラーを知らせる。
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (submit.disabled || !authorized || disposed) return;
+      const values = [start, end, expiry].map((field) => new Date(field.value).getTime());
+      const [startsAt, endsAt, expiresAt] = values as [number, number, number];
+      const invalid = !email.validity.valid ? [email] : [start, end, expiry].filter((field) => !field.validity.valid);
+      if (invalid.length || !(startsAt < endsAt && serverNow < expiresAt && expiresAt <= endsAt)) {
+        const fields = invalid.length ? invalid : [start, end, expiry];
+        error.show(!email.validity.valid ? 'メールアドレスを正しい形式で入力してください。'
+          : '利用開始・終了と招待の有効期限を確認してください。', fields);
+        fields[0]?.focus();
+        return;
+      }
+
+      submit.disabled = true;
+      error.show('');
+      try {
+        const result = await port.issue({ email: email.value, role: role.value as StaffInvitationInput['role'], startsAt, endsAt, expiresAt }, previous);
+        if (disposed || !authorized || !currentDialog.open) return;
+        currentDialog.close();
+        showLink(result.token);
+        void load();
+      } catch {
+        error.show('リンクを発行できませんでした。期限や通信状態を確認し、結果が不明な場合は一覧を更新してください。');
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  }
+
+  /** 取り消す相手とリンクへの影響を確認し、対象行だけの取消しを依頼する。 */
+  function confirmCancel(row: StaffInvitationRow) {
+    const body = el('div', 'stack');
+    const error = formError('取消しを確認してください');
+    body.append(el('p', '', `${row.email} に発行済みのリンクが使えなくなります。`), error.element);
+    const execute = button('招待を取り消す', () => { void cancel(); });
+    dialog = showDialog('発行済みの招待を取り消す', body, [execute], '戻る');
+    const currentDialog = dialog;
+
+    /** 最新版の取消しを確定してから一覧を更新する。 */
+    async function cancel() {
+      if (execute.disabled || !authorized || disposed) return;
+      execute.disabled = true;
+      try {
+        await port.cancel(row);
+        if (disposed) return;
+        currentDialog.close();
+        void load();
+      } catch {
+        error.show('招待を取り消せませんでした。現在の一覧を再度確認してください。');
+      } finally {
+        execute.disabled = false;
+      }
+    }
+  }
+
+  /** カードは1行につき手元の一覧情報だけから描画する。 */
+  function render() {
+    if (disposed) return;
+    root.replaceChildren(el('h1', '', 'スタッフ招待'), status, feedback.element);
+    const toolbar = actionGroup(button('最新の状態を確認', () => { void load(); }, 'button secondary'));
+    if (authorized) toolbar.prepend(button('スタッフを招待', () => showIssue()));
+    root.append(toolbar);
+    for (const row of rows) {
+      const card = el('article', 'panel stack');
+      const display = row.status === 'accepted' ? '受諾済み' : row.status === 'cancelled' ? '取消し済み'
+        : row.expiresAt <= serverNow ? '期限切れ' : '発行済み';
+      card.append(el('h2', '', row.email), el('p', 'pill', display));
+      const actions = actionGroup();
+      if (row.status !== 'accepted') actions.append(button('リンクを再発行', () => showIssue(row), 'button secondary'));
+      if (row.status === 'pending') actions.append(button('取消し', () => confirmCancel(row), 'button secondary'));
+      if (row.status === 'accepted') actions.append(button('端末の承認を確認', () => openDevices(row.acceptedUid), 'button secondary'));
+      card.append(actions); root.append(card);
+    }
+    if (more) root.append(button('次の30件を表示', () => { void load(count + pageSize); }, 'button secondary'));
+    for (const control of root.querySelectorAll('button')) control.disabled = busy;
+  }
+
+  const unsubscribe = port.onInvalidate(() => {
+    generation++; authorized = false; rows = []; more = busy = false;
+    dialog?.close(); status.textContent = '現在の認可を確認し直してください。';
+    render();
+  });
+  void load();
+
+  /** 離脱時に管理一覧の表示と招待URLを閉じる。 */
+  function dispose() {
+    disposed = true; generation++;
+    dialog?.close(); unsubscribe(); root.replaceChildren();
+  }
+
+  return { element: root, dispose };
+}

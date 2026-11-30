@@ -49,6 +49,28 @@ async function verifyEmail(project, email) {
   expect(response.status).toBe(200);
 }
 
+/** 通常の管理者画面と既存の端末管理画面を、同じ公演のSDKへ接続する。 */
+async function mountManager(page, fixture) {
+  await page.evaluate(async ({ scope, binding }) => {
+    const { createStaffInvitationManagerPort } = await import('/src/adapters/firebase/staff-invitation-port.ts');
+    const { createStaffInvitationManagement } = await import('/src/app/staff-invitation-management.ts');
+    const { getFictionalDeviceDatabase } = await import('/tests/emulator/sdk-fixture.mjs');
+    const database = getFictionalDeviceDatabase(window.devicePrincipals);
+    const authorization = window.managementPort;
+    window.invitationMetrics = [];
+    window.makeDirectory = () => createStaffInvitationManagerPort({ scope, database,
+      fetchCurrent: () => authorization.fetchCurrent(), measure: sample => window.invitationMetrics.push(sample) });
+    const screen = createStaffInvitationManagement(authorization, binding, location.href);
+    document.body.replaceChildren(screen.element);
+  }, { scope: fixture.scope, binding: fixture.binding });
+}
+
+/** 同じ端末時刻で入力する日時を、設定用の文字列にする。 */
+function localInput(time) {
+  const value = new Date(time);
+  return new Date(time - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
 test('INV330-S01 通常SDKで一度だけ割当を確定し、本人が同じ結果を回収して端末を申請する', async ({ page, browser }) => {
   const fixture = await setup(page, browser), recipient = await person();
   const invitedContext = await browser.newContext(), invited = await invitedContext.newPage();
@@ -166,6 +188,107 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
     expect((await readPerformance(fixture)).roles[wrong.uid]).toBeUndefined();
   } finally {
     await invitedContext.close();
+    await fixture.other.close();
+  }
+});
+
+test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者の端末だけを承認する', async ({ page, browser }) => {
+  const fixture = await setup(page, browser), recipient = await person();
+  const guest = await browser.newContext(), incoming = await guest.newPage();
+  try {
+    await mountManager(page, fixture);
+    await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
+    const form = page.getByRole('dialog');
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    await expect(form.getByLabel('招待先メールアドレス')).toHaveAttribute('aria-invalid', 'true');
+    await form.getByLabel('招待先メールアドレス').fill(recipient.email);
+    const now = Date.now();
+    await form.getByLabel('役割の利用終了').fill(localInput(now + 30 * 60_000));
+    await form.getByLabel('招待リンクの有効期限').fill(localInput(now + 20 * 60_000));
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    const link = page.getByRole('dialog', { name: '招待リンクを発行しました' });
+    const firstUrl = await link.getByLabel('招待URL').inputValue();
+    await link.getByRole('button', { name: '閉じる' }).click();
+    await expect(page.getByText('発行済み', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'リンクを再発行', exact: true }).click();
+    await page.getByRole('dialog', { name: '招待リンクを再発行' }).getByRole('button', { name: 'リンクを再発行', exact: true }).click();
+    const newUrl = await link.getByLabel('招待URL').inputValue();
+    expect(firstUrl === newUrl).toBe(false);
+    await link.getByRole('button', { name: '閉じる' }).click();
+    await mountInvitation(incoming, newUrl, fixture.settings);
+    await incoming.getByLabel('メールアドレス', { exact: true }).fill(recipient.email);
+    await incoming.getByLabel('パスワード', { exact: true }).fill(recipient.password);
+    await incoming.getByRole('button', { name: 'メールでログイン' }).click();
+    await incoming.getByRole('button', { name: '招待を受諾する' }).click();
+    await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(incoming.getByText('端末の承認待ちです。管理者に承認を依頼してください。')).toBeVisible();
+
+    await page.getByRole('button', { name: '最新の状態を確認' }).click();
+    await page.getByRole('button', { name: '端末の承認を確認' }).click();
+    await expect(page.locator('.device-card')).toHaveCount(1);
+    await page.getByRole('button', { name: '承認', exact: true }).click();
+    await page.getByRole('dialog', { name: '端末の承認' }).getByRole('button', { name: '承認する' }).click();
+    await expect(page.getByRole('dialog', { name: '変更しました' })).toBeVisible();
+    const saved = await readPerformance(fixture);
+    const assigned = Object.values(saved.devices).find(device => device.humanUid === recipient.uid);
+    expect(assigned).toMatchObject({ active: true, approved: true, preparedRoleRevision: 0 });
+    expect(saved.devices[fixture.staffDevice].approved).toBe(false);
+  } finally {
+    await guest.close();
+    await fixture.other.close();
+  }
+});
+
+test('INV330-S04 一覧をページ単位で取得し、同版再訪では本文0回、更新では該当行だけを読む', async ({ page, browser }) => {
+  const fixture = await setup(page, browser);
+  try {
+    await mountManager(page, fixture);
+    await expect(page.getByText('0件を表示しています。')).toBeVisible();
+    const samples = await page.evaluate(async () => {
+      const directory = window.makeDirectory();
+      const measurements = window.invitationMetrics;
+      const cases = [];
+      const now = Date.now();
+      for (let i = 1; i <= 31; i++) {
+        await directory.issue({ email: `staff-${i}@example.invalid`, role: 'receptionist', startsAt: now - 1000,
+          expiresAt: now + 120_000, endsAt: now + 180_000 });
+        if ([1, 10, 30, 31].includes(i)) {
+          measurements.length = 0;
+          const data = await window.makeDirectory().directory();
+          cases.push({ count: i, rows: data.rows.length, hasMore: data.hasMore, reads: [...measurements] });
+        }
+      }
+      await directory.directory();
+      measurements.length = 0;
+      const all = await directory.directory(60);
+      const next = [...measurements];
+      measurements.length = 0;
+      await directory.directory(60);
+      const repeated = [...measurements];
+      const { reconnectFictionalDevice } = await import('/tests/emulator/sdk-fixture.mjs');
+      await reconnectFictionalDevice(window.devicePrincipals);
+      measurements.length = 0;
+      await directory.directory(60);
+      const reconnected = [...measurements];
+      await directory.issue({ email: all.rows[0].email, role: 'receptionist', startsAt: now - 1000,
+        expiresAt: now + 120_000, endsAt: now + 180_000 }, all.rows[0]);
+      measurements.length = 0;
+      const updated = await directory.directory(60);
+      const delta = [...measurements];
+      return { cases, next, repeated, reconnected, delta, changed: updated.rows[0].revision };
+    });
+    expect(samples.cases.map(({ rows, hasMore }) => ({ rows, hasMore }))).toEqual([
+      { rows: 1, hasMore: false }, { rows: 10, hasMore: false }, { rows: 30, hasMore: false }, { rows: 30, hasMore: true },
+    ]);
+    for (const entry of samples.cases) expect(entry.reads.map(read => read.kind)).toEqual(['head', 'page', 'head']);
+    expect(samples.next.filter(read => read.kind === 'page').map(read => read.records)).toEqual([1]);
+    expect(samples.repeated.map(read => read.kind)).toEqual(['head']);
+    expect(samples.reconnected.map(read => read.kind)).toEqual(['head']);
+    expect(samples.changed).toBe(2);
+    expect(samples.delta.filter(read => read.kind !== 'head').every(read => read.kind === 'delta' && read.records <= 2)).toBe(true);
+    expect(samples.delta.some(read => read.kind === 'delta')).toBe(true);
+    console.log('INV330-S04 SDK本文計測', JSON.stringify(samples));
+  } finally {
     await fixture.other.close();
   }
 });

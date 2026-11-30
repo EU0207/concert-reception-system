@@ -1,0 +1,48 @@
+// 同じ公演のスタッフ招待画面と、対象本人の端末承認画面を接続する。
+
+import type { createAuthorizationPort } from '../adapters/firebase/authorization-port.ts';
+import { createDeviceManagementUiPort } from '../adapters/firebase/device-management-ui-port.ts';
+import type { DeviceKeyScope } from '../storage/device-vault.ts';
+import { createDeviceManagementScreen } from './device-management-screen.ts';
+import { button, el } from './dom.ts';
+import { createStaffInvitationManagerScreen } from './staff-invitation-manager-screen.ts';
+
+/** 公演内の画面切替で以前の表示を解放し、一覧の取得済み版は同じ認可ポートで再利用する。 */
+export function createStaffInvitationManagement(
+  authorization: Awaited<ReturnType<typeof createAuthorizationPort>>,
+  binding: DeviceKeyScope,
+  publicUrl: string,
+) {
+  const element = el('div', 'stack');
+  let current: { dispose(): void } | undefined;
+
+  /** 招待へ戻り、同じ公演の一覧を表示する。 */
+  function openInvitations() {
+    current?.dispose();
+    const screen = createStaffInvitationManagerScreen({
+      ...authorization.staffInvitations,
+      onInvalidate: authorization.onInvalidate,
+    }, publicUrl, openDevices);
+    current = screen;
+    element.replaceChildren(screen.element);
+  }
+
+  /** 選んだ本人の端末を表示し、既存の端末管理で承認する。 */
+  function openDevices(humanUid: string) {
+    current?.dispose();
+    const devices = createDeviceManagementUiPort(authorization, binding);
+    const screen = createDeviceManagementScreen(devices, false, humanUid);
+    current = screen;
+    element.replaceChildren(button('スタッフ招待に戻る', openInvitations, 'button secondary'), screen.element);
+  }
+
+  /** 公演を離れる際に画面とその購読を解放する。 */
+  function dispose() {
+    current?.dispose();
+    current = undefined;
+    element.replaceChildren();
+  }
+
+  openInvitations();
+  return { element, dispose };
+}

@@ -38,7 +38,7 @@ function statusMark(field: string, title: string, tone: 'ok' | 'attention' | 'bl
 }
 
 /** 台帳の表示から端末変更の確定・応答不明後の回収までを扱う。 */
-export function createDeviceManagementScreen(port: DeviceManagementUiPort, preview = false) {
+export function createDeviceManagementScreen(port: DeviceManagementUiPort, preview = false, humanUid?: string) {
   const root = el('section', 'device-management-screen');
   let view: DeviceManagementView | undefined, busy = false, locked = true, disposed = false, version = 0;
   let pending: DeviceChangeInput[] = [], notice = '', error = '', dialog: HTMLDialogElement | undefined;
@@ -214,6 +214,7 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
       root.append(box);
     }
     if (view && !locked) {
+      const displayed = humanUid ? view.inventory.devices.filter((device) => device.humanUid === humanUid) : view.inventory.devices;
       const legend = el('p', 'device-status-legend');
       legend.append(el('span', 'device-legend-ok', '○ 確認済み'),
         el('span', 'device-legend-attention', '△ 要対応'), el('span', 'device-legend-blocked', '× 停止・廃止'),
@@ -229,9 +230,10 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
       const cards = el('div', 'device-cards');
       const retired = el('details', 'device-retired');
       const retiredCards = el('div', 'device-cards');
-      retired.append(el('summary', '', `廃止済み端末一覧（${view.inventory.devices.filter(device => device.retired).length}台）`),
+      retired.append(el('summary', '', `廃止済み端末一覧（${displayed.filter(device => device.retired).length}台）`),
         el('p', 'muted', '廃止済みの端末も、未送信記録の回収確認のため残しています。'), retiredCards);
-      for (const device of view.inventory.devices) {
+      if (humanUid && !displayed.length) cards.append(el('p', 'muted', 'このスタッフからの端末申請はありません。'));
+      for (const device of displayed) {
         const role = view.inventory.roles.find(item => item.humanUid === device.humanUid);
         const card = el('section', 'panel device-card');
         const indicators = el('dl', 'device-status-grid');

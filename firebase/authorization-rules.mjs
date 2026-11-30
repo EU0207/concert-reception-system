@@ -228,6 +228,7 @@ export function authorizationRules() {
     ...ownerLinkRules,
     staffInvitations: invitations.rows,
     staffInvitationKeys: invitations.keys,
+    staffInvitationHead: invitations.head,
     performanceVenue: performanceVenueRules({ root, manager, preparedAuthorization, integer }),
     images: venueImages.images,
     ...sharedSeats.seatRules,

@@ -1,7 +1,7 @@
 // スタッフ招待の発行・取消しと、確認済み本人による公演の割当を通常SDKで扱う。
 
-import { get, limitToFirst, orderByKey, query, ref, serverTimestamp, set, startAfter, update } from 'firebase/database';
-import type { Database } from 'firebase/database';
+import { get, increment, limitToFirst, orderByChild, orderByKey, query, ref, serverTimestamp, startAfter, startAt, update } from 'firebase/database';
+import type { Database, QueryConstraint } from 'firebase/database';
 import type { Scope } from '../../domain/seats/types.ts';
 import { checkScope, isId, requireValue } from '../../domain/seats/validation.ts';
 import { createOwnerDeviceToken, ownerDeviceLinkDigest } from '../../domain/authorization/device-registration.ts';
@@ -30,6 +30,8 @@ export interface StaffInvitationRow extends StaffInvitationLink {
   status: 'pending' | 'cancelled' | 'accepted';
   issuedAt: number;
   issuedBy: string;
+  changedAt: number;
+  acceptedUid: string;
 }
 
 export interface StaffInvitationReceipt {
@@ -45,12 +47,24 @@ interface ManagerContext {
   scope: Scope;
   database: Database;
   fetchCurrent(): Promise<{ snapshot: AuthorizationSnapshot; serverNow: number }>;
+  measure?(sample: { kind: 'head' | 'page' | 'delta'; records: number; jsonBytes: number }): void;
 }
 
 interface InviteeContext {
   environmentId: string;
   database: Database;
   verify(): Promise<HumanIdentity>;
+}
+
+interface InvitationHead {
+  revision: number;
+  changedAt: number;
+  count: number;
+}
+
+/** この変更を一覧の版へ結び付ける。版と件数は別端末との並行変更にも対応する。 */
+function invitationHeadUpdate(inviteId: string, newRow = false) {
+  return { inviteId, revision: increment(1), changedAt: serverTimestamp(), count: increment(newRow ? 1 : 0) };
 }
 
 /** 招待URLを発行できる操作者が、対象公演で現在も有効かを毎回確認する。 */
@@ -68,17 +82,86 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
   const environment = `environments/${context.scope.environmentId}`;
   const performance = `performances/${context.scope.performanceId}`;
   const rows = `${performance}/staffInvitations`;
+  const headPath = `${performance}/staffInvitationHead`;
+  let cached: { actor: string; head: InvitationHead; rows: Map<string, StaffInvitationRow>; through: string | undefined } | undefined;
+
+  /** 招待内容や識別子を記録せず、一覧のSDK読取りと本文サイズだけを計測へ渡す。 */
+  function measure(kind: 'head' | 'page' | 'delta', value: unknown, records: number) {
+    if (context.measure) context.measure({ kind, records, jsonBytes: new TextEncoder().encode(JSON.stringify(value)).length });
+  }
+
+  /** 認可された取得条件で一覧の一部を読み、キーの順序を保持する。 */
+  async function readRows(constraints: QueryConstraint[], kind: 'page' | 'delta' = 'page'): Promise<StaffInvitationRow[]> {
+    const snapshot = await get(query(ref(context.database, `${environment}/${rows}`), ...constraints, limitToFirst(STAFF_INVITATION_PAGE_SIZE)));
+    const result: StaffInvitationRow[] = [];
+
+    snapshot.forEach((item) => { result.push(item.val() as StaffInvitationRow); });
+    measure(kind, snapshot.val(), result.length);
+    return result;
+  }
 
   /** 公演内の現行一覧を、行ごとの追加取得なしで30件まで返す。 */
   async function list(after?: string): Promise<StaffInvitationRow[]> {
     requireValue(after === undefined || isId(after), 'INVALID_INVITATION_CURSOR');
     await manager(context);
-    const constraints = [orderByKey(), ...(after ? [startAfter(after)] : []), limitToFirst(STAFF_INVITATION_PAGE_SIZE)];
-    const snapshot = await get(query(ref(context.database, `${environment}/${rows}`), ...constraints));
-    const result: StaffInvitationRow[] = [];
+    return readRows([orderByKey(), ...(after ? [startAfter(after)] : [])]);
+  }
 
-    snapshot.forEach((item) => { result.push(item.val() as StaffInvitationRow); });
-    return result;
+  /** 取得する本文の版を確認する。空の公演は版0として扱う。 */
+  async function head(): Promise<InvitationHead> {
+    const value = (await get(ref(context.database, `${environment}/${headPath}`))).val() as InvitationHead | null;
+    measure('head', value, Number(value !== null));
+    return value ?? { revision: 0, changedAt: 0, count: 0 };
+  }
+
+  /** 同じ版は本文を再取得せず、変更時は更新された行と未取得ページだけを読む。 */
+  async function directory(limit = STAFF_INVITATION_PAGE_SIZE) {
+    requireValue(Number.isSafeInteger(limit) && limit > 0, 'INVALID_INVITATION_LIST_LIMIT');
+    const { snapshot, serverNow } = await manager(context);
+    const actor = [snapshot.role.humanUid, snapshot.role.revision, snapshot.deviceAuthUid, snapshot.device.storageEpoch].join(':');
+    if (cached?.actor !== actor) cached = undefined;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const version = await head();
+      const unmodified = cached?.head.revision === version.revision;
+      const current = new Map(cached?.rows);
+      let through = cached?.through;
+
+      if (cached && !unmodified) {
+        // 同じ時刻の別更新を取りこぼさないよう、前回の最終時刻を含めて取得する。
+        const complete = cached.rows.size === cached.head.count;
+        let tail: StaffInvitationRow | undefined;
+        do {
+          const cursor = tail ? startAfter(tail.changedAt, tail.inviteId) : startAt(cached.head.changedAt);
+          const changed = await readRows([orderByChild('changedAt'), cursor], 'delta');
+          for (const row of changed) {
+            if (complete || (through && row.inviteId <= through)) current.set(row.inviteId, row);
+          }
+          if (changed.length < STAFF_INVITATION_PAGE_SIZE) break;
+          tail = changed.at(-1);
+        } while (tail && tail.changedAt <= version.changedAt);
+        if (complete) through = [...current.keys()].sort().at(-1);
+      }
+
+      let fetched = false;
+      while (current.size < Math.min(limit, version.count)) {
+        const next = await readRows([orderByKey(), ...(through ? [startAfter(through)] : [])]);
+        fetched = true;
+        for (const row of next) current.set(row.inviteId, row);
+        if (next.length < STAFF_INVITATION_PAGE_SIZE) break;
+        through = next.at(-1)?.inviteId;
+      }
+      if (current.size === version.count) through = [...current.keys()].sort().at(-1);
+
+      // 取得途中で版が変わった本文は採用しない。認可の照合は省略しない。
+      if ((fetched || !unmodified && cached) && (await head()).revision !== version.revision) continue;
+      requireValue(current.size >= Math.min(limit, version.count), 'INVITATION_LIST_INCOMPLETE');
+      cached = { actor, head: version, rows: current, through };
+      const sorted = [...current.keys()].sort().slice(0, limit).map((id) => current.get(id)!);
+      return { rows: sorted, hasMore: version.count > sorted.length, serverNow };
+    }
+
+    throw new Error('INVITATION_LIST_CHANGED');
   }
 
   /** 新しいリンクと管理用の行・照合先を同時保存し、平文は結果を返す間だけ保持する。 */
@@ -107,8 +190,10 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     try {
       await update(ref(context.database, environment), {
         [`staffInvitationLinks/${digest}`]: link,
-        [rowPath]: { ...link, email, status: 'pending', issuedAt: serverTimestamp(), issuedBy: snapshot.role.humanUid },
+        [rowPath]: { ...link, email, status: 'pending', issuedAt: serverTimestamp(), issuedBy: snapshot.role.humanUid,
+          changedAt: serverTimestamp(), acceptedUid: '' },
         [keyPath]: digest,
+        [headPath]: invitationHeadUpdate(link.inviteId, !previous),
       });
     } catch (error) {
       // 応答が不明なときは同じ照合先を確認する。新しい操作として再発行しない。
@@ -124,10 +209,13 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     requireValue(row.performanceId === context.scope.performanceId && isId(row.inviteId)
       && row.status === 'pending', 'INVALID_INVITATION_CANCELLATION');
     await manager(context);
-    await set(ref(context.database, `${environment}/${rows}/${row.inviteId}`), { ...row, status: 'cancelled' });
+    await update(ref(context.database, environment), {
+      [`${rows}/${row.inviteId}`]: { ...row, status: 'cancelled', changedAt: serverTimestamp() },
+      [headPath]: invitationHeadUpdate(row.inviteId),
+    });
   }
 
-  return { list, issue, cancel };
+  return { list, directory, issue, cancel };
 }
 
 /** 担当公演の割当前から使える、確認済み本人専用の招待窓口を作る。 */
@@ -171,6 +259,9 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
     };
     const writes: Record<string, unknown> = {
       [`${performance}/staffInvitations/${link.inviteId}/status`]: 'accepted',
+      [`${performance}/staffInvitations/${link.inviteId}/acceptedUid`]: human.uid,
+      [`${performance}/staffInvitations/${link.inviteId}/changedAt`]: serverTimestamp(),
+      [`${performance}/staffInvitationHead`]: invitationHeadUpdate(link.inviteId),
       [`${performance}/roles/${human.uid}`]: role,
       [resultPath]: {
         performanceId: link.performanceId, inviteId: link.inviteId, revision: link.revision,

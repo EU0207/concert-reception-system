@@ -9,8 +9,11 @@ const links = 'staffInvitationLinks';
 const receipts = 'staffInvitationReceipts';
 const rows = 'staffInvitations';
 const keys = 'staffInvitationKeys';
+const head = 'staffInvitationHead';
 const linkFields = ['performanceId', 'inviteId', 'revision', 'role', 'startsAt', 'endsAt', 'expiresAt'];
-const rowFields = [...linkFields, 'email', 'status', 'issuedAt', 'issuedBy'];
+const rowFields = [...linkFields, 'email', 'status', 'issuedAt', 'issuedBy', 'changedAt', 'acceptedUid'];
+const stableRowFields = rowFields.filter((key) => key !== 'status' && key !== 'changedAt');
+const acceptanceRowFields = stableRowFields.filter((key) => key !== 'acceptedUid');
 const receiptFields = ['performanceId', 'inviteId', 'revision', 'humanUid', 'roleRevision', 'acceptedAt'];
 const inviteIdPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
 const permissionKeys = [
@@ -62,13 +65,23 @@ function recentManager(performance, manager) {
   return `(${manager} && ${authTime} <= now && now - ${authTime} <= 900000)`;
 }
 
+/** 一覧の更新版は1だけ進め、同時に保存する1行と紐付ける。 */
+function nextHead(before, after, id, row) {
+  const old = `${before}.child('${head}')`;
+  const next = `${after}.child('${head}')`;
+  const previous = rowAt(before, id);
+  return `${value(next, 'inviteId')} === ${id} && ${value(next, 'revision')} === (${old}.exists() ? ${value(old, 'revision')} + 1 : 1)
+    && ${value(next, 'count')} === ((${old}.exists() ? ${value(old, 'count')} : 0) + (${previous}.exists() ? 0 : 1))
+    && ${value(next, 'changedAt')} === now && ${value(row, 'changedAt')} === now`;
+}
+
 /** 承認済み管理端末の現在の操作者と招待の入力を照合する。 */
 function issuance(performance, id, row, previous, manager, integer) {
   const control = `${performance}.child('control')`;
   const actorDevice = `${performance}.child('devices').child(auth.uid)`;
 
   return `(${recentManager(performance, manager)} && ${value(row, 'inviteId')} === ${id}
-    && ${id}.matches(/${inviteIdPattern}/) && ${value(row, 'status')} === 'pending'
+    && ${id}.matches(/${inviteIdPattern}/) && ${value(row, 'status')} === 'pending' && ${value(row, 'acceptedUid')} === ''
     && (!${previous}.exists() || ${value(previous, 'status')} === 'pending' || ${value(previous, 'status')} === 'cancelled')
     && ${value(row, 'revision')} === (${previous}.exists() ? ${value(previous, 'revision')} + 1 : 1)
     && ${value(row, 'issuedAt')} === now && ${value(row, 'issuedBy')} === ${value(actorDevice, 'humanUid')}
@@ -95,7 +108,8 @@ function acceptance({ before, after, postEnvironment, id, digest, uid, performan
 
   return `(${invitee(previous)} && auth.uid === ${uid} && ${open(link, before, digest)}
     && ${value(link, 'inviteId')} === ${id} && ${value(link, 'performanceId')} === ${performanceId}
-    && ${value(row, 'status')} === 'accepted' && ${equal(row, previous, rowFields.filter((field) => field !== 'status'))}
+    && ${value(row, 'status')} === 'accepted' && ${value(row, 'acceptedUid')} === ${uid}
+    && ${equal(row, previous, acceptanceRowFields)}
     && !${priorRole}.exists() && ${revision} === 1
     && ${value(role, 'environmentId')} === $environmentId && ${value(role, 'performanceId')} === ${performanceId}
     && ${value(role, 'humanUid')} === ${uid} && ${value(role, 'lastOperationId')} === ${id}
@@ -121,7 +135,7 @@ export function invitationPerformanceRules({ manager, integer }) {
     && !${oldLink}.exists() && ${newLink}.exists() && ${equal('newData', newLink, linkFields)}
     && ${value('newData', 'performanceId')} === $performanceId`;
   const cancelled = `${recentManager(performanceRoot, manager)} && ${value('data', 'status')} === 'pending'
-    && ${value('newData', 'status')} === 'cancelled' && ${equal('newData', 'data', rowFields.filter((key) => key !== 'status'))}`;
+    && ${value('newData', 'status')} === 'cancelled' && ${equal('newData', 'data', stableRowFields)}`;
   const accepted = acceptance({ before: performanceRoot, after: post, postEnvironment, id: '$inviteId',
     digest: `${keyAt(performanceRoot, '$inviteId')}.val()`, uid: 'auth.uid', performanceId: '$performanceId' });
 
@@ -135,9 +149,14 @@ export function invitationPerformanceRules({ manager, integer }) {
 
   return {
     rows: {
-      '.read': `${manager} && query.orderByKey && query.limitToFirst > 0 && query.limitToFirst <= 30`,
-      $inviteId: record(rowFields, manager, `(${issued}) || (${cancelled}) || (${accepted})`),
+      '.read': `${manager} && (query.orderByKey || query.orderByChild === 'changedAt') && query.limitToFirst > 0 && query.limitToFirst <= 30`,
+      '.indexOn': ['changedAt'],
+      $inviteId: record(rowFields, manager, `(${nextHead(performanceRoot, post, '$inviteId', 'newData')})
+        && ((${issued}) || (${cancelled}) || (${accepted}))`),
     },
+    head: record(['inviteId', 'revision', 'changedAt', 'count'], manager, `(${nextHead(performanceRoot, 'newData.parent()', value('newData', 'inviteId'), rowAt('newData.parent()', value('newData', 'inviteId')))})
+      && (${value(rowAt(performanceRoot, value('newData', 'inviteId')), 'status')} !== ${value(rowAt('newData.parent()', value('newData', 'inviteId')), 'status')}
+        || ${value(rowAt(performanceRoot, value('newData', 'inviteId')), 'revision')} !== ${value(rowAt('newData.parent()', value('newData', 'inviteId')), 'revision')})`),
     keys: {
       $inviteId: {
         '.read': manager,
