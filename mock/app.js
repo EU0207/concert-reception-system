@@ -159,6 +159,7 @@ const screens = {
   result: '受付結果',
   venue: '会場席管理',
   messages: 'スタッフ連絡',
+  rolePreparation: '臨時管理者の追加準備',
   management: '当日管理',
   close: '公演終了・締め'
 };
@@ -193,11 +194,12 @@ function toast(message) {
 function header() {
   const day = dayScreens.has(S.screen);
   const back = day && S.screen !== 'day';
+  const appointment = pendingTemporaryAppointment();
   return `<header class="top"><div class="top-left">` +
     `<button class="iconbtn menu-toggle" data-action="menuOpen" aria-label="メニューを開く" aria-controls="app-menu" aria-expanded="${S.drawerOpen}">☰</button>` +
     `${back ? `<button class="iconbtn" data-action="back" aria-label="前の画面へ戻る">←</button>` : ''}` +
     `<div class="identity"><strong>${esc(S.form.title)}</strong>2027/10/10 · ${esc(S.role)}</div></div>` +
-    `<div class="top-right">${day && S.screen !== 'result' ? `<button class="iconbtn" data-action="messages" aria-label="スタッフ連絡、未読${S.unread}件">♧${S.unread ? `<span class="badge">${S.unread > 9 ? '9+' : S.unread}</span>` : ''}</button>` : ''}` +
+    `<div class="top-right">${day && S.screen !== 'result' ? `<button class="iconbtn" data-action="messages" aria-label="スタッフ連絡、未読${S.unread}件${appointment ? '、対応が必要' : ''}">♧${appointment ? '<span class="attention-badge" aria-hidden="true">!</span>' : ''}${S.unread ? `<span class="badge">${S.unread > 9 ? '9+' : S.unread}</span>` : ''}</button>` : ''}` +
     `<button class="iconbtn" data-action="connection" aria-label="通信状態を確認">${S.online ? '◉' : '⊘'}</button></div></header>`;
 }
 
@@ -577,6 +579,7 @@ function body() {
     result,
     venue,
     messages,
+    rolePreparation,
     management,
     close
   }[S.screen] || home)();

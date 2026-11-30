@@ -162,6 +162,21 @@ h3 {
   place-items:center;
   padding:0 4px
 }
+.attention-badge {
+  position: absolute;
+  left: -4px;
+  top: -7px;
+  min-width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
+  background: #774100;
+  color: #fff;
+  font-size: .78rem;
+  font-weight: 700;
+}
+
 .identity {
   font-size:.82rem;
   line-height:1.35
