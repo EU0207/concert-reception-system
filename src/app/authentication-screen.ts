@@ -15,6 +15,12 @@ export interface AuthenticationUiPort {
   onChange(listener: () => void): () => void;
 }
 
+/** 招待画面が既存のメール認証に初回登録を加え、本人確認を受け取る契約。 */
+interface InvitationAuthentication {
+  register(email: string, password: string): Promise<void>;
+  onIdentity(identity: HumanIdentity | null): void;
+}
+
 /** 資格情報を表示・保存せず、利用者が対処できる認証エラーだけを返す。 */
 function errorMessage(error: unknown): string {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
@@ -35,7 +41,7 @@ function passwordError(value: string): string {
 }
 
 /** 認証操作の重複と古い応答を防ぎ、入力画面と本人確認状態を表示する。 */
-export function createAuthenticationScreen(port: AuthenticationUiPort, preview = false) {
+export function createAuthenticationScreen(port: AuthenticationUiPort, preview = false, invitation?: InvitationAuthentication) {
   const root = el('section', 'panel authentication-screen');
   let identity: HumanIdentity | null = null, initialized = false, busy = false, disposed = false, version = 0;
   let email = '', password = '', reauth = false, error = '', notice = '';
@@ -91,6 +97,7 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
       const result = await port.identity();
       if (disposed || current !== version) return;
       identity = result;
+      invitation?.onIdentity(identity);
       notice = success;
       reauth = false;
     } catch (cause) {
@@ -106,7 +113,11 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
     const current = ++version;
     try {
       const result = await port.identity();
-      if (!disposed && current === version) { identity = result; initialized = true; reauth = false; inputError = undefined; render(); }
+      if (!disposed && current === version) {
+        identity = result; initialized = true; reauth = false; inputError = undefined;
+        invitation?.onIdentity(identity);
+        render();
+      }
     } catch {
       if (!disposed && current === version) { initialized = true; error = '本人の状態を確認できません。接続を確認して、もう一度お試しください。'; render(); }
     }
@@ -124,7 +135,8 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
     const actions = el('div', 'authentication-actions');
     if (!identity) {
       const google = button('Googleでログイン', () => { void act(() => port.google()); });
-      root.append(el('p', '', '管理者・代理管理者はGoogle、公演限定スタッフはメールとパスワードでログインします。'), google);
+      if (invitation) root.append(el('p', '', '招待されたメールアドレスを入力してください。'));
+      else root.append(el('p', '', '管理者・代理管理者はGoogle、公演限定スタッフはメールとパスワードでログインします。'), google);
       const form = el('form', 'authentication-form');
       form.noValidate = true;
       form.append(field('メールアドレス', 'email', email, (value) => { email = value; }),
@@ -136,7 +148,13 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
         const address = email;
         void act(() => port.resetPassword(address), '該当するアカウントがある場合、再設定メールを送信しました。メールをご確認ください。');
       }, 'button secondary');
-      actions.append(login, reset); form.append(actions); root.append(form);
+      actions.append(login);
+      if (invitation) actions.append(button('初回登録', () => {
+        if (!validate(true)) return;
+        const address = email, credential = password;
+        void act(() => invitation.register(address, credential), 'アカウントを作成しました。続けて確認メールを送信してください。');
+      }, 'button secondary'));
+      actions.append(reset); form.append(actions); root.append(form);
       // フォーム送信時だけ認証を開始し、入力値をログへ渡さない。
       form.addEventListener('submit', (event) => {
         event.preventDefault();
@@ -148,9 +166,9 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
       root.append(el('p', 'pill', identity.emailVerified ? (preview ? '見本：本人認証後の表示' : '本人認証済み') : 'メール確認が必要です'));
       if (!identity.emailVerified) {
         root.append(el('p', '', '確認メールのリンクを開いた後、「確認状況を更新」を押してください。'));
-        actions.append(button('確認メールを再送', () => { void act(() => port.verification(), '確認メールを送信しました。'); }, 'button secondary'),
+        actions.append(button(invitation ? '確認メールを送信' : '確認メールを再送', () => { void act(() => port.verification(), '確認メールを送信しました。'); }, 'button secondary'),
           button('確認状況を更新', () => { void act(() => port.refresh()); }, 'button secondary'));
-      } else {
+      } else if (!invitation) {
         root.append(el('p', '', '公演の権限と端末準備は未確認です。本人認証だけでは業務操作を開始できません。'));
         if (reauth) {
           if (identity.provider === 'password') root.append(
@@ -165,7 +183,7 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
           }));
           actions.append(button('戻る', () => { reauth = false; password = ''; error = ''; inputError = undefined; render(); }, 'button secondary'));
         } else actions.append(button('本人確認をやり直す', () => { reauth = true; notice = error = ''; render(); }, 'button secondary'));
-      }
+      } else if (identity.provider !== 'password') root.append(el('p', '', 'メールとパスワードでログインし直してください。'));
       actions.append(button('ログアウト', () => { void act(() => port.signOut(), 'ログアウトしました。端末に保存したデータは保持しています。'); }, 'button secondary'));
       root.append(actions);
     }
