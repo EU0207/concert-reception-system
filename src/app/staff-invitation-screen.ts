@@ -68,13 +68,13 @@ export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: 
   /** 招待を明示的に受諾し、役割と同じ操作で確定した結果を表示する。 */
   function accept(link: StaffInvitationLink) {
     return act(() => port.accept(token, link), (receipt) => { invitation = { kind: 'accepted', receipt }; },
-      '招待を受諾できませんでした。最新の招待と接続状態をご確認ください。');
+      '公演スタッフとして参加できませんでした。最新の招待と接続状態をご確認ください。');
   }
 
   /** 受諾した公演で、本人が今使っている端末の承認を申請する。 */
   function requestDevice(performanceId: string) {
     return act(() => port.requestDevice(performanceId), (result) => { device = result; },
-      '端末の申請を確認できません。接続状態を確認して、もう一度お試しください。');
+      '端末の承認申請を確認できません。接続状態を確認して、もう一度お試しください。');
   }
 
   /** 本人の確認状態に合わせて、現在進められる操作と次の案内を出す。 */
@@ -88,16 +88,17 @@ export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: 
       const link = invitation.link;
       const role = link.role === 'temporary' ? '臨時管理者' : '一般受付担当者';
       const until = new Date(link.expiresAt).toLocaleString('ja-JP');
-      panel.append(el('h2', '', '招待を受諾する'), el('p', '', `この公演での役割は「${role}」です。`),
-        el('p', 'muted', `受諾期限は ${until} です。`));
-      actions.append(button('招待を受諾する', () => { void accept(link); }));
+      panel.append(el('h2', '', '公演スタッフとして参加'), el('p', '', `この公演での役割は「${role}」です。`),
+        el('p', 'muted', `招待リンクの有効期限は ${until} です。`));
+      actions.append(button('公演スタッフとして参加する', () => { void accept(link); }));
     } else if (invitation?.kind === 'accepted') {
       const { performanceId } = invitation.receipt;
-      panel.append(el('h2', '', '招待を受諾しました'));
+      panel.append(el('h2', '', '公演スタッフとして参加しました'));
       if (device === 'pending') panel.append(el('p', 'notice', '端末の承認待ちです。管理者に承認を依頼してください。'));
-      else if (device === 'approved') panel.append(el('p', 'notice', 'この端末は承認済みです。'));
+      else if (device === 'approved') panel.append(el('p', 'notice', '端末承認済みです。公演の事前準備に進めます。'));
       else {
-        panel.append(el('p', '', '続いて、この端末を公演で使う為に「この端末の承認を申請」してください。'));
+        panel.append(el('h3', '', '端末の承認申請'),
+          el('p', '', '続いて「この端末の承認を申請」を押してください。管理者の承認後、この端末で公演の事前準備に進めます。'));
         actions.append(button('この端末の承認を申請', () => { void requestDevice(performanceId); }));
       }
     } else {

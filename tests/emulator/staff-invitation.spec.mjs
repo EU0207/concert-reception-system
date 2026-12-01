@@ -194,7 +194,7 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
     await expect(testLink).toHaveCount(0);
     await expect(incoming.getByLabel('メールアドレス', { exact: true })).toHaveCount(0);
     expect(new URL(incoming.url()).hash).toBe('#/staff-invitation');
-    await expect(incoming.getByRole('button', { name: '招待を受諾する' })).toHaveCount(0);
+    await expect(incoming.getByRole('button', { name: '公演スタッフとして参加する' })).toHaveCount(0);
     expect(dbConnections).toHaveLength(0);
 
     await incoming.getByRole('button', { name: 'アカウントをお持ちの方' }).click();
@@ -216,18 +216,19 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
     await expect(incoming.getByRole('status')).toContainText('確認メールを送信しました');
     await expect(testLink).toBeVisible();
     expect(dbConnections).toHaveLength(0);
-    await expect(incoming.getByRole('button', { name: '招待を受諾する' })).toHaveCount(0);
+    await expect(incoming.getByRole('button', { name: '公演スタッフとして参加する' })).toHaveCount(0);
 
     await incoming.goto('about:blank');
     await mountInvitation(incoming, url, fixture.settings);
     await expect(incoming.getByText('メール確認が必要です', { exact: true })).toBeVisible();
     await verifyEmail(fixture.settings.firebase.projectId, email);
     await incoming.getByRole('button', { name: '確認状況を更新' }).click();
-    await expect(incoming.getByRole('button', { name: '招待を受諾する' })).toBeVisible();
+    await expect(incoming.getByRole('button', { name: '公演スタッフとして参加する' })).toBeVisible();
     const humanUid = await incoming.evaluate(() => window.invitedHumanAuth.currentUser.uid);
     expect((await readPerformance(fixture)).roles[humanUid]).toBeUndefined();
-    await incoming.getByRole('button', { name: '招待を受諾する' }).click();
-    await expect(incoming.getByRole('heading', { name: '招待を受諾しました' })).toBeVisible();
+    await incoming.getByRole('button', { name: '公演スタッフとして参加する' }).click();
+    await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加しました' })).toBeVisible();
+    await expect(incoming.getByRole('heading', { name: '端末の承認申請', exact: true })).toBeVisible();
     await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
     await expect(incoming.getByText('端末の承認待ちです。管理者に承認を依頼してください。')).toBeVisible();
     const before = await readPerformance(fixture);
@@ -236,7 +237,7 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
 
     await incoming.goto('about:blank');
     await mountInvitation(incoming, url, fixture.settings);
-    await expect(incoming.getByRole('heading', { name: '招待を受諾しました' })).toBeVisible();
+    await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加しました' })).toBeVisible();
     await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
     await expect(incoming.getByText('端末の承認待ちです。管理者に承認を依頼してください。')).toBeVisible();
     expect((await readPerformance(fixture)).deviceRegistrationRequests[deviceUid]).toEqual(before.deviceRegistrationRequests[deviceUid]);
@@ -247,7 +248,7 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
     await incoming.getByLabel('パスワード', { exact: true }).fill(wrong.password);
     await incoming.getByRole('button', { name: 'メールでログイン' }).click();
     await expect(incoming.getByText(/招待を確認できません。/)).toBeVisible();
-    await expect(incoming.getByRole('heading', { name: '招待を受諾しました' })).toHaveCount(0);
+    await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加しました' })).toHaveCount(0);
     expect((await readPerformance(fixture)).roles[wrong.uid]).toBeUndefined();
   } finally {
     await invitedContext.close();
@@ -324,13 +325,14 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await incoming.getByLabel('メールアドレス', { exact: true }).fill(recipient.email);
     await incoming.getByLabel('パスワード', { exact: true }).fill(recipient.password);
     await incoming.getByRole('button', { name: 'メールでログイン' }).click();
-    await expect(incoming.getByRole('heading', { name: '招待を受諾する' })).toBeVisible();
+    await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加', exact: true })).toBeVisible();
     await expectPanelGap(incoming.locator('.staff-invitation-screen > .panel'));
-    await incoming.getByRole('button', { name: '招待を受諾する' }).click();
+    await incoming.getByRole('button', { name: '公演スタッフとして参加する' }).click();
     await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
     await expect(incoming.getByText('端末の承認待ちです。管理者に承認を依頼してください。')).toBeVisible();
 
     await page.getByRole('button', { name: '最新の状態を確認' }).click();
+    await expect(page.getByText('公演スタッフとして参加済み', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '端末の承認を確認' }).click();
     await expect(page.locator('.device-card')).toHaveCount(1);
     await page.getByRole('button', { name: '承認', exact: true }).click();
@@ -340,6 +342,11 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     const assigned = Object.values(saved.devices).find(device => device.humanUid === recipient.uid);
     expect(assigned).toMatchObject({ active: true, approved: true, preparedRoleRevision: 0 });
     expect(saved.devices[fixture.staffDevice].approved).toBe(false);
+
+    await incoming.goto('about:blank');
+    await mountInvitation(incoming, newUrl, fixture.settings);
+    await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(incoming.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
 
     await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
     await page.getByRole('button', { name: 'スタッフ招待に戻る' }).click();

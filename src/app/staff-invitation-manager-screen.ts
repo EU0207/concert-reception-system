@@ -261,7 +261,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     root.append(toolbar);
     for (const row of rows) {
       const card = el('article', 'panel stack');
-      const display = row.status === 'accepted' ? '受諾済み' : row.status === 'cancelled' ? '取消し済み'
+      const display = row.status === 'accepted' ? '公演スタッフとして参加済み' : row.status === 'cancelled' ? '取消し済み'
         : row.expiresAt <= serverNow ? '期限切れ' : '発行済み';
       card.append(el('h2', '', row.email), el('p', 'pill', display));
       const actions = actionGroup();
