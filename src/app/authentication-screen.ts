@@ -22,6 +22,8 @@ interface InvitationAuthentication {
   openTestVerificationLink?: (() => Promise<void>) | undefined;
 }
 
+type InvitationEntry = 'register' | 'login';
+
 /** 資格情報を表示・保存せず、利用者が対処できる認証エラーだけを返す。 */
 function errorMessage(error: unknown): string {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
@@ -46,6 +48,7 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
   const root = el('section', 'panel authentication-screen');
   let identity: HumanIdentity | null = null, initialized = false, busy = false, disposed = false, version = 0;
   let email = '', password = '', reauth = false, error = '', notice = '';
+  let invitationEntry: InvitationEntry | undefined;
   let verificationSentFor: string | undefined;
   let inputError: { field: 'email' | 'password'; reason: string } | undefined;
 
@@ -55,7 +58,9 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
     input.type = type;
     input.value = value;
     input.disabled = busy;
-    input.autocomplete = type === 'password' ? 'current-password' : 'username';
+    input.autocomplete = type === 'password'
+      ? (invitationEntry === 'register' && !identity ? 'new-password' : 'current-password')
+      : 'username';
     input.maxLength = type === 'password' ? 20 : 254;
     const validation = formError(`${label}を確認してください`);
     if (inputError?.field === type) validation.show(inputError.reason, [input]);
@@ -125,45 +130,77 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
     }
   }
 
+  /** 招待の入口を切り替え、パスワードと直前のエラーを次のフォームへ持ち越さない。 */
+  function chooseInvitationEntry(entry?: InvitationEntry) {
+    invitationEntry = entry;
+    password = error = notice = '';
+    inputError = undefined;
+    render();
+    root.querySelector('h2')?.focus();
+  }
+
+  /** 選択した手続きの入力欄と送信ボタンだけを表示する。 */
+  function renderEmailForm(actions: HTMLDivElement, registration: InvitationAuthentication | undefined) {
+    const form = el('form', 'authentication-form');
+    form.noValidate = true;
+    form.append(field('メールアドレス', 'email', email, (value) => { email = value; }),
+      field('パスワード', 'password', password, (value) => { password = value; }),
+      el('p', 'muted', '半角英字と数字を含む6～20文字'));
+    const submit = button(registration ? '初回登録' : 'メールでログイン', () => {});
+    submit.type = 'submit';
+    actions.append(submit);
+    if (!registration) actions.append(button('パスワードを忘れた場合', () => {
+      if (!validate(false)) return;
+      const address = email;
+      void act(() => port.resetPassword(address), '該当するアカウントがある場合、再設定メールを送信しました。メールをご確認ください。');
+    }, 'button secondary'));
+    if (invitation) actions.append(button('戻る', () => chooseInvitationEntry(), 'button secondary'));
+    form.append(actions);
+    root.append(form);
+
+    // Enterキーでも、選択した手続きだけを実行する。
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!validate(true)) return;
+      const address = email, credential = password;
+      if (registration) {
+        void act(() => registration.register(address, credential), 'アカウントを作成しました。続けて確認メールを送信してください。');
+      } else {
+        void act(() => port.password(address, credential));
+      }
+    });
+  }
+
   /** 状態に応じて認証・メール確認・再認証のフォームを表示する。 */
   function render() {
     if (disposed) return;
     root.setAttribute('aria-busy', String(busy || !initialized));
-    root.replaceChildren(el('h2', '', 'ログインと本人確認'));
+    const registration = invitationEntry === 'register' ? invitation : undefined;
+    let title = 'ログインと本人確認';
+    if (!identity && invitation) {
+      if (invitationEntry === 'register') title = '初回登録';
+      else if (invitationEntry === 'login') title = 'メールでログイン';
+      else title = '招待の手続きを選ぶ';
+    }
+    const heading = el('h2', '', title);
+    heading.tabIndex = -1;
+    root.replaceChildren(heading);
     if (preview) root.append(el('p', 'notice', '画面確認用の見本です。実際のGoogleログインやメール送信は行いません。'));
     const alert = el('p', 'field-error', error), status = el('p', 'muted', busy || !initialized ? '確認しています…' : notice);
     alert.setAttribute('role', 'alert'); status.setAttribute('role', 'status');
     root.append(alert, status);
     const actions = el('div', 'authentication-actions');
-    if (!identity) {
-      const google = button('Googleでログイン', () => { void act(() => port.google()); });
-      if (invitation) root.append(el('p', '', '招待されたメールアドレスで、初めて使う場合は「初回登録」、登録済みの場合は「メールでログイン」を選んでください。'));
-      else root.append(el('p', '', '管理者・代理管理者はGoogle、公演限定スタッフはメールとパスワードでログインします。'), google);
-      const form = el('form', 'authentication-form');
-      form.noValidate = true;
-      form.append(field('メールアドレス', 'email', email, (value) => { email = value; }),
-        field('パスワード', 'password', password, (value) => { password = value; }),
-        el('p', 'muted', '半角英字と数字を含む6～20文字'));
-      const login = button('メールでログイン', () => {}); login.type = 'submit';
-      const reset = button('パスワードを忘れた場合', () => {
-        if (!validate(false)) return;
-        const address = email;
-        void act(() => port.resetPassword(address), '該当するアカウントがある場合、再設定メールを送信しました。メールをご確認ください。');
-      }, 'button secondary');
-      actions.append(login);
-      if (invitation) actions.append(button('初回登録', () => {
-        if (!validate(true)) return;
-        const address = email, credential = password;
-        void act(() => invitation.register(address, credential), 'アカウントを作成しました。続けて確認メールを送信してください。');
-      }, 'button secondary'));
-      actions.append(reset); form.append(actions); root.append(form);
-      // フォーム送信時だけ認証を開始し、入力値をログへ渡さない。
-      form.addEventListener('submit', (event) => {
-        event.preventDefault();
-        if (!validate(true)) return;
-        const address = email, credential = password;
-        void act(() => port.password(address, credential));
-      });
+    if (!identity && invitation && !invitationEntry) {
+      actions.append(button('初めて利用する方', () => chooseInvitationEntry('register')),
+        button('アカウントをお持ちの方', () => chooseInvitationEntry('login'), 'button secondary'));
+      root.append(actions);
+    } else if (!identity) {
+      if (invitation) root.append(el('p', '', '招待されたメールアドレスを入力してください。'));
+      else {
+        const google = button('Googleでログイン', () => { void act(() => port.google()); });
+        root.append(el('p', '', '管理者・代理管理者はGoogle、公演限定スタッフはメールとパスワードでログインします。'), google);
+      }
+      renderEmailForm(actions, registration);
     } else {
       root.append(el('p', 'pill', identity.emailVerified ? (preview ? '見本：本人認証後の表示' : '本人認証済み') : 'メール確認が必要です'));
       if (!identity.emailVerified) {
@@ -197,7 +234,9 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
           actions.append(button('戻る', () => { reauth = false; password = ''; error = ''; inputError = undefined; render(); }, 'button secondary'));
         } else actions.append(button('本人確認をやり直す', () => { reauth = true; notice = error = ''; render(); }, 'button secondary'));
       } else if (identity.provider !== 'password') root.append(el('p', '', 'メールとパスワードでログインし直してください。'));
-      actions.append(button('ログアウト', () => { void act(() => port.signOut(), 'ログアウトしました。端末に保存したデータは保持しています。'); }, 'button secondary'));
+      actions.append(button('ログアウト', () => {
+        void act(async () => { await port.signOut(); invitationEntry = undefined; }, 'ログアウトしました。端末に保存したデータは保持しています。');
+      }, 'button secondary'));
       root.append(actions);
     }
     for (const control of root.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button,input')) control.disabled = busy || !initialized;

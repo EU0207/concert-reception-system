@@ -192,10 +192,21 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
     await expect(incoming.getByRole('heading', { name: '公演スタッフの招待' })).toBeVisible();
     const testLink = incoming.getByRole('button', { name: 'テスト用の確認リンクを開く' });
     await expect(testLink).toHaveCount(0);
+    await expect(incoming.getByLabel('メールアドレス', { exact: true })).toHaveCount(0);
     expect(new URL(incoming.url()).hash).toBe('#/staff-invitation');
     await expect(incoming.getByRole('button', { name: '招待を受諾する' })).toHaveCount(0);
     expect(dbConnections).toHaveLength(0);
 
+    await incoming.getByRole('button', { name: 'アカウントをお持ちの方' }).click();
+    await expect(incoming.getByRole('button', { name: '初回登録', exact: true })).toHaveCount(0);
+    const passwordField = incoming.getByLabel('パスワード', { exact: true });
+    await expect(passwordField).toHaveAttribute('autocomplete', 'current-password');
+    await passwordField.fill('Fictional123');
+    await incoming.getByRole('button', { name: '戻る', exact: true }).click();
+    await incoming.getByRole('button', { name: '初めて利用する方' }).click();
+    await expect(incoming.getByRole('button', { name: 'メールでログイン', exact: true })).toHaveCount(0);
+    await expect(passwordField).toHaveAttribute('autocomplete', 'new-password');
+    await expect(passwordField).toHaveValue('');
     await incoming.getByLabel('メールアドレス', { exact: true }).fill(email);
     await incoming.getByLabel('パスワード', { exact: true }).fill('Fictional123');
     await incoming.getByRole('button', { name: '初回登録' }).click();
@@ -231,6 +242,7 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
     expect((await readPerformance(fixture)).deviceRegistrationRequests[deviceUid]).toEqual(before.deviceRegistrationRequests[deviceUid]);
 
     await incoming.getByRole('button', { name: 'ログアウト' }).click();
+    await incoming.getByRole('button', { name: 'アカウントをお持ちの方' }).click();
     await incoming.getByLabel('メールアドレス', { exact: true }).fill(wrong.email);
     await incoming.getByLabel('パスワード', { exact: true }).fill(wrong.password);
     await incoming.getByRole('button', { name: 'メールでログイン' }).click();
@@ -308,6 +320,7 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     expect(firstUrl === newUrl).toBe(false);
     await link.getByRole('button', { name: '閉じる' }).click();
     await mountInvitation(incoming, newUrl, fixture.settings);
+    await incoming.getByRole('button', { name: 'アカウントをお持ちの方' }).click();
     await incoming.getByLabel('メールアドレス', { exact: true }).fill(recipient.email);
     await incoming.getByLabel('パスワード', { exact: true }).fill(recipient.password);
     await incoming.getByRole('button', { name: 'メールでログイン' }).click();
