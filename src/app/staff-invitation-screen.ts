@@ -97,7 +97,7 @@ export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: 
       if (device === 'pending') panel.append(el('p', 'notice', '端末の承認待ちです。管理者に承認を依頼してください。'));
       else if (device === 'approved') panel.append(el('p', 'notice', 'この端末は承認済みです。'));
       else {
-        panel.append(el('p', '', '公演で使う場合は、この端末の承認を申請してください。'));
+        panel.append(el('p', '', '続いて、この端末を公演で使う為に「この端末の承認を申請」してください。'));
         actions.append(button('この端末の承認を申請', () => { void requestDevice(performanceId); }));
       }
     } else {
