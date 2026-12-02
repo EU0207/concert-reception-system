@@ -4,9 +4,9 @@
 |---|---|
 | 状態 | Draft |
 | 関連 | [#332](https://github.com/EU0207/concert-reception-system/issues/332)、[初回登録の設計案](../../docs/development/decisions/staff-account-verification-proposal.md) |
-| 対象 | 招待の有効性、メール受信の確認値、アカウント作成の順序 |
+| 対象 | 個別招待の有効性、競合・取消し、アカウントの作成とログイン |
 
-この試作はメール受信を確認する方式の比較記録である。[依頼者が承認した運用](../../docs/development/decisions/staff-account-verification-proposal.md#承認済みの運用条件)では、初回登録時のメール確認を省き、個別招待と端末承認時の本人確認を使う。招待の競合・取消しや表示名の保存に関する検証結果は、承認済みの方式での追加検証に引き継ぐ。
+[依頼者が承認した運用](../../docs/development/decisions/staff-account-verification-proposal.md#承認済みの運用条件)では、初回登録時のメール確認を省き、個別招待と端末承認時の本人確認を使う。`invite-only-registration.mjs` はこのうち登録を検証する試作である。`registration-gate.mjs` はメール受信を確認する比較方式の記録として使う。
 
 ## 実行
 
@@ -19,6 +19,14 @@ RTDBとAuthの接続確認には、環境変数 FIREBASE_CLI_PATH に既存の f
     node $env:FIREBASE_CLI_PATH emulators:exec --project demo-inv332-registration --only auth,database --config poc/INV332-registration-gate/firebase.json 'node --test poc/INV332-registration-gate/registration-gate.emulator.test.mjs'
 
 ## 確認した範囲
+
+承認済みの運用を対象とする4件では、AuthとRTDBのローカルエミュレーターで次を確認した。
+
+- 有効な招待だけで表示名を保存でき、メールを確認していない状態でパスワードログインできる。同時に3件の登録を求めても作成は1件に限る。
+- 無効・期限切れ・取消し済みの招待を拒否する。招待先の不一致や入力不備では招待を消費しない。取消しが予約との競合に先勝ちした場合は再発行したリンクだけが使える。
+- 認証サービスでアカウントが作成された後に応答を失った場合は、予約UIDで照合して結果を確定できる。
+
+メール受信を確認する比較方式では、次の範囲を確認した。
 
 - 招待がない場合や期限切れの場合に、フォームとメール送信を許可しない。
 - 確認値は招待先へ送り、照合時はハッシュを使う。確認値の不一致、再利用および再送前の値を拒否する。
