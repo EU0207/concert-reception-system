@@ -12,7 +12,9 @@ const operations = { approve: '承認', stop: '停止', resume: '停止解除', 
 /** 操作対象を取り違えないよう、役割と端末UIDの末尾を併記する。 */
 function label(device: DeviceGrant, view: DeviceManagementView, now = view.serverNow): string {
   const role = view.inventory.roles.find(item => item.humanUid === device.humanUid);
-  return `${role ? staffRoleDisplayName(role, now, view.snapshot.staffDeadline) : '役割未確認'}の端末（${device.deviceUid.slice(-8)}）`;
+  const title = role ? staffRoleDisplayName(role, now, view.snapshot.staffDeadline) : '役割未確認';
+  const person = role?.displayName ? `${role.displayName}（${title}）` : title;
+  return `${person}の端末（${device.deviceUid.slice(-8)}）`;
 }
 
 /** 内部値を表示せず、確認や再認証につながるエラー文へ変換する。 */

@@ -65,7 +65,8 @@ export function currentAuthorization(performance = '$performanceId') {
     && ${field(ownDevice, 'humanUid')} === ${field(ownSession, 'humanUid')}
     && ${field(ownDevice, 'active')} === true && ${field(ownDevice, 'approved')} === true
     && ${field(ownDevice, 'retired')} === false
-    && ${field(ownSession, 'active')} === true && ${field(ownSession, 'emailVerified')} === true
+    && ${field(ownSession, 'active')} === true
+    && (${field(ownSession, 'authProvider')} === 'password' || ${field(ownSession, 'emailVerified')} === true)
     && ${child(ownSession, 'issuedAt')}.isNumber() && ${child(ownSession, 'expiresAt')}.isNumber()
     && ${field(ownSession, 'issuedAt')} <= now && now < ${field(ownSession, 'expiresAt')}
     && ${field(ownSession, 'humanAuthTime')} <= ${field(ownSession, 'issuedAt')}
@@ -130,13 +131,14 @@ export function authorizationRules() {
     "(auth.token.firebase.sign_in_provider === 'google.com' || auth.token.firebase.sign_in_provider === 'password')";
   const boundHuman = `auth != null && ${humanProvider} && ${field(selectedDevice, 'humanUid')} === auth.uid
     && ${scope(selectedDevice)} && ${field(selectedDevice, 'deviceUid')} === $deviceUid`;
-  const issue = `${boundHuman} && auth.token.email_verified === true && ${roleValid(humanRole)}
+  const issue = `${boundHuman} && (auth.token.firebase.sign_in_provider === 'password' || auth.token.email_verified === true)
+    && ${roleValid(humanRole)}
     && ${provider(humanRole, 'auth.token.firebase.sign_in_provider')}
     && ${field(selectedDevice, 'active')} === true && ${field(selectedDevice, 'approved')} === true
     && ${field(selectedDevice, 'retired')} === false
     && ${scope(n)} && ${field(n, 'schemaVersion')} === 2
     && ${field(n, 'humanUid')} === auth.uid && ${field(n, 'deviceUid')} === $deviceUid
-    && auth.uid !== $deviceUid && ${field(n, 'active')} === true && ${field(n, 'emailVerified')} === true
+    && auth.uid !== $deviceUid && ${field(n, 'active')} === true && ${field(n, 'emailVerified')} === (auth.token.email_verified === true)
     && ${field(n, 'authProvider')} === auth.token.firebase.sign_in_provider
     && ${field(n, 'roleRevision')} === ${field(humanRole, 'revision')}
     && ${integer(field(n, 'revision'), 1)} && ${integer(field(n, 'roleRevision'), 1)}
@@ -174,8 +176,11 @@ export function authorizationRules() {
   });
   const invitations = invitationPerformanceRules({ manager, integer });
 
-  managementRules.roles.$humanUid['.write'] =
-    `(${managementRules.roles.$humanUid['.write']}) || (${roleWrite}) || (${invitations.roleWrite})`;
+  const roleRecord = managementRules.roles.$humanUid;
+  // 役割変更で表示名を改変させず、招待で登録した名前をそのまま引き継ぐ。
+  roleRecord['.write'] = `(((${roleRecord['.write']}) || (${roleWrite}))
+    && newData.child('displayName').val() === data.child('displayName').val()) || (${invitations.roleWrite})`;
+  roleRecord.displayName = { '.validate': "newData.isString() && newData.val().length <= 80" };
   const profiles = managementRules.temporaryPermissionProfiles.$humanUid.$roleVersion;
   profiles['.write'] = `(${profiles['.write']}) || (${invitations.profileWrite})`;
 

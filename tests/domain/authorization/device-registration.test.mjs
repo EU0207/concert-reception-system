@@ -49,9 +49,12 @@ test('AUTH110-T08 仮登録は権限を付けず、同じ本人・端末・保�
       first,
     ),
   );
-  for (const patch of [{ uid: 'other' }, { emailVerified: false }, { provider: 'google.com' }]) {
+  for (const patch of [{ uid: 'other' }, { provider: 'google.com' }]) {
     assert.throws(() => bindRegisteredHuman(first, { ...identity, ...patch }, current.role, now));
   }
+  const unverified = bindRegisteredHuman(first, { ...identity, emailVerified: false }, current.role, now);
+  assert.equal(unverified.proof.emailVerified, false);
+  assert.equal(unverified.device.approved, false);
   assert.throws(() => bindRegisteredHuman(first, identity, current.role, first.expiresAt));
 });
 
@@ -74,6 +77,7 @@ test('AUTH110-T09 管理者の登録にはGoogleの最近の本人確認を必�
   assert.throws(() =>
     bindRegisteredHuman(request, { ...identity, authenticatedAt: now - 900001 }, current.role, now),
   );
+  assert.throws(() => bindRegisteredHuman(request, { ...identity, emailVerified: false }, current.role, now));
 });
 
 test('AUTH110-T10 追加端末用の乱数をダイジェストへ変換し、URLの履歴から先に除く', async () => {

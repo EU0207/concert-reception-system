@@ -13,6 +13,7 @@ export interface HumanIdentity {
   uid: string;
   emailVerified: boolean;
   provider: HumanProvider;
+  displayName?: string;
   /** 本人がログイン・再認証した時刻。トークン更新時刻とは異なる。単位はミリ秒。 */
   authenticatedAt: number;
 }
@@ -20,6 +21,8 @@ export interface HumanIdentity {
 /** サーバーが保持する現在の役割。revisionが設計上の役割版に相当する。 */
 export interface RoleGrant extends Scope {
   humanUid: string;
+  /** 公演内のスタッフ表示に使う。本人の識別にはUIDを使う。 */
+  displayName?: string;
   role: StaffRole;
   active: boolean;
   /** 役割と臨時権限に共通する版。変更前に読んだ版との照合に使う。 */

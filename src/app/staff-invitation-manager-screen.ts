@@ -29,7 +29,7 @@ function localDateTime(time: number) {
 }
 
 /** 公演に限った既存招待と、本人へ渡す一回限りのリンク発行を表示する。 */
-export function createStaffInvitationManagerScreen(port: StaffInvitationManagerUiPort, publicUrl: string, openDevices: (humanUid: string) => void) {
+export function createStaffInvitationManagerScreen(port: StaffInvitationManagerUiPort, publicUrl: string, openDevices: () => void) {
   const root = el('section', 'panel stack staff-invitation-manager');
   const status = el('p', 'muted');
   status.setAttribute('role', 'status');
@@ -257,17 +257,16 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     if (disposed) return;
     root.replaceChildren(el('h1', '', 'スタッフ招待'), status, feedback.element);
     const toolbar = actionGroup(button('最新の状態を確認', () => { void load(); }, 'button secondary'));
-    if (authorized) toolbar.prepend(button('スタッフを招待', () => showIssue()));
+    if (authorized) toolbar.prepend(button('スタッフを招待', () => showIssue()),
+      button('端末管理', openDevices, 'button secondary'));
     root.append(toolbar);
     for (const row of rows) {
       const card = el('article', 'panel stack');
-      const display = row.status === 'accepted' ? '公演スタッフとして参加済み' : row.status === 'cancelled' ? '取消し済み'
-        : row.expiresAt <= serverNow ? '期限切れ' : '発行済み';
+      const display = row.expiresAt <= serverNow ? '期限切れ' : '発行済み';
       card.append(el('h2', '', row.email), el('p', 'pill', display));
       const actions = actionGroup();
-      if (row.status !== 'accepted') actions.append(button('リンクを再発行', () => showIssue(row), 'button secondary'));
-      if (row.status === 'pending') actions.append(button('取消し', () => confirmCancel(row), 'button secondary'));
-      if (row.status === 'accepted') actions.append(button('端末の承認を確認', () => openDevices(row.acceptedUid), 'button secondary'));
+      actions.append(button('リンクを再発行', () => showIssue(row), 'button secondary'),
+        button('取消し', () => confirmCancel(row), 'button secondary'));
       card.append(actions); root.append(card);
     }
     if (more) root.append(button('次の30件を表示', () => { void load(count + pageSize); }, 'button secondary'));

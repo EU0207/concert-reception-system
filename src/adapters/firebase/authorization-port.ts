@@ -110,7 +110,7 @@ function appCheckFor(app: FirebasePrincipals['humanApp'], siteKey: string): AppC
   return instance;
 }
 
-/** 公演の割当前に、確認済み本人だけが使用できる招待の入口を開く。 */
+/** 公演の割当前に、ログインしたスタッフが使用できる招待の入口を開く。 */
 export async function createFirebaseInvitationAcceptance(
   principals: FirebasePrincipals,
   environmentId: string,
@@ -121,7 +121,7 @@ export async function createFirebaseInvitationAcceptance(
   /** 招待の確認・受諾の直前に、現在の本人とApp Checkを確認する。 */
   async function verify() {
     const human = await readHumanIdentity(principals);
-    requireValue(human.emailVerified && human.provider === 'password', 'INVITATION_EMAIL_VERIFICATION_REQUIRED');
+    requireValue(human.provider === 'password', 'INVITATION_PASSWORD_IDENTITY_REQUIRED');
     if (options.emulatorDatabasePort === undefined) {
       const key = options.appCheckSiteKey;
       requireValue(key, 'APP_CHECK_REQUIRED');
@@ -182,7 +182,7 @@ export async function createAuthorizationPort(
 
   let identity: HumanIdentity | null = await readHumanIdentity(principals);
 
-  requireValue(identity.emailVerified, 'VERIFIED_HUMAN_REQUIRED');
+  requireValue(identity.provider === 'password' || identity.emailVerified, 'VERIFIED_HUMAN_REQUIRED');
 
   const deviceUid = await ensureDeviceIdentity(principals);
   const emulator = options.emulatorDatabasePort !== undefined;
@@ -307,7 +307,7 @@ export async function createAuthorizationPort(
     identity = null;
     identity = await readHumanIdentity(principals);
     requireValue(
-      identity.emailVerified && principals.deviceAuth.currentUser?.uid === deviceUid,
+      (identity.provider === 'password' || identity.emailVerified) && principals.deviceAuth.currentUser?.uid === deviceUid,
       'CURRENT_IDENTITY_MISMATCH',
     );
 

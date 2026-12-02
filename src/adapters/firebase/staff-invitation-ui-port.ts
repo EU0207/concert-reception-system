@@ -1,19 +1,11 @@
 // 招待受諾画面を既存の本人認証と、招待・端末申請の通常SDKへ接続する。
 
-import { createUserWithEmailAndPassword } from 'firebase/auth';
+import { createUserWithEmailAndPassword, updateProfile } from 'firebase/auth';
 import type { StaffInvitationUiPort } from '../../app/staff-invitation-screen.ts';
 import { requireValue } from '../../domain/seats/validation.ts';
 import { createAuthenticationUiPort } from './authentication-ui-port.ts';
 import { createAuthorizationPort, createFirebaseInvitationAcceptance } from './authorization-port.ts';
 import type { FirebasePrincipals } from './principals.ts';
-
-/** 認可で取得できない招待に限り、本人の既存受諾結果を照会できるようにする。 */
-function denied(error: unknown) {
-  if (!(error instanceof Error)) return false;
-  const code = 'code' in error && typeof error.code === 'string' ? error.code : '';
-
-  return /permission[_ ]denied/i.test(`${code} ${error.message}`);
-}
 
 /** 公演の割当前から使用でき、招待受諾後に必要な端末申請だけを扱う。 */
 export function createStaffInvitationUiPort(
@@ -23,7 +15,7 @@ export function createStaffInvitationUiPort(
 ): StaffInvitationUiPort {
   let invitation: Awaited<ReturnType<typeof createFirebaseInvitationAcceptance>> | undefined;
 
-  /** 確認済み本人の要求時まで、招待用DBの接続準備を始めない。 */
+  /** ログイン済み本人の要求時まで、招待用DBの接続準備を始めない。 */
   async function invitationPort() {
     invitation ??= await createFirebaseInvitationAcceptance(principals, environmentId, options);
     return invitation;
@@ -33,30 +25,34 @@ export function createStaffInvitationUiPort(
     authentication: createAuthenticationUiPort(principals),
 
     /** Firebase Authアカウントを作成し、公演の役割や端末は変更しない。 */
-    async register(email, password) {
+    async register(email, password, displayName) {
       await principals.humanAuth.authStateReady();
       requireValue(!principals.humanAuth.currentUser, 'ALREADY_SIGNED_IN');
-      await createUserWithEmailAndPassword(principals.humanAuth, email.trim(), password);
+      const name = displayName.trim();
+      requireValue(name.length > 0 && name.length <= 80 && !/[\r\n]/.test(name), 'STAFF_DISPLAY_NAME_REQUIRED');
+      const credential = await createUserWithEmailAndPassword(principals.humanAuth, email.trim().toLowerCase(), password);
+      await updateProfile(credential.user, { displayName: name });
     },
 
-    /** 有効な招待を1件取得し、使用済みの場合は同じ本人の結果だけを照会する。 */
+    /** 参加前の招待だけを1件確認する。使用済みリンクは一覧や権限を開かない。 */
     async inspect(token) {
       const access = await invitationPort();
-      try {
-        const link = await access.open(token);
-        if (link) return { kind: 'available', link };
-      } catch (error) {
-        if (!denied(error)) throw error;
-      }
-
-      const receipt = await access.receipt(token);
-      requireValue(receipt, 'INVITATION_NOT_AVAILABLE');
-      return { kind: 'accepted', receipt };
+      const link = await access.open(token);
+      requireValue(link, 'INVITATION_NOT_AVAILABLE');
+      const hasProfile = !principals.humanAuth.currentUser?.displayName && await access.hasProfile();
+      return { kind: 'available', link, hasProfile };
     },
 
     /** 受諾の状態とこの公演の役割を一括確定する。 */
-    async accept(token, link) {
-      return (await invitationPort()).accept(token, link);
+    async accept(token, link, displayName) {
+      return (await invitationPort()).accept(token, link, displayName);
+    },
+
+    /** 招待URLを使わず、現在の本人の公演権限から手続きを再開する。 */
+    async resume(performanceId) {
+      const receipt = await (await invitationPort()).participation(performanceId);
+      requireValue(receipt, 'STAFF_PARTICIPATION_REQUIRED');
+      return receipt;
     },
 
     /** 受諾した本人で端末申請を行い、同じ端末の既存申請は再利用する。 */

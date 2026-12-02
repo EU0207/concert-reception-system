@@ -29,11 +29,11 @@ export function createStaffInvitationManagement(
     element.replaceChildren(screen.element);
   }
 
-  /** 選んだ本人の端末を表示し、既存の端末管理で承認する。 */
-  function openDevices(humanUid: string) {
+  /** 当該公演の端末を表示し、既存の端末管理で承認する。 */
+  function openDevices() {
     current?.dispose();
     const devices = createDeviceManagementUiPort(authorization, binding);
-    const screen = createDeviceManagementScreen(devices, false, humanUid);
+    const screen = createDeviceManagementScreen(devices);
     current = screen;
     element.replaceChildren(button('スタッフ招待に戻る', openInvitations, 'button secondary'), screen.element);
   }

@@ -7,43 +7,48 @@ import type { HumanIdentity } from '../domain/authorization/types.ts';
 import type { StaffInvitationLink, StaffInvitationReceipt } from '../adapters/firebase/staff-invitation-port.ts';
 
 export type StaffInvitationState =
-  | { kind: 'available'; link: StaffInvitationLink }
+  | { kind: 'available'; link: StaffInvitationLink; hasProfile: boolean }
   | { kind: 'accepted'; receipt: StaffInvitationReceipt };
 
 export interface StaffInvitationUiPort {
   authentication: AuthenticationUiPort;
-  register(email: string, password: string): Promise<void>;
+  register(email: string, password: string, displayName: string): Promise<void>;
   inspect(token: string): Promise<StaffInvitationState>;
-  accept(token: string, link: StaffInvitationLink): Promise<StaffInvitationReceipt>;
+  accept(token: string, link: StaffInvitationLink, displayName?: string): Promise<StaffInvitationReceipt>;
+  resume(performanceId: string): Promise<StaffInvitationReceipt>;
   requestDevice(performanceId: string): Promise<'pending' | 'approved'>;
 }
 
 /** 未確認の本人へ公演情報を出さず、受諾後にこの端末の申請だけを案内する。 */
-export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: string, openTestVerificationLink?: () => Promise<void>) {
+export function createStaffInvitationScreen(
+  port: StaffInvitationUiPort,
+  entry: { token: string } | { performanceId: string },
+  onParticipation?: (performanceId: string) => void,
+) {
   const root = el('section', 'stack staff-invitation-screen');
   const panel = el('section', 'panel stack');
   let identity: HumanIdentity | null = null;
   let invitation: StaffInvitationState | undefined;
   let device: 'pending' | 'approved' | undefined;
-  let busy = false, disposed = false, version = 0, error = '';
+  let busy = false, disposed = false, version = 0, error = '', displayName = '';
 
   /** 本人が変わったときは以前の招待表示と応答を破棄する。 */
   function identityChanged(next: HumanIdentity | null) {
-    if (disposed || (next?.uid === identity?.uid && next?.emailVerified === identity?.emailVerified
-      && next?.provider === identity?.provider)) return;
+    if (disposed || (next?.uid === identity?.uid && next?.provider === identity?.provider)) return;
 
     identity = next;
+    displayName = next?.displayName ?? '';
     version++;
     invitation = device = undefined;
     busy = false;
     error = '';
     render();
-    if (next?.emailVerified && next.provider === 'password') void inspect();
+    if (next?.provider === 'password') void inspect();
   }
 
   /** 重複操作を防ぎ、同じ本人・同じ画面で受け取った結果だけを採用する。 */
   async function act<T>(work: () => Promise<T>, apply: (result: T) => void, failure: string) {
-    if (busy || disposed || !identity?.emailVerified || identity.provider !== 'password') return;
+    if (busy || disposed || identity?.provider !== 'password') return;
     const current = ++version;
     busy = true;
     error = '';
@@ -59,15 +64,22 @@ export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: 
     }
   }
 
-  /** メール確認後、本人が使える招待か確定済み結果を照会する。 */
+  /** ログイン後に、本人が使える有効な招待だけを照会する。 */
   function inspect() {
-    return act(() => port.inspect(token), (result) => { invitation = result; },
+    if ('token' in entry) return act(() => port.inspect(entry.token), (result) => { invitation = result; },
       '招待を確認できません。招待されたメールでログインしているか、最新のリンクかをご確認ください。');
+
+    return act(() => port.resume(entry.performanceId), (receipt) => { invitation = { kind: 'accepted', receipt }; },
+      '参加状況を確認できません。この公演に参加したアカウントでログインしてください。');
   }
 
   /** 招待を明示的に受諾し、役割と同じ操作で確定した結果を表示する。 */
   function accept(link: StaffInvitationLink) {
-    return act(() => port.accept(token, link), (receipt) => { invitation = { kind: 'accepted', receipt }; },
+    if (!('token' in entry)) return;
+    return act(() => port.accept(entry.token, link, displayName), (receipt) => {
+      invitation = { kind: 'accepted', receipt };
+      onParticipation?.(receipt.performanceId);
+    },
       '公演スタッフとして参加できませんでした。最新の招待と接続状態をご確認ください。');
   }
 
@@ -80,7 +92,7 @@ export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: 
   /** 本人の確認状態に合わせて、現在進められる操作と次の案内を出す。 */
   function render() {
     panel.replaceChildren();
-    panel.hidden = !identity?.emailVerified || identity.provider !== 'password';
+    panel.hidden = identity?.provider !== 'password';
     panel.setAttribute('aria-busy', String(busy));
     if (panel.hidden) return;
     const actions = actionGroup();
@@ -90,13 +102,33 @@ export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: 
       const until = new Date(link.expiresAt).toLocaleString('ja-JP');
       panel.append(el('h2', '', '公演スタッフとして参加'), el('p', '', `この公演での役割は「${role}」です。`),
         el('p', 'muted', `招待リンクの有効期限は ${until} です。`));
-      actions.append(button('公演スタッフとして参加する', () => { void accept(link); }));
+      if (!identity?.displayName && !invitation.hasProfile) {
+        const label = el('label', 'seat-field', '表示名');
+        const input = el('input');
+        input.maxLength = 80;
+        input.value = displayName;
+        input.disabled = busy;
+        input.addEventListener('input', () => { displayName = input.value; });
+        label.append(input);
+        panel.append(label, el('p', 'muted', '設定した表示名はシステムを利用する他の利用者にも共有されます。'));
+      }
+      actions.append(button('公演スタッフとして参加する', () => {
+        if (!invitation || invitation.kind !== 'available') return;
+        if (!displayName.trim() && !invitation.hasProfile) {
+          error = '表示名を入力してください。';
+          render();
+          panel.querySelector('input')?.focus();
+          return;
+        }
+        void accept(link);
+      }));
     } else if (invitation?.kind === 'accepted') {
       const { performanceId } = invitation.receipt;
       panel.append(el('h2', '', '公演スタッフとして参加しました'));
       if (device === 'pending') {
         panel.append(el('p', 'notice', '端末の承認待ちです。'),
           el('p', '', '申請が承認されない場合は、管理者に直接連絡してください。'));
+        actions.append(button('承認状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));
       } else if (device === 'approved') panel.append(el('p', 'notice', '端末承認済みです。公演の事前準備に進めます。'));
       else {
         const guidance = el('p', '', '続いて「この端末の承認を申請」を押してください。');
@@ -124,11 +156,10 @@ export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: 
   }
 
   const authentication = createAuthenticationScreen(port.authentication, false, {
-    register: (email, password) => port.register(email, password),
+    ...('token' in entry ? { register: (email: string, password: string, name: string) => port.register(email, password, name) } : {}),
     onIdentity: identityChanged,
-    openTestVerificationLink,
   });
-  root.append(el('h1', '', '公演スタッフの招待'), authentication.element, panel);
+  root.append(el('h1', '', 'token' in entry ? '公演スタッフの招待' : '公演スタッフの端末承認'), authentication.element, panel);
   render();
 
   /** 離脱時には平文の案内や入力を持ち越さず、途中の応答を無視する。 */

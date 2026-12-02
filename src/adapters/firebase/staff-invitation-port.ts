@@ -1,11 +1,11 @@
-// スタッフ招待の発行・取消しと、確認済み本人による公演の割当を通常SDKで扱う。
+// スタッフ招待の発行・取消しと、ログインした本人による公演の割当を通常SDKで扱う。
 
-import { get, increment, limitToFirst, orderByChild, orderByKey, query, ref, serverTimestamp, startAfter, startAt, update } from 'firebase/database';
+import { get, increment, limitToFirst, orderByKey, query, ref, serverTimestamp, startAfter, update } from 'firebase/database';
 import type { Database, QueryConstraint } from 'firebase/database';
 import type { Scope } from '../../domain/seats/types.ts';
 import { checkScope, isId, requireValue } from '../../domain/seats/validation.ts';
 import { createOwnerDeviceToken, ownerDeviceLinkDigest } from '../../domain/authorization/device-registration.ts';
-import { authorizeOnline } from '../../domain/authorization/policy.ts';
+import { authorizeOnline, RECENT_AUTH_WINDOW } from '../../domain/authorization/policy.ts';
 import { TEMPORARY_PERMISSIONS } from '../../domain/authorization/types.ts';
 import type { AuthorizationSnapshot, HumanIdentity, RoleGrant, TemporaryProfile } from '../../domain/authorization/types.ts';
 
@@ -37,10 +37,8 @@ export interface StaffInvitationRow extends StaffInvitationLink {
 export interface StaffInvitationReceipt {
   performanceId: string;
   inviteId: string;
-  revision: number;
   humanUid: string;
   roleRevision: number;
-  acceptedAt: number;
 }
 
 interface ManagerContext {
@@ -57,14 +55,15 @@ interface InviteeContext {
 }
 
 interface InvitationHead {
+  inviteId?: string;
   revision: number;
   changedAt: number;
   count: number;
 }
 
 /** この変更を一覧の版へ結び付ける。版と件数は別端末との並行変更にも対応する。 */
-function invitationHeadUpdate(inviteId: string, newRow = false) {
-  return { inviteId, revision: increment(1), changedAt: serverTimestamp(), count: increment(newRow ? 1 : 0) };
+function invitationHeadUpdate(inviteId: string, countChange: -1 | 0 | 1) {
+  return { inviteId, revision: increment(1), changedAt: serverTimestamp(), count: increment(countChange) };
 }
 
 /** 招待URLを発行できる操作者が、対象公演で現在も有効かを毎回確認する。 */
@@ -104,7 +103,8 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
   async function list(after?: string): Promise<StaffInvitationRow[]> {
     requireValue(after === undefined || isId(after), 'INVALID_INVITATION_CURSOR');
     await manager(context);
-    return readRows([orderByKey(), ...(after ? [startAfter(after)] : [])]);
+    const result = await readRows([orderByKey(), ...(after ? [startAfter(after)] : [])]);
+    return result.filter(row => row.status === 'pending');
   }
 
   /** 取得する本文の版を確認する。空の公演は版0として扱う。 */
@@ -120,27 +120,25 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     const { snapshot, serverNow } = await manager(context);
     const actor = [snapshot.role.humanUid, snapshot.role.revision, snapshot.deviceAuthUid, snapshot.device.storageEpoch].join(':');
     if (cached?.actor !== actor) cached = undefined;
+    let cleanupAttempted = false;
 
     for (let attempt = 0; attempt < 3; attempt++) {
       const version = await head();
       const unmodified = cached?.head.revision === version.revision;
-      const current = new Map(cached?.rows);
-      let through = cached?.through;
+      const singleChange = cached && version.revision === cached.head.revision + 1 && isId(version.inviteId);
+      const previous = unmodified || singleChange ? cached : undefined;
+      const current = new Map(previous?.rows);
+      let through = previous?.through;
 
-      if (cached && !unmodified) {
-        // 同じ時刻の別更新を取りこぼさないよう、前回の最終時刻を含めて取得する。
-        const complete = cached.rows.size === cached.head.count;
-        let tail: StaffInvitationRow | undefined;
-        do {
-          const cursor = tail ? startAfter(tail.changedAt, tail.inviteId) : startAt(cached.head.changedAt);
-          const changed = await readRows([orderByChild('changedAt'), cursor], 'delta');
-          for (const row of changed) {
-            if (complete || (through && row.inviteId <= through)) current.set(row.inviteId, row);
-          }
-          if (changed.length < STAFF_INVITATION_PAGE_SIZE) break;
-          tail = changed.at(-1);
-        } while (tail && tail.changedAt <= version.changedAt);
-        if (complete) through = [...current.keys()].sort().at(-1);
+      if (singleChange && version.inviteId) {
+        const id = version.inviteId;
+        if (current.size === cached?.head.count || (through && id <= through)) {
+          const row = (await get(ref(context.database, `${environment}/${rows}/${id}`))).val() as StaffInvitationRow | null;
+          measure('delta', row, Number(row !== null));
+          if (row) current.set(id, row);
+          else current.delete(id);
+          if (current.size === version.count) through = [...current.keys()].sort().at(-1);
+        }
       }
 
       let fetched = false;
@@ -157,8 +155,16 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
       if ((fetched || !unmodified && cached) && (await head()).revision !== version.revision) continue;
       requireValue(current.size >= Math.min(limit, version.count), 'INVITATION_LIST_INCOMPLETE');
       cached = { actor, head: version, rows: current, through };
-      const sorted = [...current.keys()].sort().slice(0, limit).map((id) => current.get(id)!);
-      return { rows: sorted, hasMore: version.count > sorted.length, serverNow, staffDeadline: snapshot.staffDeadline };
+      const sorted = [...current.keys()].sort().slice(0, limit);
+      const pending = sorted.map((id) => current.get(id)!).filter(row => row.status === 'pending');
+      const expired = pending.find(row => row.expiresAt <= serverNow);
+      if (expired && !cleanupAttempted && serverNow - snapshot.session.humanAuthTime <= RECENT_AUTH_WINDOW) {
+        // 管理者の一覧操作につき1件だけ整理し、期限切れを探す全件取得や定期処理は追加しない。
+        cleanupAttempted = true;
+        if (await removePending(expired).then(() => true, () => false)) continue;
+      }
+      return { rows: pending.filter(row => row.expiresAt > serverNow),
+        hasMore: version.count > sorted.length, serverNow, staffDeadline: snapshot.staffDeadline };
     }
 
     throw new Error('INVITATION_LIST_CHANGED');
@@ -187,6 +193,7 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     };
     const rowPath = `${rows}/${link.inviteId}`;
     const keyPath = `${performance}/staffInvitationKeys/${link.inviteId}`;
+    const oldDigest = previous ? await activeDigest(keyPath) : undefined;
 
     try {
       await update(ref(context.database, environment), {
@@ -194,7 +201,8 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
         [rowPath]: { ...link, email, status: 'pending', issuedAt: serverTimestamp(), issuedBy: snapshot.role.humanUid,
           changedAt: serverTimestamp(), acceptedUid: '' },
         [keyPath]: digest,
-        [headPath]: invitationHeadUpdate(link.inviteId, !previous),
+        [headPath]: invitationHeadUpdate(link.inviteId, previous ? 0 : 1),
+        ...(oldDigest ? { [`staffInvitationLinks/${oldDigest}`]: null } : {}),
       });
     } catch (error) {
       // 応答が不明なときは同じ照合先を確認する。新しい操作として再発行しない。
@@ -205,29 +213,47 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     return { token, inviteId: link.inviteId, revision: link.revision };
   }
 
-  /** 現在行を使って招待を取り消す。同時に変更された行はRulesが拒否する。 */
-  async function cancel(row: StaffInvitationRow) {
+  /** 管理者が選んだ発行行の現行の照合値を取得する。 */
+  async function activeDigest(keyPath: string): Promise<string> {
+    const digest: unknown = (await get(ref(context.database, `${environment}/${keyPath}`))).val();
+    requireValue(typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest), 'INVITATION_NOT_AVAILABLE');
+    return digest;
+  }
+
+  /** 現在の版を取り消す。同時に変更された行はRulesが拒否する。 */
+  async function removePending(row: StaffInvitationRow) {
     requireValue(row.performanceId === context.scope.performanceId && isId(row.inviteId)
       && row.status === 'pending', 'INVALID_INVITATION_CANCELLATION');
-    await manager(context);
+    const keyPath = `${performance}/staffInvitationKeys/${row.inviteId}`;
+    const digest = await activeDigest(keyPath);
+    const current = (await get(ref(context.database, `${environment}/${rows}/${row.inviteId}`))).val() as StaffInvitationRow | null;
+    requireValue(current?.revision === row.revision, 'INVITATION_NOT_AVAILABLE');
     await update(ref(context.database, environment), {
-      [`${rows}/${row.inviteId}`]: { ...row, status: 'cancelled', changedAt: serverTimestamp() },
-      [headPath]: invitationHeadUpdate(row.inviteId),
+      [`${rows}/${row.inviteId}`]: null,
+      [keyPath]: null,
+      [`staffInvitationLinks/${digest}`]: null,
+      [headPath]: invitationHeadUpdate(row.inviteId, -1),
     });
+  }
+
+  /** 管理者の明示操作で、現在発行中のリンクを取り消す。 */
+  async function cancel(row: StaffInvitationRow) {
+    await manager(context);
+    return removePending(row);
   }
 
   return { list, directory, issue, cancel };
 }
 
-/** 担当公演の割当前から使える、確認済み本人専用の招待窓口を作る。 */
+/** 担当公演の割当前から使える、本人専用の招待窓口を作る。 */
 export function createStaffInvitationAcceptancePort(context: InviteeContext) {
   requireValue(isId(context.environmentId), 'INVALID_ENVIRONMENT_ID');
   const environment = `environments/${context.environmentId}`;
 
-  /** 招待を処理できる確認済みの本人を、現在の認証情報から取得する。 */
+  /** 招待に使うスタッフ本人を、現在の認証情報から取得する。 */
   async function confirmedHuman() {
     const human = await context.verify();
-    requireValue(human.emailVerified && human.provider === 'password', 'INVITATION_EMAIL_VERIFICATION_REQUIRED');
+    requireValue(human.provider === 'password', 'INVITATION_PASSWORD_IDENTITY_REQUIRED');
     return human;
   }
 
@@ -238,37 +264,50 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
     return (await get(ref(context.database, `${environment}/staffInvitationLinks/${digest}`))).val();
   }
 
-  /** 同じリンクで既に成功した受諾の結果を、元の本人だけが取得する。 */
-  async function receipt(token: string): Promise<StaffInvitationReceipt | null> {
-    await confirmedHuman();
-    const digest = await ownerDeviceLinkDigest(token);
-    return (await get(ref(context.database, `${environment}/staffInvitationReceipts/${digest}`))).val();
+  /** 初回だけ表示名を案内するため、本人のスタッフ情報の有無を確認する。 */
+  async function hasProfile(): Promise<boolean> {
+    const human = await confirmedHuman();
+    return (await get(ref(context.database, `${environment}/staffProfiles/${human.uid}`))).exists();
   }
 
-  /** 確認済みの招待と役割・受諾結果を同時に更新し、同じ本人の確定結果を返す。 */
-  async function accept(token: string, link: StaffInvitationLink): Promise<StaffInvitationReceipt> {
+  /** 本人の現行権限から、同じ操作が成立したことを復帰時に確認する。 */
+  async function participation(performanceId: string, inviteId?: string): Promise<StaffInvitationReceipt | null> {
+    requireValue(isId(performanceId) && (inviteId === undefined || isId(inviteId)), 'INVALID_INVITATION_LINK');
+    const human = await confirmedHuman();
+    const role = (await get(ref(context.database, `${environment}/performances/${performanceId}/roles/${human.uid}`))).val() as RoleGrant | null;
+    if (!role?.active || role.humanUid !== human.uid || !isId(role.lastOperationId)
+      || (inviteId !== undefined && role.lastOperationId !== inviteId)
+      || (role.role !== 'receptionist' && role.role !== 'temporary')) return null;
+    return { performanceId, inviteId: role.lastOperationId, humanUid: human.uid, roleRevision: role.revision };
+  }
+
+  /** 招待の消費、初回プロフィール、公演役割を同時に確定する。 */
+  async function accept(token: string, link: StaffInvitationLink, displayName = ''): Promise<StaffInvitationReceipt> {
     const human = await confirmedHuman();
     requireValue(isId(link.performanceId) && isId(link.inviteId)
       && (link.role === 'receptionist' || link.role === 'temporary'), 'INVALID_INVITATION_LINK');
     const digest = await ownerDeviceLinkDigest(token);
     const performance = `performances/${link.performanceId}`;
-    const resultPath = `staffInvitationReceipts/${digest}`;
     const role: RoleGrant = {
       environmentId: context.environmentId, performanceId: link.performanceId,
       humanUid: human.uid, role: link.role, active: true, revision: 1,
       startsAt: link.startsAt, endsAt: link.endsAt, lastOperationId: link.inviteId,
     };
     const writes: Record<string, unknown> = {
-      [`${performance}/staffInvitations/${link.inviteId}/status`]: 'accepted',
-      [`${performance}/staffInvitations/${link.inviteId}/acceptedUid`]: human.uid,
-      [`${performance}/staffInvitations/${link.inviteId}/changedAt`]: serverTimestamp(),
-      [`${performance}/staffInvitationHead`]: invitationHeadUpdate(link.inviteId),
+      [`${performance}/staffInvitations/${link.inviteId}`]: null,
+      [`${performance}/staffInvitationKeys/${link.inviteId}`]: null,
+      [`staffInvitationLinks/${digest}`]: null,
+      [`${performance}/staffInvitationHead`]: invitationHeadUpdate(link.inviteId, -1),
       [`${performance}/roles/${human.uid}`]: role,
-      [resultPath]: {
-        performanceId: link.performanceId, inviteId: link.inviteId, revision: link.revision,
-        humanUid: human.uid, roleRevision: role.revision, acceptedAt: serverTimestamp(),
-      },
     };
+    const staffPath = `staffProfiles/${human.uid}`;
+    const existing = (await get(ref(context.database, `${environment}/${staffPath}`))).val() as { displayName: string } | null;
+    const name = (existing?.displayName ?? (displayName || human.displayName || '')).trim();
+    requireValue(name.length > 0 && name.length <= 80 && !/[\r\n]/.test(name), 'STAFF_DISPLAY_NAME_REQUIRED');
+    role.displayName = name;
+    if (!existing) {
+      writes[staffPath] = { displayName: name, firstPerformanceId: link.performanceId, firstInvitationId: link.inviteId };
+    }
     if (role.role === 'temporary') {
       const profile: TemporaryProfile = {
         schemaVersion: 1, humanUid: human.uid, roleVersion: role.revision, status: 'active',
@@ -278,23 +317,16 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
       writes[`${performance}/temporaryPermissionProfiles/${human.uid}/${role.revision}`] = profile;
     }
 
-    let writeError: unknown;
     try {
       await update(ref(context.database, environment), writes);
+      return { performanceId: link.performanceId, inviteId: link.inviteId, humanUid: human.uid, roleRevision: role.revision };
     } catch (error) {
-      // 別の端末で先に受諾した場合や応答が途切れた場合も、同じ結果だけを照会する。
-      writeError = error;
+      // 同時受諾や応答喪失は現行の本人権限だけを確認する。
+      const result = await participation(link.performanceId, link.inviteId).catch(() => { throw error; });
+      if (!result) throw error;
+      return result;
     }
-
-    const result = await get(ref(context.database, `${environment}/${resultPath}`))
-      .then((snapshot) => snapshot.val() as StaffInvitationReceipt | null)
-      .catch((error) => { throw writeError ?? error; });
-    if (!result && writeError) throw writeError;
-    requireValue(result?.humanUid === human.uid && result.inviteId === link.inviteId
-      && result.performanceId === link.performanceId && result.revision === link.revision
-      && result.roleRevision === role.revision && Number.isSafeInteger(result.acceptedAt), 'INVITATION_RESULT_MISMATCH');
-    return result;
   }
 
-  return { open, receipt, accept };
+  return { open, hasProfile, participation, accept };
 }
