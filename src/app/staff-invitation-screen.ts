@@ -94,8 +94,10 @@ export function createStaffInvitationScreen(port: StaffInvitationUiPort, token: 
     } else if (invitation?.kind === 'accepted') {
       const { performanceId } = invitation.receipt;
       panel.append(el('h2', '', '公演スタッフとして参加しました'));
-      if (device === 'pending') panel.append(el('p', 'notice', '端末の承認待ちです。管理者に承認を依頼してください。'));
-      else if (device === 'approved') panel.append(el('p', 'notice', '端末承認済みです。公演の事前準備に進めます。'));
+      if (device === 'pending') {
+        panel.append(el('p', 'notice', '端末の承認待ちです。'),
+          el('p', '', '申請が承認されない場合は、管理者に直接連絡してください。'));
+      } else if (device === 'approved') panel.append(el('p', 'notice', '端末承認済みです。公演の事前準備に進めます。'));
       else {
         const guidance = el('p', '', '続いて「この端末の承認を申請」を押してください。');
         guidance.append(el('br'), '管理者の承認後、この端末で公演の事前準備に進めます。');

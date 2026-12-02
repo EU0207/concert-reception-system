@@ -230,7 +230,7 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
     await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加しました' })).toBeVisible();
     await expect(incoming.getByRole('heading', { name: '端末の承認申請', exact: true })).toBeVisible();
     await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
-    await expect(incoming.getByText('端末の承認待ちです。管理者に承認を依頼してください。')).toBeVisible();
+    await expect(incoming.getByText('申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
     const before = await readPerformance(fixture);
     const deviceUid = Object.keys(before.devices).find(uid => before.devices[uid].humanUid === humanUid);
     expect(before.devices[deviceUid]).toMatchObject({ active: false, approved: false, preparedRoleRevision: 0 });
@@ -239,7 +239,7 @@ test('INV330-S02 同じ招待URLで初回登録、メール確認、受諾と端
     await mountInvitation(incoming, url, fixture.settings);
     await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加しました' })).toBeVisible();
     await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
-    await expect(incoming.getByText('端末の承認待ちです。管理者に承認を依頼してください。')).toBeVisible();
+    await expect(incoming.getByText('申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
     expect((await readPerformance(fixture)).deviceRegistrationRequests[deviceUid]).toEqual(before.deviceRegistrationRequests[deviceUid]);
 
     await incoming.getByRole('button', { name: 'ログアウト' }).click();
@@ -329,14 +329,16 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await expectPanelGap(incoming.locator('.staff-invitation-screen > .panel'));
     await incoming.getByRole('button', { name: '公演スタッフとして参加する' }).click();
     await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
-    await expect(incoming.getByText('端末の承認待ちです。管理者に承認を依頼してください。')).toBeVisible();
+    await expect(incoming.getByText('申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
 
     await page.getByRole('button', { name: '最新の状態を確認' }).click();
     await expect(page.getByText('公演スタッフとして参加済み', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '端末の承認を確認' }).click();
     await expect(page.locator('.device-card')).toHaveCount(1);
     await page.getByRole('button', { name: '承認', exact: true }).click();
-    await page.getByRole('dialog', { name: '端末の承認' }).getByRole('button', { name: '承認する' }).click();
+    const approval = page.getByRole('dialog', { name: '端末の承認' });
+    await expect(approval.getByText('申請者が承認対象の本人であることを確認してから、承認してください。')).toBeVisible();
+    await approval.getByRole('button', { name: '承認する' }).click();
     await expect(page.getByRole('dialog', { name: '変更しました' })).toBeVisible();
     const saved = await readPerformance(fixture);
     const assigned = Object.values(saved.devices).find(device => device.humanUid === recipient.uid);

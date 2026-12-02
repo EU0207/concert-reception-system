@@ -140,6 +140,10 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
       el('p', '', kind === 'approve' ? '承認しても、端末ごとの事前準備が完了するまで業務には使えません。' :
         kind === 'retire' ? '廃止は元に戻せません。端末内の記録や暗号鍵は、この操作では削除しません。' :
         kind === 'stop' ? '端末の業務操作を止めます。保存済みの記録は保持します。' : '停止を解除します。準備状態と現在の権限は別途確認されます。'));
+    if (kind === 'approve') {
+      body.append(el('p', 'notice', '申請者が承認対象の本人であることを確認してから、承認してください。'));
+    }
+
     const select = el('select');
     const wrapper = el('label', 'seat-field', '代わりに使用する管理端末');
     const targetRole = basis.inventory.roles.find(role => role.humanUid === device.humanUid)?.role;
