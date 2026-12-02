@@ -238,7 +238,7 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
         el('span', 'device-legend-attention', '△ 要対応'), el('span', 'device-legend-blocked', '× 停止・廃止'),
         el('span', '', '— 未確認・対象外'));
       root.append(legend, el('p', 'muted', '「通常」は停止されていない状態です。受付には承認と受付準備が必要です。'),
-        el('p', 'muted', '未送信件数はこの画面では確認できません。端末を停止・廃止しても受付記録は保持されます。'));
+        el('p', 'muted', '端末を停止・廃止しても受付記録は保持されます。'));
       if (view.obsolete.length) {
         const previous = el('details', 'notice');
         previous.append(el('summary', '', `以前の未確定操作${view.obsolete.length}件は端末の版が変わったため再送しません。`),

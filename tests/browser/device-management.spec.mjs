@@ -20,9 +20,10 @@ async function closeConfirmation(page) {
 test('DEVICE308-B01 承認・停止・解除・廃止を確認し、管理端末の代替保護を維持する', async ({ page }) => {
   await page.goto(route);
   const pending = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: /pending/ }) });
-  const recordNote = '未送信件数はこの画面では確認できません。端末を停止・廃止しても受付記録は保持されます。';
+  const recordNote = '端末を停止・廃止しても受付記録は保持されます。';
   await expect(page.getByText(recordNote, { exact: true })).toHaveCount(1);
-  await expect(page.locator('.device-card').getByText(/未送信件数|受付記録は保持/)).toHaveCount(0);
+  await expect(page.getByText(/未送信件数/)).toHaveCount(0);
+  await expect(page.locator('.device-card').getByText(recordNote, { exact: true })).toHaveCount(0);
   await expect(pending).toContainText('承認待ち');
   await expect(pending.locator('[data-device-status="approval"] .device-status-mark')).toHaveText('△');
   await expect(pending.locator('[data-device-status="preparation"]')).toContainText('—承認後に準備');
