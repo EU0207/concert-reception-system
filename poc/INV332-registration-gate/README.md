@@ -12,9 +12,9 @@
 
     node --test poc/INV332-registration-gate/registration-gate.test.mjs
 
-RTDBの確認には、環境変数 FIREBASE_CLI_PATH に既存の firebase-tools 15.28.2 の CLI ファイルを指定して実行する。試験専用のローカル接続だけを使う。
+RTDBとAuthの接続確認には、環境変数 FIREBASE_CLI_PATH に既存の firebase-tools 15.28.2 の CLI ファイルを指定して実行する。試験専用のローカル接続だけを使う。
 
-    node $env:FIREBASE_CLI_PATH emulators:exec --project demo-inv332-registration --only database --config poc/INV332-registration-gate/firebase.json 'node --test poc/INV332-registration-gate/registration-gate.rtdb.test.mjs'
+    node $env:FIREBASE_CLI_PATH emulators:exec --project demo-inv332-registration --only auth,database --config poc/INV332-registration-gate/firebase.json 'node --test poc/INV332-registration-gate/registration-gate.emulator.test.mjs'
 
 ## 確認した範囲
 
@@ -25,6 +25,15 @@ RTDBの確認には、環境変数 FIREBASE_CLI_PATH に既存の firebase-tools
 
 ## 残る検証
 
-単体試験では保存と認証をメモリー上の代替実装に置き換えた。RTDBエミュレーターでは同じ版の招待に対する3件の要求で競合が2件発生し、アカウント作成への要求が1件になった。先に確定した取消しも有効な確認値で覆せなかった。本番の招待保存形式との接続や、認証サービスへの要求が中断された際に処理を回復する手順は、別途設計と試験を行う。取消しと作成開始が競合したときは、作成前に確定した取消しを優先し、作成開始後は結果を照合して対応する。
+単体試験では保存と認証をメモリー上の代替実装に置き換えた。接続試験ではRTDBとAuthの両エミュレーターに接続した。同じ版の招待に対する3件の要求から確認済みアカウントが1件だけ作成され、ログインしたUIDがRTDBに保存されたUIDと一致した。先に取り消した招待のアドレスには、Authにアカウントが作成されなかった。
+
+本番の招待保存形式との接続や、認証サービスへの要求が中断された際に処理を回復する手順は、別途設計と試験を行う。取消しと作成開始が競合したときは、作成前に確定した取消しを優先し、作成開始後は結果を照合して対応する。
 
 メール配信、クラウドへの配備、管理者の初期設定、アプリの画面接続は別途検証する。この試作からメールは送信しない。
+## Google Apps Scriptの送信枠確認
+
+最初の実環境検証では、非公開の検証用スクリプトを1件用意し、[送信枠を確認するコード](apps-script-mail-quota.gs)をApps Scriptエディターで実行する。Googleの仕様上、この読取りにもメール送信の権限が必要である。実行後はログに表示された残り件数だけを記録する。
+
+この検証の対象は、課金設定なしで実行できること、メール送信の権限だけで必要な残り件数を読めること、実行者の初期設定の手順である。公開配備、本番Firebaseへの接続、実メール送信は後続の検証で扱う。
+
+[MailAppの送信枠と権限](https://developers.google.com/apps-script/reference/mail/mail-app#getremainingdailyquota)

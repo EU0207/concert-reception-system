@@ -1,9 +1,52 @@
-// ローカルRTDBで同じ招待に対する条件付き更新の結果を確認する。
+// ローカルRTDBとAuthで、招待の条件付き更新からログインまでを確認する。
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createRegistrationGate } from './registration-gate.mjs';
+
+const project = 'demo-inv332-registration';
+const password = 'SamplePassword123';
+
+// 架空ユーザーの登録・照会・ログインを、ループバックの認証エミュレーターに限る。
+function createAuthEmulator() {
+  const host = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  assert.match(host ?? '', /^127\.0\.0\.1:\d+$/);
+
+  const base = 'http://' + host + '/identitytoolkit.googleapis.com/v1/';
+
+  // 認証APIにJSONを送り、成功時の結果だけを返す。
+  async function post(path, body, administrator = false) {
+    const headers = { 'content-type': 'application/json' };
+    if (administrator) headers.authorization = 'Bearer owner';
+    const response = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(body) });
+    assert.equal(response.status, 200, 'Authエミュレーターの操作に失敗しました');
+    return response.json();
+  }
+
+  return {
+    // 受信確認済みの架空ユーザーを管理側から作成する。
+    async createVerifiedUser(email, credential) {
+      const user = await post('projects/' + project + '/accounts', {
+        email, password: credential, emailVerified: true,
+      }, true);
+      assert(user.localId);
+      return user.localId;
+    },
+    // 招待先のアドレスに対応する認証アカウントを照会する。
+    async lookup(email) {
+      const accounts = await post('projects/' + project + '/accounts:lookup', { email: [email] }, true);
+      return accounts.users ?? [];
+    },
+    // 通常ログインを行い、ローカルの認証結果から本人情報を検査する。
+    async signIn(email, credential) {
+      const session = await post('accounts:signInWithPassword?key=demo-key', {
+        email, password: credential, returnSecureToken: true,
+      });
+      return JSON.parse(Buffer.from(session.idToken.split('.')[1], 'base64url').toString('utf8'));
+    },
+  };
+}
 
 // エミュレーター内の、この試験専用の招待だけに接続する。
 function createStore() {
@@ -11,8 +54,8 @@ function createStore() {
   assert.match(host ?? '', /^127\.0\.0\.1:\d+$/);
 
   const key = randomUUID();
-  const url = 'http://' + host + '/registrationProofs/' + key + '.json?ns=demo-inv332-registration';
-  const email = 'rtdb-staff@example.invalid';
+  const url = 'http://' + host + '/registrationProofs/' + key + '.json?ns=' + project;
+  const email = 'staff-' + key + '@example.invalid';
   const headers = { Authorization: 'Bearer owner', 'X-Firebase-ETag': 'true' };
   let conflicts = 0;
   let claimBarrier;
@@ -107,9 +150,10 @@ function createStore() {
   };
 }
 
-// 実際のメールと認証サービスに接続せず、RTDBの競合制御だけを評価する。
+// メール配信だけを架空の記録に置き換え、保存と認証は両エミュレーターに接続する。
 async function fixture() {
   const store = createStore();
+  const auth = createAuthEmulator();
   const proofs = [];
   let creations = 0;
   const gate = createRegistrationGate({
@@ -123,10 +167,10 @@ async function fixture() {
     },
     authentication: {
       // 作成要求が実行された件数を記録する。
-      async createVerifiedUser(email) {
+      async createVerifiedUser(email, credential) {
         assert.equal(email, store.email);
         creations++;
-        return 'sample-rtdb-uid';
+        return auth.createVerifiedUser(email, credential);
       },
     },
     now: () => 1_000,
@@ -136,6 +180,7 @@ async function fixture() {
   assert(await gate.sendVerification(store.key));
   return {
     ...store,
+    auth,
     gate,
     proof: proofs[0],
     // 認証サービスへ届いた作成要求の件数を返す。
@@ -144,25 +189,33 @@ async function fixture() {
 }
 
 test('RTDBで同じ招待に競合する登録を一件だけ確定できる', { timeout: 10_000 }, async () => {
-  const { gate, key, proof, readCurrent, creations, conflicts, holdConcurrentClaims } = await fixture();
+  const { gate, key, proof, readCurrent, creations, conflicts, holdConcurrentClaims, auth, email } = await fixture();
   holdConcurrentClaims(3);
   const results = await Promise.all([
-    gate.register(key, proof, 'sample-password'),
-    gate.register(key, proof, 'sample-password'),
-    gate.register(key, proof, 'sample-password'),
+    gate.register(key, proof, password),
+    gate.register(key, proof, password),
+    gate.register(key, proof, password),
   ]);
 
   assert.deepEqual(results.toSorted(), ['created', 'unavailable', 'unavailable']);
   assert.equal(creations(), 1);
   assert.equal(conflicts(), 2);
-  assert.equal((await readCurrent()).value.uid, 'sample-rtdb-uid');
+  const accounts = await auth.lookup(email);
+  assert.equal(accounts.length, 1);
+  assert.equal(accounts[0].emailVerified, true);
+  assert.equal((await readCurrent()).value.uid, accounts[0].localId);
+
+  const session = await auth.signIn(email, password);
+  assert.equal(session.sub, accounts[0].localId);
+  assert.equal(session.email_verified, true);
 });
 
 test('RTDBで先に確定した招待取消しを確認値で覆せない', async () => {
-  const { gate, key, proof, cancel, readCurrent, creations } = await fixture();
+  const { gate, key, proof, cancel, readCurrent, creations, auth, email } = await fixture();
   assert(await cancel());
 
-  assert.equal(await gate.register(key, proof, 'sample-password'), 'unavailable');
+  assert.equal(await gate.register(key, proof, password), 'unavailable');
   assert.equal(creations(), 0);
   assert.equal((await readCurrent()).value.state, 'cancelled');
+  assert.deepEqual(await auth.lookup(email), []);
 });
