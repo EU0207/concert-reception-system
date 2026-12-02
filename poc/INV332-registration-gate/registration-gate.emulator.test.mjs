@@ -7,6 +7,7 @@ import { createRegistrationGate } from './registration-gate.mjs';
 
 const project = 'demo-inv332-registration';
 const password = 'SamplePassword123';
+const displayName = '確認用スタッフ';
 
 // 架空ユーザーの登録・照会・ログインを、ループバックの認証エミュレーターに限る。
 function createAuthEmulator() {
@@ -26,9 +27,9 @@ function createAuthEmulator() {
 
   return {
     // 受信確認済みの架空ユーザーを管理側から作成する。
-    async createVerifiedUser(email, credential) {
+    async createVerifiedUser(email, credential, name) {
       const user = await post('projects/' + project + '/accounts', {
-        email, password: credential, emailVerified: true,
+        email, password: credential, emailVerified: true, displayName: name,
       }, true);
       assert(user.localId);
       return user.localId;
@@ -167,10 +168,10 @@ async function fixture() {
     },
     authentication: {
       // 作成要求が実行された件数を記録する。
-      async createVerifiedUser(email, credential) {
+      async createVerifiedUser(email, credential, name) {
         assert.equal(email, store.email);
         creations++;
-        return auth.createVerifiedUser(email, credential);
+        return auth.createVerifiedUser(email, credential, name);
       },
     },
     now: () => 1_000,
@@ -192,9 +193,9 @@ test('RTDBで同じ招待に競合する登録を一件だけ確定できる', {
   const { gate, key, proof, readCurrent, creations, conflicts, holdConcurrentClaims, auth, email } = await fixture();
   holdConcurrentClaims(3);
   const results = await Promise.all([
-    gate.register(key, proof, password),
-    gate.register(key, proof, password),
-    gate.register(key, proof, password),
+    gate.register(key, proof, password, displayName),
+    gate.register(key, proof, password, displayName),
+    gate.register(key, proof, password, displayName),
   ]);
 
   assert.deepEqual(results.toSorted(), ['created', 'unavailable', 'unavailable']);
@@ -203,6 +204,7 @@ test('RTDBで同じ招待に競合する登録を一件だけ確定できる', {
   const accounts = await auth.lookup(email);
   assert.equal(accounts.length, 1);
   assert.equal(accounts[0].emailVerified, true);
+  assert.equal(accounts[0].displayName, displayName);
   assert.equal((await readCurrent()).value.uid, accounts[0].localId);
 
   const session = await auth.signIn(email, password);
@@ -214,7 +216,7 @@ test('RTDBで先に確定した招待取消しを確認値で覆せない', asyn
   const { gate, key, proof, cancel, readCurrent, creations, auth, email } = await fixture();
   assert(await cancel());
 
-  assert.equal(await gate.register(key, proof, password), 'unavailable');
+  assert.equal(await gate.register(key, proof, password, displayName), 'unavailable');
   assert.equal(creations(), 0);
   assert.equal((await readCurrent()).value.state, 'cancelled');
   assert.deepEqual(await auth.lookup(email), []);
