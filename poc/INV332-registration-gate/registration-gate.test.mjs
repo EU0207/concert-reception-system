@@ -54,8 +54,8 @@ function fixture() {
   };
   const authentication = {
     // 認証サービスの呼出し回数と、並行中・応答不明の状態を作る。
-    async createVerifiedUser(address) {
-      creations.push(address);
+    async createVerifiedUser(address, _password, displayName) {
+      creations.push({ address, displayName });
       await holdCreation;
       if (failCreation) throw new Error('作成結果を受信できませんでした');
       return 'sample-uid';
@@ -93,10 +93,10 @@ test('確認値を受け取った招待先だけが一度登録できる', async
 
   assert.equal(await gate.sendVerification(invitationKey), true);
   assert.equal(messages[0].address, email);
-  assert.equal(await gate.register(invitationKey, 'incorrect-proof', 'sample-password'), 'unavailable');
-  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password'), 'created');
-  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password'), 'unavailable');
-  assert.deepEqual(creations, [email]);
+  assert.equal(await gate.register(invitationKey, 'incorrect-proof', 'sample-password', '受付スタッフ'), 'unavailable');
+  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password', '受付スタッフ'), 'created');
+  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password', '受付スタッフ'), 'unavailable');
+  assert.deepEqual(creations, [{ address: email, displayName: '受付スタッフ' }]);
   assert.equal(invite.uid, 'sample-uid');
 });
 
@@ -106,7 +106,7 @@ test('メール送信後に取り消された招待からは作成できない',
   await gate.sendVerification(invitationKey);
   invite.state = 'cancelled';
   assert.equal(await gate.canOpen(invitationKey), false);
-  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password'), 'unavailable');
+  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password', '受付スタッフ'), 'unavailable');
   assert.equal(creations.length, 0);
 });
 
@@ -115,8 +115,8 @@ test('再送後は最新の確認値でだけ登録できる', async () => {
 
   await gate.sendVerification(invitationKey);
   await gate.sendVerification(invitationKey);
-  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password'), 'unavailable');
-  assert.equal(await gate.register(invitationKey, messages[1].proof, 'sample-password'), 'created');
+  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password', '受付スタッフ'), 'unavailable');
+  assert.equal(await gate.register(invitationKey, messages[1].proof, 'sample-password', '受付スタッフ'), 'created');
   assert.equal(creations.length, 1);
 });
 
@@ -128,12 +128,25 @@ test('同時要求や応答喪失後の再試行でアカウントを作り直�
   hold(release.promise);
   loseCreationResponse();
 
-  const pending = gate.register(invitationKey, messages[0].proof, 'sample-password');
-  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password'), 'unavailable');
+  const pending = gate.register(invitationKey, messages[0].proof, 'sample-password', '受付スタッフ');
+  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password', '受付スタッフ'), 'unavailable');
   release.resolve();
   await assert.rejects(pending, /作成結果を受信できませんでした/);
 
   assert.equal(invite.state, 'registering');
-  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password'), 'unavailable');
+  assert.equal(await gate.register(invitationKey, messages[0].proof, 'sample-password', '受付スタッフ'), 'unavailable');
   assert.equal(creations.length, 1);
+});
+
+test('表示名が空白の場合は招待を消費せず、再入力できる', async () => {
+  const { gate, invitationKey, invite, messages, creations, email } = fixture();
+
+  await gate.sendVerification(invitationKey);
+  const { proof } = messages[0];
+  assert.equal(await gate.register(invitationKey, proof, 'sample-password', '   '), 'invalid-display-name');
+  assert.equal(invite.state, 'open');
+  assert.equal(creations.length, 0);
+
+  assert.equal(await gate.register(invitationKey, proof, 'sample-password', '  サンプル受付  '), 'created');
+  assert.deepEqual(creations, [{ address: email, displayName: 'サンプル受付' }]);
 });

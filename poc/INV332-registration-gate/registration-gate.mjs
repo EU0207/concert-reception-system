@@ -26,12 +26,15 @@ export function createRegistrationGate({ invitations, delivery, authentication, 
   }
 
   // 招待と確認値の照合に成功した1件だけを、認証サービスの作成処理へ渡す。
-  async function register(invitationKey, proof, password) {
+  async function register(invitationKey, proof, password, displayName) {
+    const name = typeof displayName === 'string' ? displayName.trim() : '';
+    if (!name) return 'invalid-display-name';
+
     const claim = await invitations.claim(invitationKey, digest(proof), now());
     if (!claim) return 'unavailable';
 
     // 作成結果が不明でも、別の処理がその招待を使って作成し直せない状態を維持する。
-    const uid = await authentication.createVerifiedUser(claim.email, password);
+    const uid = await authentication.createVerifiedUser(claim.email, password, name);
     await invitations.complete(invitationKey, uid);
     return 'created';
   }
