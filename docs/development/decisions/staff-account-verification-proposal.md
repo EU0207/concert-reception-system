@@ -73,6 +73,13 @@ Identity Platform は Spark でも利用枠がある。利用者の自己登録�
 
 出典は[Identity Platform の上限](https://docs.cloud.google.com/identity-platform/quotas#tenants_per_project)、[テナントの設定手順](https://docs.cloud.google.com/identity-platform/docs/multi-tenancy-quickstart)、[テナント別の自己登録制限](https://docs.cloud.google.com/identity-platform/docs/multi-tenancy-authentication#disabling_end-user_account_creation_and_deletion)。
 
+## 2026-12-02の環境確認
+
+- 既存の検証用Spark環境で、Firebase Authenticationの設定に利用者全体の「作成（登録）を許可する」が表示されることを確認した。設定は変更していない。
+- 既存環境と分離した検証用Firebaseプロジェクトを用意し、Sparkであることを確認した。課金設定、分析機能、データ投入は行っていない。
+- 専用環境のIdentity Platform設定を開いた。利用規約への同意を伴う有効化が必要であり、運用者の操作待ち。課金設定なしのテナント作成、スタッフだけの自己登録拒否、既存経路の継続は未検証。
+
+
 ## 実装前と受入時の確認
 
 - 確認前、メール不一致、期限切れ、取消し済みの招待でアカウントが作成されない。確認済みの本人が再試行しても同じアカウントを使う。
