@@ -6,7 +6,7 @@
 | 関連 | [#332](https://github.com/EU0207/concert-reception-system/issues/332)、[初回登録の設計案](../../docs/development/decisions/staff-account-verification-proposal.md) |
 | 対象 | 個別招待の有効性、競合・取消し、アカウントの作成とログイン |
 
-[依頼者が承認した運用](../../docs/development/decisions/staff-account-verification-proposal.md#承認済みの運用条件)では、初回登録時のメール確認を省き、個別招待と端末承認時の本人確認を使う。`invite-only-registration.mjs` はこのうち登録を検証する試作である。`registration-gate.mjs` はメール受信を確認する比較方式の記録として使う。
+[承認済みの運用条件](../../docs/development/decisions/staff-account-verification-proposal.md#承認済みの運用条件)では、個別招待1本につき公演スタッフとして参加できる人を1人に制限する。この試作は認証アカウントの作成自体を制限する方式の比較記録である。`invite-only-registration.mjs` は管理処理による作成を試し、`registration-gate.mjs` はメール受信を確認する方式を試した。
 
 ## 実行
 
@@ -20,7 +20,7 @@ RTDBとAuthの接続確認には、環境変数 FIREBASE_CLI_PATH に既存の f
 
 ## 確認した範囲
 
-承認済みの運用を対象とする4件では、AuthとRTDBのローカルエミュレーターで次を確認した。
+管理処理によるアカウント作成を対象とする4件では、AuthとRTDBのローカルエミュレーターで次を確認した。
 
 - 有効な招待だけで表示名を保存でき、メールを確認していない状態でパスワードログインできる。同時に3件の登録を求めても作成は1件に限る。
 - 無効・期限切れ・取消し済みの招待を拒否する。招待先の不一致や入力不備では招待を消費しない。取消しが予約との競合に先勝ちした場合は再発行したリンクだけが使える。
