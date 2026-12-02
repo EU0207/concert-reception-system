@@ -79,7 +79,8 @@ Identity Platform は Spark でも利用枠がある。利用者の自己登録�
 - 既存環境と分離した検証用Firebaseプロジェクトを用意し、Sparkであることを確認した。課金設定、分析機能、データ投入は行っていない。
 - Google Cloud の製品ページから Identity Platform を有効にする手順では、請求先アカウントの作成画面に進むことを確認した。この手順は中断した。
 - Firebase コンソールから Authentication のみを Identity Platform 連携へ切り替えた。料金プランを Spark のまま維持し、Cloud コンソールでスタッフ用テナントを1件作成できた。
-- テナント単位の自己登録停止には Google の管理 API を使用する。Cloud Shell は今回のアカウントで利用できなかった。管理 API で制限を反映し、テナントでの自己登録拒否とプロジェクト側の既存認証を確認する工程は未実施。
+- テナント単位の自己登録停止には Google の管理 API を使用する。Cloud Shell は今回のアカウントで利用できなかった。Google APIs Explorer の承認画面では、アカウントの Firebase または Google Cloud 全体に及ぶ権限が提示されたためキャンセルした。API 実行結果は認証拒否であり、設定は更新されなかった。
+- 公開 API 定義を確認した。管理 API の資料には Identity Toolkit 用スコープがあるが、APIs Explorer が用いる定義には Firebase と Google Cloud のスコープだけが列挙されている。当該テナントだけに管理権限を持つ専用の主体と短期認証情報を用いる経路を次の候補とする。設定反映、自己登録拒否、プロジェクト側の既存認証は未検証。
 
 
 ## 実装前と受入時の確認
@@ -105,3 +106,5 @@ Identity Platform は Spark でも利用枠がある。利用者の自己登録�
 - [Identity Platform のユーザー管理](https://docs.cloud.google.com/identity-platform/docs/concepts-manage-users)
 - [Firebase の認証用リンク生成](https://firebase.google.com/docs/auth/admin/email-action-links#generate_email_link_for_sign-in)
 - [メールリンクによるアカウント作成](https://docs.cloud.google.com/identity-platform/docs/reference/rest/v1/accounts/signInWithEmailLink)
+- [テナント単位の管理権限](https://docs.cloud.google.com/identity-platform/docs/multi-tenancy-access-control)
+- [短期のサービスアカウント認証情報](https://docs.cloud.google.com/iam/docs/create-short-lived-credentials-direct)
