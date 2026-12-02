@@ -237,7 +237,8 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
       legend.append(el('span', 'device-legend-ok', '○ 確認済み'),
         el('span', 'device-legend-attention', '△ 要対応'), el('span', 'device-legend-blocked', '× 停止・廃止'),
         el('span', '', '— 未確認・対象外'));
-      root.append(legend, el('p', 'muted', '「通常」は停止されていない状態です。受付には承認と受付準備が必要です。'));
+      root.append(legend, el('p', 'muted', '「通常」は停止されていない状態です。受付には承認と受付準備が必要です。'),
+        el('p', 'muted', '未送信件数はこの画面では確認できません。端末を停止・廃止しても受付記録は保持されます。'));
       if (view.obsolete.length) {
         const previous = el('details', 'notice');
         previous.append(el('summary', '', `以前の未確定操作${view.obsolete.length}件は端末の版が変わったため再送しません。`),
@@ -267,8 +268,7 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
           statusMark('preparation', '受付準備', 'unknown', device.retired ? '利用終了' : !device.approved ? '承認後に準備' : '未確認'),
           statusMark('state', '端末の利用設定', device.retired || (device.approved && !device.active) ? 'blocked' : 'ok',
             device.retired ? '廃止済み' : device.approved && !device.active ? '停止中' : '通常'));
-        card.append(heading, metadata, indicators,
-          el('p', 'muted', '受付記録の送信状況：未確認（未送信件数は未取得）。停止・廃止でも記録は保持します。'));
+        card.append(heading, metadata, indicators);
         const controls = el('div', 'authentication-actions');
         if (!device.retired && !pending.length) {
           if (!device.approved && role?.role !== 'owner') controls.append(button('承認', () => choose(device, 'approve')));
