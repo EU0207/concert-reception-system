@@ -1012,6 +1012,11 @@ select:not([multiple], [size]):enabled {
 /* 端末台帳はモックと同じカード配置で、状態・準備と未取得の件数を区別する。 */
 .device-cards { display: grid; gap: 16px; margin-top: 20px; }
 .device-card { overflow-wrap: anywhere; }
+.device-card-current { border-color: #3a7665; box-shadow: inset 4px 0 #3a7665; }
+.device-card-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.device-card-heading h3 { min-width: 0; margin: 0; }
+.device-current-badge { padding: 2px 9px; border-radius: 999px; background: #dcefe7; color: #215647; font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.device-card-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 6px 0 0; color: #53615f; font-size: .9rem; }
 .device-error { color: #a12622; }
 
 /* 管理者停止の最終確認だけに警告色を使い、通常確認と区別する。 */

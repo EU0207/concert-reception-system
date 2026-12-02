@@ -3,18 +3,30 @@
 import { actionGroup, button, el, showDialog } from './dom.ts';
 import { createRoleDisplayClock, staffRoleDisplayName } from './staff-role-display.ts';
 import type { DeviceManagementUiPort, DeviceManagementView } from './device-management-types.ts';
-import type { DeviceGrant } from '../domain/authorization/types.ts';
+import type { DeviceGrant, RoleGrant } from '../domain/authorization/types.ts';
 import { createDeviceChangePlan } from '../domain/authorization/device-safety.ts';
 import type { DeviceChangeInput } from '../domain/authorization/device-safety.ts';
 
 const operations = { approve: '承認', stop: '停止', resume: '停止解除', retire: '廃止' } as const;
 
-/** 操作対象を取り違えないよう、役割と端末UIDの末尾を併記する。 */
-function label(device: DeviceGrant, view: DeviceManagementView, now = view.serverNow): string {
-  const role = view.inventory.roles.find(item => item.humanUid === device.humanUid);
-  const title = role ? staffRoleDisplayName(role, now, view.snapshot.staffDeadline) : '役割未確認';
-  const person = role?.displayName ? `${role.displayName}（${title}）` : title;
-  return `${person}の端末（${device.deviceUid.slice(-8)}）`;
+/** 表示名と端末番号で、同じ本人の端末も区別する。 */
+function label(device: DeviceGrant, view: DeviceManagementView, role = view.inventory.roles.find(item => item.humanUid === device.humanUid)) {
+  const name = role?.displayName || (device.humanUid === view.snapshot.role.humanUid ? view.currentDisplayName : undefined);
+  return `${name ? name + 'の' : ''}端末（${device.deviceUid.slice(-8)}）`;
+}
+
+/** 端末情報がなければ、操作中のブラウザーが示す端末の種類だけを使う。 */
+function deviceModel(device: DeviceGrant, view: DeviceManagementView, current: boolean) {
+  const model = view.deviceModels?.[device.deviceUid];
+  if (model || !current) return model ?? '機種未登録';
+
+  const agent = navigator.userAgent;
+  if (/iPhone/i.test(agent)) return 'iPhone';
+  if (/iPad/i.test(agent) || (/Macintosh/i.test(agent) && navigator.maxTouchPoints > 1)) return 'iPad';
+  if (/Android/i.test(agent)) return 'Android端末';
+  if (/Windows|Linux|CrOS/i.test(agent)) return 'PC';
+  if (/Macintosh/i.test(agent)) return 'Mac';
+  return '機種未登録';
 }
 
 /** 内部値を表示せず、確認や再認証につながるエラー文へ変換する。 */
@@ -241,21 +253,27 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
       if (humanUid && !displayed.length) cards.append(el('p', 'muted', 'このスタッフからの端末申請はありません。'));
       for (const device of displayed) {
         const role = view.inventory.roles.find(item => item.humanUid === device.humanUid);
-        const card = el('section', 'panel device-card');
+        const current = device.deviceUid === view.snapshot.deviceAuthUid;
+        const card = el('section', current ? 'panel device-card device-card-current' : 'panel device-card');
+        const heading = el('div', 'device-card-heading');
+        heading.append(el('h3', '', label(device, view, role)));
+        if (current) heading.append(el('span', 'device-current-badge', 'この端末'));
+        const metadata = el('p', 'device-card-meta');
+        const roleName = role ? staffRoleDisplayName(role, displayClock?.now() ?? view.serverNow, view.snapshot.staffDeadline) : '役割未確認';
+        metadata.append(el('span', '', roleName), el('span', '', deviceModel(device, view, current)));
         const indicators = el('dl', 'device-status-grid');
         indicators.append(statusMark('approval', '承認', device.approved ? 'ok' : 'attention', device.approved ? '承認済み' : '承認待ち'),
           // 役割準備版だけではデータ・カメラ等の準備完了を証明できない。接続までは未確認とする。
           statusMark('preparation', '受付準備', 'unknown', device.retired ? '利用終了' : !device.approved ? '承認後に準備' : '未確認'),
           statusMark('state', '端末の利用設定', device.retired || (device.approved && !device.active) ? 'blocked' : 'ok',
             device.retired ? '廃止済み' : device.approved && !device.active ? '停止中' : '通常'));
-        card.append(el('h3', '', label(device, view, displayClock?.now() ?? view.serverNow) + (device.deviceUid === view.snapshot.deviceAuthUid ? ' この端末' : '')),
-          indicators,
+        card.append(heading, metadata, indicators,
           el('p', 'muted', '受付記録の送信状況：未確認（未送信件数は未取得）。停止・廃止でも記録は保持します。'));
         const controls = el('div', 'authentication-actions');
         if (!device.retired && !pending.length) {
           if (!device.approved && role?.role !== 'owner') controls.append(button('承認', () => choose(device, 'approve')));
-          if (device.approved && device.deviceUid !== view.snapshot.deviceAuthUid) controls.append(button(device.active ? '停止' : '停止解除', () => choose(device, device.active ? 'stop' : 'resume'), 'button secondary'));
-          if (device.deviceUid === view.snapshot.deviceAuthUid) card.append(el('p', 'muted', '使用中のこの端末は停止できません。停止は別の管理端末から行ってください。'));
+          if (device.approved && !current) controls.append(button(device.active ? '停止' : '停止解除', () => choose(device, device.active ? 'stop' : 'resume'), 'button secondary'));
+          if (current) card.append(el('p', 'muted', '使用中のこの端末は停止できません。停止は別の管理端末から行ってください。'));
           controls.append(button('廃止', () => choose(device, 'retire'), 'button secondary'));
         }
         card.append(controls); (device.retired ? retiredCards : cards).append(card);

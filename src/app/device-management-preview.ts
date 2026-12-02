@@ -10,8 +10,15 @@ import type { DeviceManagementUiPort } from './device-management-types.ts';
 /** 一つの架空公演で承認待ち・有効な端末と、管理端末の保護を再現する。 */
 export function createDeviceManagementPreview(scope: Scope): DeviceManagementUiPort {
   const now = Date.now(), expires = now + 4 * 3600_000;
-  const roles: RoleGrant[] = [['preview-owner', 'owner'], ['preview-deputy', 'deputy'], ['preview-staff', 'receptionist']].map(([uid, role]) =>
-    ({ ...scope, humanUid: uid!, role: role as RoleGrant['role'], active: true, revision: 1, startsAt: now - 1000, endsAt: expires }));
+  const members = [
+    { uid: 'preview-owner', role: 'owner', displayName: '田中' },
+    { uid: 'preview-deputy', role: 'deputy', displayName: '佐藤' },
+    { uid: 'preview-staff', role: 'receptionist', displayName: '鈴木' },
+  ] as const;
+  const roles: RoleGrant[] = members.map(({ uid, role, displayName }) =>
+    ({ ...scope, humanUid: uid, role, displayName, active: true, revision: 1, startsAt: now - 1000, endsAt: expires }));
+  const deviceModels = { 'preview-current': 'PC', 'preview-deputy-device': 'PC', 'preview-pending': 'iPhone 17',
+    'preview-reception': 'Android端末', 'preview-owner-second': 'iPad' };
   const devices: DeviceGrant[] = [
     ['preview-current', 'preview-owner', 'owner', true], ['preview-deputy-device', 'preview-deputy', 'deputy', true],
     ['preview-pending', 'preview-staff', 'receptionist', false], ['preview-reception', 'preview-staff', 'receptionist', true],
@@ -33,7 +40,7 @@ export function createDeviceManagementPreview(scope: Scope): DeviceManagementUiP
       authorizeOnline(actor, 'manageDevices', Date.now());
       const inputs = [...saved.values()].filter(item => !results.has(item.operationId));
       const obsolete = inputs.filter(item => devices.find(device => device.deviceUid === item.targetDeviceUid)?.revision !== item.expectedRevision);
-      return structuredClone({ snapshot: actor, serverNow: Date.now(), inventory: { roles, devices },
+      return structuredClone({ snapshot: actor, serverNow: Date.now(), inventory: { roles, devices }, deviceModels,
         pending: inputs.filter(item => !obsolete.includes(item)), obsolete });
     },
 
