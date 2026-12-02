@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Draft。旧版の承認は PR #328。 |
+| 状態 | Approved（PR #337）。2026-12-02に開発者が承認。旧版の承認は PR #328。 |
 | 更新日・関連 | 2026-12-02、[#332](https://github.com/EU0207/concert-reception-system/issues/332)、[#330](https://github.com/EU0207/concert-reception-system/issues/330)、親[#263](https://github.com/EU0207/concert-reception-system/issues/263) |
 | 読者・目的 | 開発者と試験担当者が、公演の招待から承認済み端末での事前準備までの接続条件を確認する |
 | 根拠 | [初回登録と招待の保存・消費](../decisions/staff-account-verification-proposal.md#招待リンクの保存と消費)、[BD-04-02](../basic-design/authentication-authorization-design.md#bd-04-02-アカウント登録と初期設定)、[BD-06-05](../basic-design/screen-flow-wireframe-design.md#bd-06-05-招待登録練習端末準備)、[BD-08-03](../basic-design/operations-recovery-design.md#bd-08-03-初期環境招待端末準備)、[AC-014・030・033](../../client/acceptance-criteria.md) |
