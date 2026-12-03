@@ -19,6 +19,7 @@ import { checkScope, isId, nonnegative, positive, requireValue, text } from '../
 import { authorizeOnline, createPersonSession, validUid } from '../../domain/authorization/policy.ts';
 import type { ReceptionPreparationBasis } from '../../domain/authorization/reception-control.ts';
 import { planReceptionControl } from '../../domain/authorization/reception-control.ts';
+import { ownerDeviceLinkDigest } from '../../domain/authorization/device-registration.ts';
 import { validatePerformanceCalendar } from '../../domain/authorization/performance-calendar.ts';
 import type { PerformanceCalendar } from '../../domain/authorization/performance-calendar.ts';
 import { createVenueImagePort } from './venue-image-port.ts';
@@ -108,6 +109,38 @@ function appCheckFor(app: FirebasePrincipals['humanApp'], siteKey: string): AppC
   appChecks.set(app.name, { siteKey, instance });
 
   return instance;
+}
+
+/** 初回登録の送信時に、RTDBの現在時刻で有効な招待1件だけを確認する。 */
+export async function verifyStaffInvitationForRegistration(
+  principals: FirebasePrincipals,
+  environmentId: string,
+  options: ConnectionOptions,
+  token: string,
+) {
+  requireValue(isId(environmentId) && principals.humanApp.name === `concert:${environmentId}:human`, 'FIREBASE_ENVIRONMENT_MISMATCH');
+  const digest = await ownerDeviceLinkDigest(token);
+  const databaseUrl = new URL(principals.humanApp.options.databaseURL!);
+  const headers = new Headers();
+  const port = options.emulatorDatabasePort;
+  if (port !== undefined) {
+    validateEmulator(principals, port);
+    const namespace = databaseUrl.hostname.split('.')[0];
+    databaseUrl.href = `http://127.0.0.1:${port}/?ns=${namespace}`;
+  } else {
+    requireValue(!principals.humanAuth.emulatorConfig, 'FIREBASE_CONNECTION_MODE_MISMATCH');
+    const key = options.appCheckSiteKey;
+    requireValue(key, 'APP_CHECK_REQUIRED');
+    const appCheck = await getToken(appCheckFor(principals.humanApp, key));
+    headers.set('X-Firebase-AppCheck', appCheck.token);
+  }
+  databaseUrl.pathname = `/environments/${environmentId}/staffInvitationLinks/${digest}/expiresAt.json`;
+
+  // SDKのキャッシュで登録を許可しないよう、送信ごとにサーバーへ照会する。
+  const response = await fetch(databaseUrl, { headers, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000) });
+  if (response.status === 401 || response.status === 403) throw Error('INVITATION_NOT_AVAILABLE');
+  requireValue(response.ok, 'INVITATION_CHECK_FAILED');
+  requireValue(Number.isSafeInteger(await response.json()), 'INVITATION_NOT_AVAILABLE');
 }
 
 /** 公演の割当前に、ログインしたスタッフが使用できる招待の入口を開く。 */

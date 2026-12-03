@@ -3,6 +3,7 @@
 import { createAuthenticationScreen } from './authentication-screen.ts';
 import type { AuthenticationUiPort } from './authentication-screen.ts';
 import { actionGroup, button, el, formError } from './dom.ts';
+import { invitationFeedback } from './staff-invitation-feedback.ts';
 import type { HumanIdentity } from '../domain/authorization/types.ts';
 import type { StaffInvitationLink, StaffInvitationReceipt } from '../adapters/firebase/staff-invitation-port.ts';
 
@@ -12,7 +13,7 @@ export type StaffInvitationState =
 
 export interface StaffInvitationUiPort {
   authentication: AuthenticationUiPort;
-  register(email: string, password: string, displayName: string): Promise<void>;
+  register(token: string, email: string, password: string, displayName: string): Promise<void>;
   inspect(token: string): Promise<StaffInvitationState>;
   accept(token: string, link: StaffInvitationLink, displayName?: string): Promise<StaffInvitationReceipt>;
   resume(performanceId: string): Promise<StaffInvitationReceipt>;
@@ -47,7 +48,7 @@ export function createStaffInvitationScreen(
   }
 
   /** 重複操作を防ぎ、同じ本人・同じ画面で受け取った結果だけを採用する。 */
-  async function act<T>(work: () => Promise<T>, apply: (result: T) => void, failure: string) {
+  async function act<T>(work: () => Promise<T>, apply: (result: T) => void, failure: string, checkRecipient = false) {
     if (busy || disposed || identity?.provider !== 'password') return;
     const current = ++version;
     busy = true;
@@ -57,8 +58,8 @@ export function createStaffInvitationScreen(
     try {
       const result = await work();
       if (!disposed && current === version) apply(result);
-    } catch {
-      if (!disposed && current === version) error = failure;
+    } catch (cause) {
+      if (!disposed && current === version) error = checkRecipient ? invitationFeedback(cause, true) ?? failure : failure;
     } finally {
       if (!disposed && current === version) { busy = false; render(); }
     }
@@ -67,7 +68,7 @@ export function createStaffInvitationScreen(
   /** ログイン後に、本人が使える有効な招待だけを照会する。 */
   function inspect() {
     if ('token' in entry) return act(() => port.inspect(entry.token), (result) => { invitation = result; },
-      '招待を確認できません。招待されたメールでログインしているか、最新のリンクかをご確認ください。');
+      '招待を確認できませんでした。通信状態を確認して、もう一度お試しください。解決しない場合は、管理者に連絡してください。', true);
 
     return act(() => port.resume(entry.performanceId), (receipt) => { invitation = { kind: 'accepted', receipt }; },
       '参加状況を確認できません。この公演に参加したアカウントでログインしてください。');
@@ -80,7 +81,7 @@ export function createStaffInvitationScreen(
       invitation = { kind: 'accepted', receipt };
       onParticipation?.(receipt.performanceId);
     },
-      '公演スタッフとして参加できませんでした。最新の招待と接続状態をご確認ください。');
+      '公演スタッフとして参加できませんでした。最新の招待と接続状態をご確認ください。解決しない場合は、管理者に連絡してください。', true);
   }
 
   /** 受諾した公演で、本人が今使っている端末の承認を申請する。 */
@@ -156,7 +157,7 @@ export function createStaffInvitationScreen(
   }
 
   const authentication = createAuthenticationScreen(port.authentication, false, {
-    ...('token' in entry ? { register: (email: string, password: string, name: string) => port.register(email, password, name) } : {}),
+    ...('token' in entry ? { register: (email: string, password: string, name: string) => port.register(entry.token, email, password, name) } : {}),
     onIdentity: identityChanged,
   });
   root.append(el('h1', '', 'token' in entry ? '公演スタッフの招待' : '公演スタッフの端末承認'), authentication.element, panel);

@@ -192,6 +192,8 @@ export function invitationPerformanceRules({ manager, integer }) {
 export function invitationEnvironmentRules({ managerFor, integer }) {
   const performanceId = value('newData', 'performanceId');
   const lookupPerformance = `${environment}.child('performances').child(${value('data', 'performanceId')})`;
+  const registrationLink = 'data.parent()';
+  const registrationPerformance = `${environment}.child('performances').child(${value(registrationLink, 'performanceId')})`;
   const before = `${environment}.child('performances').child(${performanceId})`;
   const post = 'newData.parent().parent()';
   const after = `${post}.child('performances').child(${performanceId})`;
@@ -225,13 +227,20 @@ export function invitationEnvironmentRules({ managerFor, integer }) {
           && ${staffAdmission}`),
     },
     [links]: {
-      $digest: record(linkFields,
+      $digest: {
+        ...record(linkFields,
         `data.exists() && ${open('data', lookupPerformance, '$digest')}
           && ${invitee(rowAt(lookupPerformance, value('data', 'inviteId')))}`,
         `!data.exists() && $digest.matches(/^[0-9a-f]{64}$/)
           && ${issuance(before, id, row, rowAt(before, id), managerFor(performanceId), integer)}
           && ${equal('newData', row, linkFields)} && ${keyAt(after, id)}.val() === $digest`,
         `data.exists() && ((${replace}) || (${cancellation(deletion, oldManager)}) || (${acceptance(deletion)}))`),
+        expiresAt: {
+          '.validate': true,
+          // 初回登録前は有効なリンクの期限だけを返し、公演や招待先は開示しない。
+          '.read': open(registrationLink, registrationPerformance, '$digest'),
+        },
+      },
     },
   };
 }

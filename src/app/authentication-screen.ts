@@ -1,6 +1,7 @@
 // 本人認証の入力・確認画面を組み立てる。公演の業務認可や端末準備の代わりにはしない。
 
 import { button, el, formError } from './dom.ts';
+import { invitationFeedback } from './staff-invitation-feedback.ts';
 import type { HumanIdentity } from '../domain/authorization/types.ts';
 
 export interface AuthenticationUiPort {
@@ -106,7 +107,7 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
       notice = success;
       reauth = false;
     } catch (cause) {
-      if (!disposed && current === version) error = errorMessage(cause);
+      if (!disposed && current === version) error = invitationFeedback(cause) ?? errorMessage(cause);
     } finally {
       if (!disposed && current === version) { busy = false; render(); }
     }
@@ -156,6 +157,11 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
     }, 'button secondary'));
     if (invitation?.register) actions.append(button('戻る', () => chooseInvitationEntry(), 'button secondary'));
     form.append(actions);
+    if (registration && error) {
+      const feedback = formError('登録を確認してください');
+      feedback.show(error);
+      form.append(feedback.element);
+    }
     root.append(form);
 
     // Enterキーでも、選択した手続きだけを実行する。
@@ -188,9 +194,14 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
     heading.tabIndex = -1;
     root.replaceChildren(heading);
     if (preview) root.append(el('p', 'notice', '画面確認用の見本です。実際のGoogleログインやメール送信は行いません。'));
-    const alert = el('p', 'field-error', error), status = el('p', 'muted', busy || !initialized ? '確認しています…' : notice);
-    alert.setAttribute('role', 'alert'); status.setAttribute('role', 'status');
-    root.append(alert, status);
+    const status = el('p', 'muted', busy || !initialized ? '確認しています…' : notice);
+    if (!registration || identity) {
+      const alert = el('p', 'field-error', error);
+      alert.setAttribute('role', 'alert');
+      root.append(alert);
+    }
+    status.setAttribute('role', 'status');
+    root.append(status);
     const actions = el('div', 'authentication-actions');
     if (!identity && invitation?.register && !invitationEntry) {
       actions.append(button('初めて利用する方', () => chooseInvitationEntry('register')),

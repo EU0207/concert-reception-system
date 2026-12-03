@@ -4,7 +4,7 @@ import { createUserWithEmailAndPassword, updateProfile } from 'firebase/auth';
 import type { StaffInvitationUiPort } from '../../app/staff-invitation-screen.ts';
 import { requireValue } from '../../domain/seats/validation.ts';
 import { createAuthenticationUiPort } from './authentication-ui-port.ts';
-import { createAuthorizationPort, createFirebaseInvitationAcceptance } from './authorization-port.ts';
+import { createAuthorizationPort, createFirebaseInvitationAcceptance, verifyStaffInvitationForRegistration } from './authorization-port.ts';
 import type { FirebasePrincipals } from './principals.ts';
 
 /** 公演の割当前から使用でき、招待受諾後に必要な端末申請だけを扱う。 */
@@ -24,12 +24,16 @@ export function createStaffInvitationUiPort(
   return {
     authentication: createAuthenticationUiPort(principals),
 
-    /** Firebase Authアカウントを作成し、公演の役割や端末は変更しない。 */
-    async register(email, password, displayName) {
+    /** 現在有効な招待を確認してからFirebase Authアカウントを作成する。 */
+    async register(token, email, password, displayName) {
       await principals.humanAuth.authStateReady();
       requireValue(!principals.humanAuth.currentUser, 'ALREADY_SIGNED_IN');
       const name = displayName.trim();
       requireValue(name.length > 0 && name.length <= 80 && !/[\r\n]/.test(name), 'STAFF_DISPLAY_NAME_REQUIRED');
+      await verifyStaffInvitationForRegistration(principals, environmentId, options, token).catch((error: unknown) => {
+        if (error instanceof Error && error.message === 'INVITATION_NOT_AVAILABLE') throw error;
+        throw Error('INVITATION_CHECK_FAILED');
+      });
       const credential = await createUserWithEmailAndPassword(principals.humanAuth, email.trim().toLowerCase(), password);
       await updateProfile(credential.user, { displayName: name });
     },
