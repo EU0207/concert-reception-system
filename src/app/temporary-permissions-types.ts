@@ -8,13 +8,15 @@ export interface PendingPermission { targetUid: string; input: PermissionInput }
 export interface PermissionView {
   snapshot: AuthorizationSnapshot;
   serverNow: number;
-  targets: { role: RoleGrant; profile: TemporaryProfile | null }[];
+  targets: { role: RoleGrant }[];
   pending: PendingPermission[];
   obsolete: PendingPermission[];
 }
 export type PermissionOutcome = 'committed' | 'cancelled';
 export interface TemporaryPermissionsUiPort {
   load(): Promise<PermissionView>;
+  readProfile(uid: string): Promise<{ profile: TemporaryProfile | null; serverNow: number }>;
+  closeProfile(): void;
   prepare(change: PendingPermission): Promise<void>;
   commit(id: string): Promise<PermissionOutcome>;
   cancel(id: string): Promise<PermissionOutcome>;

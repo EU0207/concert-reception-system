@@ -1064,6 +1064,7 @@ select:not([multiple], [size]):enabled {
 .staff-role-card + .staff-role-card { margin-top: 16px; }
 .device-operation-pending { margin-bottom: 16px; }
 .permission-card { margin-top: 20px; }
+.permission-details { margin-top: 12px; }
 .permission-option, .permission-all { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; }
 .permission-option input, .permission-all input { flex: 0 0 auto; width: 20px; height: 20px; margin: 2px 0; accent-color: #326560; }
 .permission-all { padding-bottom: 14px; margin-bottom: 4px; border-bottom: 1px solid #dce2d8; font-weight: 700; }

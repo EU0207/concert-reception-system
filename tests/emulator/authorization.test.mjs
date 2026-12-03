@@ -1133,6 +1133,23 @@ async function permissionFixture(revoke = false) {
   return { actor, target, operationId, input, plan, updates };
 }
 
+test('TEMP329-R01 設定の単件取得は同じ公演の管理端末だけに許可し、他公演・一般受付・停止を拒否する', async () => {
+  const f = await permissionFixture(), ordinary = await fixture('receptionist');
+  const path = `${root}/temporaryPermissionProfiles/${f.target.human.uid}/1`;
+  assert.equal((await request(`${root}/sessions/${ordinary.device.uid}`, 'PUT', ordinary.session, ordinary.human.token)).status, 200);
+  const allowed = await request(path, 'GET', undefined, f.actor.device.token);
+  assert.equal(allowed.status, 200);
+  assert.equal((await request(path, 'GET', undefined, ordinary.device.token)).status, 401);
+
+  const otherRoot = `environments/${environmentId}/performances/${randomUUID()}`;
+  const otherPath = `${otherRoot}/temporaryPermissionProfiles/${f.target.human.uid}/1`;
+  assert.equal((await request(otherPath, 'PUT', allowed.body)).status, 200);
+  assert.equal((await request(otherPath, 'GET', undefined, f.actor.device.token)).status, 401);
+
+  assert.equal((await request(`${root}/devices/${f.actor.device.uid}/active`, 'PUT', false)).status, 200);
+  assert.equal((await request(path, 'GET', undefined, f.actor.device.token)).status, 401);
+});
+
 test('DD98-R00 全512設定を通常の端末Authで保存し、役割版と保存内容を照合する', async () => {
   const f = await permissionFixture();
   const session = (await request(`${root}/sessions/${f.actor.device.uid}`)).body;

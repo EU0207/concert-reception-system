@@ -18,14 +18,23 @@ export function createTemporaryPermissionsPreview(scope: Scope): TemporaryPermis
   const saved = new Map<string, PendingPermission>(), results = new Map<string, PermissionOutcome>();
 
   return {
-    /** 見本の現在設定と未確定の固定入力を返す。 */
+    /** 見本の役割一覧と未確定の固定入力を返す。 */
     async load() {
       const current = await source.load();
       const pending = [...saved.values()].filter(item => !results.has(item.input.operationId));
-      return structuredClone({ snapshot: current.snapshot, serverNow: Date.now(), targets: [{ role, profile }],
+      return structuredClone({ snapshot: current.snapshot, serverNow: Date.now(), targets: [{ role }],
         pending: pending.filter(item => item.input.expectedRevision === role.revision),
         obsolete: pending.filter(item => item.input.expectedRevision !== role.revision) });
     },
+
+    /** 選んだ人の見本の設定だけを返す。 */
+    async readProfile(uid) {
+      if (uid !== role.humanUid) throw Error('TARGET_ROLE_MISSING');
+      return structuredClone({ profile, serverNow: Date.now() });
+    },
+
+    /** 見本の詳細には通信や期限監視の終了処理がない。 */
+    closeProfile() {},
 
     /** 見本の固定入力を、現在の役割条件で検査して保持する。 */
     async prepare(change) {

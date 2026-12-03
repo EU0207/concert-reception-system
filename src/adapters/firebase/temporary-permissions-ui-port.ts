@@ -7,6 +7,7 @@ import { createAuthorizationOperationJournal } from '../../storage/authorization
 import { authorizeOnline, RECENT_AUTH_WINDOW } from '../../domain/authorization/policy.ts';
 import { requireValue } from '../../domain/seats/validation.ts';
 import type { TemporaryPermissionsUiPort, PermissionView, PendingPermission } from '../../app/temporary-permissions-types.ts';
+import type { RoleGrant, TemporaryProfile } from '../../domain/authorization/types.ts';
 
 /** 準備済み端末の鍵を使い、設定の一回確定・取消しと再起動後の回収を提供する。 */
 export function createTemporaryPermissionsUiPort(
@@ -16,10 +17,11 @@ export function createTemporaryPermissionsUiPort(
   const listeners = new Set<() => void>();
   let current: PermissionView | undefined, locked = true, disposed = false, generation = 0, loadedAt = 0;
   let expiry: ReturnType<typeof setTimeout> | undefined;
+  let detailVersion = 0;
 
   /** 通信断・失効では平文の設定を破棄し、遅い応答も無効にする。 */
   function invalidate() {
-    clearTimeout(expiry); locked = true; current = undefined; generation++;
+    clearTimeout(expiry); locked = true; current = undefined; generation++; detailVersion++;
     for (const listener of listeners) listener();
   }
 
@@ -30,13 +32,28 @@ export function createTemporaryPermissionsUiPort(
     requireValue(!disposed && !locked && current, 'AUTHORIZATION_RECHECK_REQUIRED');
     const identity = authorization.identity();
     requireValue(identity.human?.uid === binding.humanUid && identity.deviceUid === binding.deviceUid, 'PRINCIPAL_CHANGED');
-    authorizeOnline(current.snapshot, 'manageTemporaryPermissions', current.serverNow + Math.max(0, Math.floor(performance.now() - loadedAt)));
+    authorizeOnline(current.snapshot, 'manageTemporaryPermissions', serverNow());
   }
 
-  /** 現在設定と保存済み入力を照合し、自動再送せずに未確定・旧版を分ける。 */
+  /** 一覧のサーバー時刻から、経過時間を反映した現在時刻を求める。 */
+  function serverNow() {
+    return current!.serverNow + Math.max(0, Math.floor(performance.now() - loadedAt));
+  }
+
+  /** 操作者の認可期限と、選択中の人の役割・設定の境界を監視する。 */
+  function watchExpiry(role?: RoleGrant, profile?: TemporaryProfile | null) {
+    const actor = current!.snapshot, now = serverNow();
+    const boundaries = [role?.startsAt, role?.endsAt, profile?.validFrom, profile?.validUntil]
+      .filter((value): value is number => typeof value === 'number' && value > now);
+    const until = Math.min(actor.role.endsAt, actor.session.expiresAt, actor.session.humanAuthTime + RECENT_AUTH_WINDOW + 1, ...boundaries);
+    clearTimeout(expiry);
+    expiry = setTimeout(invalidate, Math.max(0, until - now));
+  }
+
+  /** 役割台帳と保存済み入力を照合し、自動再送せずに未確定・旧版を分ける。 */
   async function load(): Promise<PermissionView> {
     requireValue(!disposed, 'AUTHORIZATION_DISPOSED');
-    clearTimeout(expiry); locked = true;
+    clearTimeout(expiry); locked = true; detailVersion++;
     const version = ++generation;
     const result = await authorization.roles.listTemporaryPermissions(), actor = result.snapshot;
     requireValue(version === generation && !disposed && actor.environmentId === binding.environmentId &&
@@ -57,18 +74,33 @@ export function createTemporaryPermissionsUiPort(
         (role?.revision === saved.input.expectedRevision ? current.pending : current.obsolete).push(pending);
       }
       assertAuthorized();
-      const boundaries = result.targets.flatMap(({ role, profile }) => [role.startsAt, role.endsAt, profile?.validFrom, profile?.validUntil])
-        .filter((value): value is number => typeof value === 'number' && value > current!.serverNow);
-      const until = Math.min(actor.role.endsAt, actor.session.expiresAt, actor.session.humanAuthTime + RECENT_AUTH_WINDOW + 1, ...boundaries);
-      const remaining = until - current.serverNow - Math.max(0, Math.floor(performance.now() - loadedAt));
-      requireValue(remaining > 0, 'AUTHORIZATION_EXPIRED');
-      expiry = setTimeout(invalidate, remaining);
+      watchExpiry();
       return structuredClone(current);
     } catch (cause) { locked = true; current = undefined; throw cause; }
   }
 
   return {
     load,
+
+    /** 選択項目の現在版だけを照会し、一覧の更新・失効後に古い結果を返さない。 */
+    async readProfile(uid) {
+      assertAuthorized();
+      const role = current!.targets.find(item => item.role.humanUid === uid)?.role;
+      requireValue(role, 'STALE_OR_INACTIVE_TARGET');
+      const version = ++detailVersion;
+      watchExpiry(role);
+      const profile = await authorization.roles.readTemporaryPermissionProfile(role);
+      requireValue(version === detailVersion, 'AUTHORIZATION_RECHECK_REQUIRED');
+      assertAuthorized();
+      watchExpiry(role, profile);
+      return { profile, serverNow: serverNow() };
+    },
+
+    /** 詳細を閉じ、対象者の期限監視を操作者の期限監視へ戻す。 */
+    closeProfile() {
+      detailVersion++;
+      if (!locked && current) watchExpiry();
+    },
 
     /** 既存鍵を確認し、固定入力の保存が成功してから送信を許す。 */
     async prepare(change) {

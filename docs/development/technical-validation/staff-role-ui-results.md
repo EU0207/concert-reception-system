@@ -136,4 +136,4 @@ AGENTS.mdとPRテンプレートへ、横並び・折り返しと上下余白の
 | 1人 | 2回、947バイト | 1回、555バイト |
 | 10人 | 11回、7,202バイト | 1回、3,210バイト |
 
-臨時管理者の権限設定一覧での取得方法は[ADR-012の#329追補](../decisions/ADR-012-temporary-admin-permission-profiles.md#329-一覧での設定取得in-review)でレビューする。
+臨時管理者の権限設定一覧での取得方法は[ADR-012の#329追補](../decisions/ADR-012-temporary-admin-permission-profiles.md#329-一覧での設定取得approved)を参照する。

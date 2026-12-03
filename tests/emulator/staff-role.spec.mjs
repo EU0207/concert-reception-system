@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { TEMPORARY_PERMISSIONS } from '../../src/domain/authorization/types.ts';
-import { setup } from './management-fixture.mjs';
+import { setup, watchInventoryReads } from './management-fixture.mjs';
 
 /** 架空の公演を、エミュレーター管理経路だけで検査する。 */
 async function data(f) {
@@ -71,34 +71,7 @@ async function closeResult(page) {
   await page.getByRole('dialog', { name: '結果を確認しました', exact: true }).getByRole('button', { name: '閉じる', exact: true }).click();
 }
 
-/** RTDBの一覧と対象設定を読むWebSocket要求・応答の本文だけを数える。 */
-function watchInventoryReads(page) {
-  const reads = [];
-  page.on('websocket', (socket) => {
-    if (new URL(socket.url()).port !== '9100') return;
-    const pending = new Map();
-    socket.on('framesent', ({ payload }) => {
-      if (typeof payload !== 'string' || !payload.startsWith('{')) return;
-      const { d: message } = JSON.parse(payload);
-      const path = message?.b?.p;
-      if (message?.a !== 'g' || typeof path !== 'string') return;
-      if (path.endsWith('/roles')) pending.set(message.r, 'roles');
-      if (path.includes('/temporaryPermissionProfiles/')) pending.set(message.r, 'profile');
-    });
-    socket.on('framereceived', ({ payload }) => {
-      if (typeof payload !== 'string' || !payload.startsWith('{')) return;
-      const { d: message } = JSON.parse(payload);
-      if (!pending.has(message?.r)) return;
-      if (message.b?.s === 'ok') {
-        reads.push({ kind: pending.get(message.r), bytes: Buffer.byteLength(JSON.stringify(message.b.d)) });
-      }
-      pending.delete(message.r);
-    });
-  });
-  return reads;
-}
-
-test('ROLE329-S01 役割変更一覧は臨時管理者の人数に関係なく設定を取得しない', async ({ page, browser }) => {
+test('ROLE329-S01 両方の一覧は人数に関係なく設定を取得せず、選択後だけ現在版1件を取得する', async ({ page, browser }) => {
   const reads = watchInventoryReads(page);
   const fixture = await setup(page, browser);
   const now = Date.now(), measurements = [];
@@ -120,22 +93,25 @@ test('ROLE329-S01 役割変更一覧は臨時管理者の人数に関係なく�
         headers: { 'content-type': 'application/json', authorization: 'Bearer owner' }, body: JSON.stringify(updates) });
       expect(seeded.ok).toBe(true);
 
-      const baseline = reads.length;
-      await page.evaluate(() => window.managementPort.roles.listTemporaryPermissions());
-      const previous = reads.slice(baseline);
-      expect(previous.filter(read => read.kind === 'profile')).toHaveLength(count);
-      expect(previous.filter(read => read.kind === 'roles')).toHaveLength(1);
+      for (const method of ['listStaffRoles', 'listTemporaryPermissions']) {
+        for (const visit of ['first', 'repeat']) {
+          const start = reads.length;
+          const targets = await page.evaluate(async method => (await window.managementPort.roles[method]()).targets, method);
+          expect(targets).toHaveLength(count);
+          expect(targets.every(target => !('profile' in target))).toBe(true);
+          const current = reads.slice(start).filter(read => read.kind !== 'target');
+          expect(current.map(read => read.kind)).toEqual(['roles']);
+          measurements.push({ count, method, visit, bytes: current[0].bytes });
 
-      for (const visit of ['first', 'repeat']) {
-        const start = reads.length;
-        const targets = await page.evaluate(async () => (await window.managementPort.roles.listStaffRoles()).targets);
-        expect(targets).toHaveLength(count);
-        expect(targets.every(target => !('profile' in target))).toBe(true);
-        const current = reads.slice(start);
-        expect(current.map(read => read.kind)).toEqual(['roles']);
-        measurements.push({ count, visit, previousReads: previous.length,
-          previousBytes: previous.reduce((sum, read) => sum + read.bytes, 0),
-          currentReads: current.length, currentBytes: current[0].bytes });
+          if (method === 'listTemporaryPermissions' && visit === 'first') {
+            const beforeDetail = reads.length;
+            const profile = await page.evaluate(role => window.managementPort.roles.readTemporaryPermissionProfile(role), targets[0].role);
+            expect(profile).toMatchObject({ humanUid: targets[0].role.humanUid, roleVersion: targets[0].role.revision });
+            const detailReads = reads.slice(beforeDetail);
+            expect(detailReads.map(read => read.kind)).toEqual(['profile', 'target']);
+            measurements.push({ count, detailReads });
+          }
+        }
       }
     }
     console.log('ROLE329-S01 SDK本文計測', JSON.stringify(measurements));

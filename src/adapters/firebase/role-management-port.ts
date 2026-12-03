@@ -341,15 +341,23 @@ export function createRoleManagementPort(context: Context) {
     return stored;
   }
 
-  /** 現在認可を確認し、臨時管理者と現在版の設定だけを一覧取得する。 */
+  /** 現在認可を確認し、臨時管理者を役割台帳から一覧取得する。 */
   async function listTemporaryPermissions() {
     const current = await context.fetchCurrent();
     authorizeOnline(current.snapshot, 'manageTemporaryPermissions', current.serverNow);
     const roles = await read(context.deviceDatabase, 'roles') as Record<string, RoleGrant> | null;
     requireValue(roles, 'ROLE_INVENTORY_REQUIRED');
-    const targets = await Promise.all(Object.values(roles).filter(role => role.role === 'temporary').map(async role =>
-      ({ role, profile: await previousProfile(role) })));
+    const targets = Object.values(roles).filter(role => role.role === 'temporary').map(role => ({ role }));
     return { ...current, targets };
+  }
+
+  /** 選んだ人の設定を1件取得し、その版が取得後も現在の役割版と一致することを確認する。 */
+  async function readTemporaryPermissionProfile(role: RoleGrant) {
+    requireValue(role.role === 'temporary' && validUid(role.humanUid), 'STALE_OR_INACTIVE_TARGET');
+    const profile = await previousProfile(role);
+    const latest = await target(role.humanUid);
+    requireValue(latest.role === 'temporary' && latest.revision === role.revision, 'STALE_OR_INACTIVE_TARGET');
+    return profile;
   }
 
   /** 管理者の現在認可で、任命・解除の対象となる公演限定スタッフだけを取得する。 */
@@ -363,7 +371,8 @@ export function createRoleManagementPort(context: Context) {
     return { ...current, targets };
   }
 
-  return { target, saveRoleRequest, saveRoleInput, acceptGoogle, savePermissionInput, commit, cancel, receipt, listTemporaryPermissions, listStaffRoles };
+  return { target, saveRoleRequest, saveRoleInput, acceptGoogle, savePermissionInput, commit, cancel, receipt,
+    listTemporaryPermissions, readTemporaryPermissionProfile, listStaffRoles };
 }
 
 /** 認可の現在値から、環境IDと公演IDを取り出す。 */

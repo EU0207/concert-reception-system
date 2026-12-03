@@ -4,6 +4,11 @@ import { test, expect } from '@playwright/test';
 
 const route = '/#/events/00000000-0000-4000-8000-000000000001/permissions';
 
+/** 一覧で対象者の詳細を開く。 */
+async function openProfile(page) {
+  await page.getByRole('button', { name: '権限の詳細を表示', exact: true }).click();
+}
+
 /** 編集画面から確認を開き、同じ固定入力の保存へ進む。 */
 async function save(page) {
   await page.getByRole('button', { name: '変更内容を確認', exact: true }).click();
@@ -17,6 +22,9 @@ async function closeResult(page) {
 
 test('TEMP313-B01 固定9項目を確認・取消し後に変更し、最新設定へ自動で戻る', async ({ page }) => {
   await page.goto(route);
+  await expect(page.locator('.permission-card')).toHaveCount(1);
+  await expect(page.locator('.permission-row')).toHaveCount(0);
+  await openProfile(page);
   await expect(page.locator('.permission-row')).toHaveCount(9);
   await page.getByRole('button', { name: '権限を設定', exact: true }).click();
   await expect(page.getByRole('dialog').locator('.permission-option input')).toHaveCount(9);
@@ -39,6 +47,7 @@ test('TEMP313-B01 固定9項目を確認・取消し後に変更し、最新設�
 
 test('TEMP313-B02 一括選択は三状態を反映し、全解除・全選択も確認後に保存する', async ({ page }) => {
   await page.goto(route);
+  await openProfile(page);
   await page.getByRole('button', { name: '権限を設定', exact: true }).click();
   const all = page.getByRole('checkbox', { name: 'すべて選択／解除', exact: true });
   await expect(all).toBeChecked();
@@ -65,6 +74,7 @@ test('TEMP313-B02 一括選択は三状態を反映し、全解除・全選択�
 
 test('TEMP313-B03 不正な期間を拒否し、編集をキャンセルしたら元の設定を保持する', async ({ page }) => {
   await page.goto(route);
+  await openProfile(page);
   await page.getByRole('button', { name: '権限を設定', exact: true }).click();
   await page.getByLabel('有効終了', { exact: true }).fill('2000-01-01T00:00');
   await expect(page.getByRole('button', { name: '変更内容を確認', exact: true })).toBeDisabled();
@@ -93,6 +103,7 @@ async function fixture(page, loss, time) {
     trial.screen = createTemporaryPermissionsScreen(trial.port, true);
     document.body.replaceChildren(trial.screen.element); window.permissionTrial = trial;
   }, loss);
+  await openProfile(page);
 }
 
 /** 同じ保存済み入力と窓口で画面を開き直す。 */
@@ -130,7 +141,7 @@ test('TEMP313-B06 未確定案を取り消しても現在設定を変えず、�
   expect(await page.evaluate(async () => (await window.permissionTrial.backend.load()).targets[0].role.revision)).toBe(1);
   await page.evaluate(() => {
     const trial = window.permissionTrial;
-    trial.port.load = async () => { const data = await trial.backend.load(); data.targets[0].profile = null; return data; };
+    trial.port.readProfile = async () => ({ profile: null, serverNow: Date.now() });
   });
   await page.getByRole('button', { name: '最新の設定を確認', exact: true }).click();
   await expect(page.locator('.permission-card')).toContainText('既定値は自動適用しません');
@@ -160,10 +171,13 @@ test('TEMP313-B08 認証期限で設定と編集中のダイアログを閉じ�
     actor.session.expiresAt = data.serverNow + 1000;
     const binding = { environmentId: actor.environmentId, performanceId: actor.performanceId, humanUid: actor.role.humanUid,
       deviceUid: actor.deviceAuthUid, storageEpoch: actor.device.storageEpoch };
-    const authorization = { roles: { listTemporaryPermissions: async () => data }, identity: () => ({ human: { uid: binding.humanUid }, deviceUid: binding.deviceUid }), onInvalidate: () => () => {} };
+    const authorization = { roles: { listTemporaryPermissions: async () => data,
+      readTemporaryPermissionProfile: async role => (await trial.backend.readProfile(role.humanUid)).profile },
+      identity: () => ({ human: { uid: binding.humanUid }, deviceUid: binding.deviceUid }), onInvalidate: () => () => {} };
     trial.screen.dispose(); trial.screen = createTemporaryPermissionsScreen(createTemporaryPermissionsUiPort(authorization, binding));
     document.body.replaceChildren(trial.screen.element);
   });
+  await openProfile(page);
   await page.getByRole('button', { name: '権限を設定', exact: true }).click();
   await page.clock.fastForward(1100);
   await expect(page.getByRole('dialog')).toHaveCount(0); await expect(page.locator('.permission-card')).toHaveCount(0);
@@ -177,12 +191,34 @@ test('TEMP313-B09 確定後の取得だけが失敗した場合は結果を保�
     trial.port.commit = async id => { trial.calls++; return trial.backend.commit(id); };
   });
   await remount(page);
+  await openProfile(page);
   await page.getByRole('button', { name: '権限を設定', exact: true }).click(); await save(page);
   await expect(page.getByRole('dialog')).toContainText('結果は確定しましたが、最新設定を取得できません');
   await closeResult(page); await expect(page.locator('.permission-card')).toHaveCount(0);
   await page.getByRole('button', { name: '最新の設定を確認', exact: true }).click();
   await expect(page.locator('.permission-card')).toBeVisible();
   expect(await page.evaluate(() => window.permissionTrial.calls)).toBe(1);
+});
+
+test('TEMP329-B01 詳細を閉じた後に遅い取得結果を表示しない', async ({ page }) => {
+  await fixture(page, '');
+  await expect(page.locator('.permission-row')).toHaveCount(9);
+  await page.getByRole('button', { name: '権限の詳細を閉じる', exact: true }).click();
+  await page.evaluate(() => {
+    const trial = window.permissionTrial;
+    trial.port.readProfile = async uid => {
+      const result = await trial.backend.readProfile(uid);
+      await new Promise(resolve => { trial.releaseProfile = resolve; });
+      return result;
+    };
+  });
+  await openProfile(page);
+  await expect(page.getByText('権限設定を確認しています…')).toBeVisible();
+  await page.waitForFunction(() => typeof window.permissionTrial.releaseProfile === 'function');
+  await page.getByRole('button', { name: '権限の詳細を閉じる', exact: true }).click();
+  await page.evaluate(() => window.permissionTrial.releaseProfile());
+  await expect(page.locator('.permission-row')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '権限の詳細を表示', exact: true })).toBeFocused();
 });
 
 test('TEMP313-B10 日時入力が00秒を省略しても、未変更の期間のミリ秒を維持する', async ({ page }) => {
