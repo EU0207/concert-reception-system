@@ -7,6 +7,34 @@ import { createPerformanceCalendar } from '../../src/domain/authorization/perfor
 const project = 'demo-concert-reception-product', performanceId = '00000000-0000-4000-8000-000000000002';
 const endpoint = 'http://127.0.0.1:9291/identitytoolkit.googleapis.com/v1/';
 
+/** RTDBから取得する役割一覧・対象役割・設定の応答本文だけを計測する。 */
+export function watchInventoryReads(page) {
+  const reads = [];
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).port !== '9100') return;
+    const pending = new Map();
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.startsWith('{')) return;
+      const { d: message } = JSON.parse(payload);
+      const path = message?.b?.p;
+      if (message?.a !== 'g' || typeof path !== 'string') return;
+      if (path.endsWith('/roles')) pending.set(message.r, 'roles');
+      else if (path.includes('/temporaryPermissionProfiles/')) pending.set(message.r, 'profile');
+      else if (/\/roles\/[^/]+$/.test(path)) pending.set(message.r, 'target');
+    });
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.startsWith('{')) return;
+      const { d: message } = JSON.parse(payload);
+      if (!pending.has(message?.r)) return;
+      if (message.b?.s === 'ok') {
+        reads.push({ kind: pending.get(message.r), bytes: Buffer.byteLength(JSON.stringify(message.b.d)) });
+      }
+      pending.delete(message.r);
+    });
+  });
+  return reads;
+}
+
 /** 架空のパスワード本人をローカルAuthに作成する。 */
 export async function person(emailVerified = true) {
   const email = `fictional-${randomUUID()}@example.invalid`, password = 'Fictional123';
