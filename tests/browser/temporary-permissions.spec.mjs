@@ -42,6 +42,10 @@ test('TEMP313-B01 固定9項目を確認・取消し後に変更し、最新設�
   await expect(page.locator('.permission-card .permission-mark-on')).toHaveCount(8);
   await expect(page.locator('.permission-card .permission-mark-off')).toHaveCount(1);
   await expect(page.locator('.permission-card').getByRole('img', { name: 'OFF', exact: true })).toHaveCount(1);
+  await page.getByRole('link', { name: /スタッフ・端末へ/ }).click();
+  await page.getByRole('link', { name: '臨時管理者の権限設定', exact: true }).click();
+  await openProfile(page);
+  await expect(page.locator('.permission-card')).toContainText('手動受付：×');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

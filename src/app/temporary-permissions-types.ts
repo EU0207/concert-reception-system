@@ -14,8 +14,8 @@ export interface PermissionView {
 }
 export type PermissionOutcome = 'committed' | 'cancelled';
 export interface TemporaryPermissionsUiPort {
-  load(): Promise<PermissionView>;
-  readProfile(uid: string): Promise<{ profile: TemporaryProfile | null; serverNow: number }>;
+  load(refresh?: boolean): Promise<PermissionView>;
+  readProfile(uid: string, retry?: boolean): Promise<{ profile: TemporaryProfile | null; serverNow: number }>;
   closeProfile(): void;
   prepare(change: PendingPermission): Promise<void>;
   commit(id: string): Promise<PermissionOutcome>;

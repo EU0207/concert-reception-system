@@ -156,6 +156,46 @@ test('TEMP329-S02 10人の設定一覧でも保存後は選択中の詳細だけ
   }
 });
 
+test('TEMP329-S03 詳細の開閉とページ再訪は再取得せず、手動更新で外部変更を反映する', async ({ page, browser }) => {
+  const reads = watchInventoryReads(page);
+  const fixture = await prepare(page, browser);
+  try {
+    await mount(page, fixture.binding);
+    const card = page.locator('.permission-card');
+    await expect(card).toContainText('許可する項目：9／9');
+    const first = reads.length;
+    const data = await (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
+    const changed = await fetch(fixture.root, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
+      body: JSON.stringify({
+        [`roles/${fixture.uid}/revision`]: 2,
+        [`temporaryPermissionProfiles/${fixture.uid}/2`]: { ...data.temporaryPermissionProfiles[fixture.uid]['1'],
+          roleVersion: 2, permissions: { ...data.temporaryPermissionProfiles[fixture.uid]['1'].permissions, manualReception: false } },
+      }),
+    });
+    expect(changed.ok).toBe(true);
+
+    await page.getByRole('button', { name: '権限の詳細を閉じる', exact: true }).click();
+    await page.getByRole('button', { name: '権限の詳細を表示', exact: true }).click();
+    await expect(card).toContainText('許可する項目：9／9');
+    await page.evaluate(() => window.permissionScreen.dispose());
+    await mount(page, fixture.binding);
+    await expect(card).toContainText('許可する項目：9／9');
+    expect(reads.slice(first)).toEqual([]);
+
+    // 保持している設定で編集しても、他端末が更新した版を上書きしない。
+    await page.getByRole('button', { name: '権限を設定', exact: true }).click();
+    await save(page);
+    await expect(page.getByRole('alert')).toContainText('設定や対象の役割が更新されています。');
+    const beforeRefresh = reads.length;
+    await page.getByRole('button', { name: '最新の設定を確認', exact: true }).click();
+    await expect(card).toContainText('許可する項目：8／9');
+    await expect(card).toContainText('手動受付：×');
+    expect(reads.slice(beforeRefresh).map(read => read.kind)).toEqual(['roles', 'profile', 'target']);
+  } finally {
+    await fixture.other.close();
+  }
+});
+
 test('TEMP313-S02 応答喪失と未送信を再起動後に回収し、同じIDの再試行・未確定案の取消しを行う', async ({ page, browser }) => {
   const f = await prepare(page, browser);
   try {

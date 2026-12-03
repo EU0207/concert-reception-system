@@ -49,12 +49,12 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
   let detail: { uid: string; result?: { profile: TemporaryProfile | null; serverNow: number }; error?: string } | undefined;
 
   /** 選択した人の設定だけを取得し、閉じたり切り替えたりした後の応答を破棄する。 */
-  async function openProfile(uid: string) {
+  async function openProfile(uid: string, retry = false) {
     const selected: NonNullable<typeof detail> = { uid };
     detail = selected;
     render();
     try {
-      const result = await port.readProfile(uid);
+      const result = await port.readProfile(uid, retry);
       if (detail === selected) selected.result = result;
     } catch (cause) {
       if (detail === selected) selected.error = cause instanceof SeatDomainError && ['STALE_OR_INACTIVE_TARGET', 'TARGET_ROLE_MISSING'].includes(cause.code)
@@ -73,12 +73,12 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
   }
 
   /** 最新の認可・設定を取得し、失敗や古い応答では一覧を表示しない。 */
-  async function load() {
+  async function load(refresh = false) {
     if (disposed || busy) return;
     const current = ++version, selected = detail?.uid;
     detail = undefined; busy = true; locked = true; error = ''; render();
     try {
-      const result = await port.load();
+      const result = await port.load(refresh);
       if (disposed || current !== version) return;
       await showList(result, selected);
     } catch (cause) { if (!disposed && current === version) { view = undefined; error = message(cause); } }
@@ -93,7 +93,7 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
     pending = pending.filter(item => item.input.operationId !== id); locked = true; view = undefined;
     notice = outcome === 'committed' ? '権限設定の変更が確定しました。' : '未確定の変更案を取り消しました。現在の設定は変更していません。';
     try {
-      const result = await port.load();
+      const result = await port.load(true);
       if (disposed || current !== version) return;
       refreshedDetail = await showList(result, selected);
     } catch { if (!disposed && current === version) error = '結果は確定しましたが、最新設定を取得できません。接続・権限を確認して再取得してください。'; }
@@ -216,7 +216,7 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
     if (preview) root.append(el('p', 'notice', '画面確認用の見本です。実際の権限やスタッフ登録は変更しません。'));
     const alert = el('p', 'device-error', error), status = el('p', 'muted', busy ? '確認しています…' : notice);
     alert.setAttribute('role', 'alert'); status.setAttribute('role', 'status');
-    const toolbar = actionGroup(button('最新の設定を確認', () => { void load(); }, 'button secondary'));
+    const toolbar = actionGroup(button('最新の設定を確認', () => { void load(true); }, 'button secondary'));
     toolbar.classList.add('management-toolbar'); root.append(alert, status, toolbar);
     if (locked) root.append(el('p', 'notice', '権限設定は最新の認可確認が必要です。'));
     for (const change of pending) {
@@ -257,7 +257,7 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
     if (selected.error) {
       const feedback = formError('権限設定を確認してください');
       feedback.show(selected.error);
-      card.append(feedback.element, button('もう一度確認', () => { void openProfile(role.humanUid); }, 'button secondary'));
+      card.append(feedback.element, button('もう一度確認', () => { void openProfile(role.humanUid, true); }, 'button secondary'));
       return;
     }
     if (!selected.result) {
@@ -270,7 +270,7 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
     if (!validProfile(role, profile)) {
       const feedback = formError('権限設定を確認してください');
       feedback.show('現在の権限設定を確認できません。既定値は自動適用しません。');
-      card.append(feedback.element, button('もう一度確認', () => { void openProfile(role.humanUid); }, 'button secondary'));
+      card.append(feedback.element, button('もう一度確認', () => { void openProfile(role.humanUid, true); }, 'button secondary'));
       return;
     }
     const active = profile.status === 'active' && profile.validFrom <= serverNow && serverNow < profile.validUntil;

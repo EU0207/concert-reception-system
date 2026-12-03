@@ -9,15 +9,46 @@ import { requireValue } from '../../domain/seats/validation.ts';
 import type { TemporaryPermissionsUiPort, PermissionView, PendingPermission } from '../../app/temporary-permissions-types.ts';
 import type { RoleGrant, TemporaryProfile } from '../../domain/authorization/types.ts';
 
+type Authorization = Awaited<ReturnType<typeof createAuthorizationPort>>;
+type Inventory = Awaited<ReturnType<Authorization['roles']['listTemporaryPermissions']>>;
+
+interface PermissionSession {
+  inventory?: { data: Inventory; loadedAt: number } | undefined;
+  profiles: Map<string, Promise<TemporaryProfile | null>>;
+  revision: number;
+}
+
+const permissionSessions = new WeakMap<Authorization, PermissionSession>();
+
+/** 現在認可の窓口と同じ寿命で、ページへ戻ったときに再利用する取得結果を保持する。 */
+function permissionSession(authorization: Authorization): PermissionSession {
+  const previous = permissionSessions.get(authorization);
+  if (previous) return previous;
+
+  const session: PermissionSession = { profiles: new Map(), revision: 0 };
+  permissionSessions.set(authorization, session);
+  authorization.onInvalidate(() => clearSession(session));
+  return session;
+}
+
+/** 再確認時は古い版と通信中の応答を再利用しない。 */
+function clearSession(session: PermissionSession) {
+  session.revision++;
+  session.inventory = undefined;
+  session.profiles.clear();
+}
+
 /** 準備済み端末の鍵を使い、設定の一回確定・取消しと再起動後の回収を提供する。 */
 export function createTemporaryPermissionsUiPort(
-  authorization: Awaited<ReturnType<typeof createAuthorizationPort>>, binding: DeviceKeyScope,
+  authorization: Authorization, binding: DeviceKeyScope,
 ): TemporaryPermissionsUiPort {
+  const session = permissionSession(authorization);
   const journal = createAuthorizationOperationJournal(binding), known = new Set<string>();
   const listeners = new Set<() => void>();
   let current: PermissionView | undefined, locked = true, disposed = false, generation = 0, loadedAt = 0;
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let detailVersion = 0;
+  let sessionRevision = session.revision;
 
   /** 通信断・失効では平文の設定を破棄し、遅い応答も無効にする。 */
   function invalidate() {
@@ -29,10 +60,36 @@ export function createTemporaryPermissionsUiPort(
 
   /** 本人・端末・保存領域と、期限を含む現在認可を照合する。 */
   function assertAuthorized() {
-    requireValue(!disposed && !locked && current, 'AUTHORIZATION_RECHECK_REQUIRED');
+    requireValue(!disposed && !locked && current && sessionRevision === session.revision, 'AUTHORIZATION_RECHECK_REQUIRED');
     const identity = authorization.identity();
     requireValue(identity.human?.uid === binding.humanUid && identity.deviceUid === binding.deviceUid, 'PRINCIPAL_CHANGED');
     authorizeOnline(current.snapshot, 'manageTemporaryPermissions', serverNow());
+  }
+
+  /** 保持した一覧が現在の本人・端末と有効時間に一致する場合だけ使う。 */
+  function canReuse(cached: NonNullable<PermissionSession['inventory']>) {
+    const actor = cached.data.snapshot, identity = authorization.identity();
+    if (actor.device.storageEpoch !== binding.storageEpoch || identity.human?.uid !== binding.humanUid
+      || identity.deviceUid !== binding.deviceUid) return false;
+    try {
+      authorizeOnline(actor, 'manageTemporaryPermissions',
+        cached.data.serverNow + Math.max(0, Math.floor(performance.now() - cached.loadedAt)));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 成功した詳細と通信中の要求を共有する。未取得・失敗した設定は再試行できる。 */
+  function profileRequest(role: RoleGrant) {
+    const uid = role.humanUid, previous = session.profiles.get(uid);
+    if (previous) return previous;
+
+    const request = authorization.roles.readTemporaryPermissionProfile(role);
+    session.profiles.set(uid, request);
+    const forget = () => { if (session.profiles.get(uid) === request) session.profiles.delete(uid); };
+    void request.then(profile => { if (!profile) forget(); }, forget);
+    return request;
   }
 
   /** 一覧のサーバー時刻から、経過時間を反映した現在時刻を求める。 */
@@ -51,15 +108,21 @@ export function createTemporaryPermissionsUiPort(
   }
 
   /** 役割台帳と保存済み入力を照合し、自動再送せずに未確定・旧版を分ける。 */
-  async function load(): Promise<PermissionView> {
+  async function load(refresh = false): Promise<PermissionView> {
     requireValue(!disposed, 'AUTHORIZATION_DISPOSED');
     clearTimeout(expiry); locked = true; detailVersion++;
     const version = ++generation;
-    const result = await authorization.roles.listTemporaryPermissions(), actor = result.snapshot;
-    requireValue(version === generation && !disposed && actor.environmentId === binding.environmentId &&
+    const previous = session.inventory;
+    if (refresh || (previous && !canReuse(previous))) clearSession(session);
+    sessionRevision = session.revision;
+    const cached = session.inventory;
+    const result = cached?.data ?? await authorization.roles.listTemporaryPermissions();
+    const actor = result.snapshot;
+    requireValue(version === generation && sessionRevision === session.revision && !disposed && actor.environmentId === binding.environmentId &&
       actor.performanceId === binding.performanceId && actor.role.humanUid === binding.humanUid &&
       actor.deviceAuthUid === binding.deviceUid && actor.device.storageEpoch === binding.storageEpoch, 'KEY_BINDING_MISMATCH');
-    current = { ...result, pending: [], obsolete: [] }; loadedAt = performance.now(); locked = false;
+    loadedAt = cached?.loadedAt ?? performance.now();
+    current = { ...result, pending: [], obsolete: [] }; locked = false;
     try {
       for (const id of await journal.list(assertAuthorized)) {
         const saved = await journal.read(id, assertAuthorized) as { kind?: string; targetUid?: string; input?: PendingPermission['input'] } | null;
@@ -74,6 +137,7 @@ export function createTemporaryPermissionsUiPort(
         (role?.revision === saved.input.expectedRevision ? current.pending : current.obsolete).push(pending);
       }
       assertAuthorized();
+      session.inventory = { data: result, loadedAt };
       watchExpiry();
       return structuredClone(current);
     } catch (cause) { locked = true; current = undefined; throw cause; }
@@ -83,17 +147,18 @@ export function createTemporaryPermissionsUiPort(
     load,
 
     /** 選択項目の現在版だけを照会し、一覧の更新・失効後に古い結果を返さない。 */
-    async readProfile(uid) {
+    async readProfile(uid, retry = false) {
       assertAuthorized();
       const role = current!.targets.find(item => item.role.humanUid === uid)?.role;
       requireValue(role, 'STALE_OR_INACTIVE_TARGET');
       const version = ++detailVersion;
       watchExpiry(role);
-      const profile = await authorization.roles.readTemporaryPermissionProfile(role);
+      if (retry) session.profiles.delete(uid);
+      const profile = await profileRequest(role);
       requireValue(version === detailVersion, 'AUTHORIZATION_RECHECK_REQUIRED');
       assertAuthorized();
       watchExpiry(role, profile);
-      return { profile, serverNow: serverNow() };
+      return { profile: structuredClone(profile), serverNow: serverNow() };
     },
 
     /** 詳細を閉じ、対象者の期限監視を操作者の期限監視へ戻す。 */
