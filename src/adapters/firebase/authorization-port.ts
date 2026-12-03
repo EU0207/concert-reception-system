@@ -245,12 +245,12 @@ export async function createAuthorizationPort(
   }
 
   const root = `environments/${scope.environmentId}/performances/${scope.performanceId}`;
-  const listeners = new Set<(reason?: 'authorization' | 'network') => void>();
+  const listeners = new Set<(reason?: 'authorization' | 'network' | 'identity') => void>();
   const disposers: (() => void)[] = [];
   let disposed = false;
 
   /** 認可の再確認が必要になった理由を、登録した処理へ通知する。 */
-  const invalidate = (reason: 'authorization' | 'network' = 'authorization') => {
+  const invalidate = (reason: 'authorization' | 'network' | 'identity' = 'authorization') => {
     for (const listener of listeners) listener(reason);
   };
 
@@ -311,7 +311,7 @@ export async function createAuthorizationPort(
         }
 
         identity = null;
-        invalidate();
+        invalidate('identity');
       }),
     );
   };

@@ -166,6 +166,7 @@ export function authorizationRules() {
   const { manager, ...managementRules } = roleManagementRules({
     root,
     preparedAuthorization,
+    currentAuthorization,
     roleRead,
     profileRead,
   });

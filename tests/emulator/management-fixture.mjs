@@ -68,8 +68,8 @@ export async function principals(page, settings, user, google) {
 }
 
 /** 対象公演の試験用管理端末を準備し、一般受付端末は製品の通常登録を行う。 */
-export async function setup(page, browser) {
-  const owner = await person(), staff = await person(), environmentId = randomUUID();
+export async function setup(page, browser, staffEmailVerified = true) {
+  const owner = await person(), staff = await person(staffEmailVerified), environmentId = randomUUID();
   const settings = { schemaVersion: 1, appVersion: '0.1.0', environmentId, environmentType: 'evaluation-firebase',
     environmentName: 'ローカル端末管理試験', firebase: { apiKey: 'demo-key', projectId: project, appId: 'demo-web',
       authDomain: 'localhost', databaseURL: `https://${project}-default-rtdb.firebaseio.com/` } };
@@ -100,5 +100,5 @@ export async function setup(page, browser) {
     await window.managementPort.issueSession(expires);
     await ensureDeviceKey(binding, true);
   }, { binding, expires });
-  return { scope, binding, settings, staffDevice, target, other, root, owner, ownerGoogle };
+  return { scope, binding, settings, staff, staffDevice, target, other, root, owner, ownerGoogle };
 }

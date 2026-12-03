@@ -20,7 +20,7 @@ export interface AuthorizationPort {
     serverNow: number;
   }>;
   identity(): { human: HumanIdentity | null; deviceUid: string | null };
-  onInvalidate(listener: (reason?: 'authorization' | 'network') => void): () => void;
+  onInvalidate(listener: (reason?: 'authorization' | 'network' | 'identity') => void): () => void;
 }
 
 export type AuthorizationState = 'locked' | 'checking' | 'online' | 'offline' | 'stopped';

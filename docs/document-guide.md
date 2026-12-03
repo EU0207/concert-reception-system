@@ -23,6 +23,8 @@
 
 [公演限定スタッフの任命・解除画面の確認記録](development/technical-validation/staff-role-ui-results.md)はIn Review。#315の一般受付と臨時管理者の2方向、固定案の回収と追加準備の残条件を記録する。
 
+[代理管理者への変更案の画面・認可の確認](development/technical-validation/deputy-handoff-results.md)はIn Review。#339のアプリ内通知、本人確認、管理者による確定と通信量を記録する。
+
 [臨時管理者の権限設定画面の確認記録](development/technical-validation/temporary-permissions-ui-results.md)はApproved。#313の固定9項目と期間、保存・再起動回収、対象実機と各業務の残条件を記録する。
 
 [ADR-018：使用中の自端末の停止禁止](development/decisions/ADR-018-current-device-stop.md)はApproved。変更#310の依頼者了承と、画面・保存側の共通条件を記録する。

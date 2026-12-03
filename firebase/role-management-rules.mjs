@@ -43,6 +43,7 @@ const requestFields = [
   'endsAt',
   'requestedAt',
 ];
+const deputyFields = ['operationId', 'expectedRevision', 'startsAt', 'endsAt'];
 const resultFields = [
   'schemaVersion',
   'environmentId',
@@ -122,7 +123,7 @@ function equalFields(a, b, fields) {
 }
 
 /** 役割変更・臨時権限と結果・監査の保存規則を作る。 */
-export function roleManagementRules({ root, preparedAuthorization, roleRead, profileRead }) {
+export function roleManagementRules({ root, preparedAuthorization, currentAuthorization, roleRead, profileRead }) {
   // rootは変更前の公演、各関数のpostは一体更新後の公演を指す。
   const ownDevice = `${root}.child('devices').child(auth.uid)`;
   const ownSession = `${root}.child('sessions').child(auth.uid)`;
@@ -217,6 +218,17 @@ export function roleManagementRules({ root, preparedAuthorization, roleRead, pro
       && ${c(request, 'revoke')}.isBoolean() && ${permissionsValid(c(request, 'permissions'))}`;
   }
 
+  /** 対象者の現在の代理変更案を参照するRules式を作る。 */
+  const pointer = (base, uid) => `${base}.child('deputyChangeByTarget').child(${uid})`;
+
+  /** 代理への変更では、終端結果と一致する参照の削除を要求する。 */
+  function deputyTerminal(post, request, operationId) {
+    const uid = f(request, 'targetUid');
+    return `(${f(request, 'nextRole')} !== 'deputy'
+      || (${f(pointer(root, uid), 'operationId')} === ${operationId}
+        && !${pointer(post, uid)}.exists()))`;
+  }
+
   // 結果側から役割・監査の同時存在を検査し、役割側も同じ結果を参照する。
   /** 役割・設定と結果・監査が同じ確定に含まれるか検査する。 */
   function committed(post, operationId, kind) {
@@ -260,6 +272,7 @@ export function roleManagementRules({ root, preparedAuthorization, roleRead, pro
     const changed =
       kind === 'roleChange'
         ? `${requestValid(request, operationId, before)} && ${google}
+        && ${deputyTerminal(post, request, operationId)}
         && ${f(after, 'role')} === ${f(request, 'nextRole')}
         && ${equalFields(after, request, ['startsAt', 'endsAt'])}
         && (${f(after, 'role')} !== 'temporary' || (${profileValid(newProfile, after)}
@@ -328,7 +341,7 @@ export function roleManagementRules({ root, preparedAuthorization, roleRead, pro
 
     return `(${recent} && !${root}.child('${path}').child(${operationId}).exists()
       && !${root}.child('authorizationAudit').child(${operationId}).exists()
-      && ${kind === 'roleChange' ? requestValid(request, operationId) : permissionRequestValid(request, operationId)}
+      && ${kind === 'roleChange' ? `(${requestValid(request, operationId)} && ${deputyTerminal(post, request, operationId)})` : permissionRequestValid(request, operationId)}
       && ${body}.hasChildren(${JSON.stringify(resultFields)}) && ${scope(body)}
       && ${f(body, 'schemaVersion')} === 1 && ${f(body, 'status')} === 'cancelled'
       && ${f(body, 'kind')} === '${kind}' && ${f(body, 'operationId')} === ${operationId}
@@ -388,13 +401,17 @@ export function roleManagementRules({ root, preparedAuthorization, roleRead, pro
       'authenticatedAt',
     ],
     `${manager} || (auth != null && auth.uid === data.child('targetUid').val())`,
-    `!data.exists() && auth != null && auth.token.email_verified === true
+    `auth != null && (!data.exists() || ${f('data', 'authenticatedAt')} < ${f('newData', 'authenticatedAt')})
+      && auth.token.email_verified === true
       && auth.token.firebase.sign_in_provider === 'google.com' && ${scope('newData')}
       && newData.child('schemaVersion').val() === 1 && newData.child('operationId').val() === $operationId
       && newData.child('targetUid').val() === auth.uid && newData.child('provider').val() === 'google.com'
       && newData.child('expectedRevision').val() === ${f(acceptanceRequest, 'expectedRevision')}
       && ${f(acceptanceRequest, 'targetUid')} === auth.uid && ${f(acceptanceRequest, 'nextRole')} === 'deputy'
+      && ${targetActive(role(root, 'auth.uid'))}
       && ${f(role(root, 'auth.uid'), 'revision')} === ${f(acceptanceRequest, 'expectedRevision')}
+      && ${f(pointer(root, 'auth.uid'), 'operationId')} === $operationId
+      && now < ${f(acceptanceRequest, 'endsAt')}
       && !${root}.child('roleChangeResults').child($operationId).exists()
       && newData.child('authenticatedAt').val() === auth.token.auth_time * 1000
       && auth.token.auth_time * 1000 <= now && now - auth.token.auth_time * 1000 <= 900000`,
@@ -449,17 +466,42 @@ export function roleManagementRules({ root, preparedAuthorization, roleRead, pro
   };
   auditRule.nextPermissions = { '.validate': permissionsValid('newData'), ...permissionsSchema };
 
+  const post = 'newData.parent().parent()';
+  const newId = f('newData', 'operationId');
+  const oldId = f('data', 'operationId');
+  const newRequest = `${post}.child('roleChangeRequests').child(${newId})`;
+  const terminal = `${post}.child('roleChangeResults').child(${oldId})`;
+  const currentRequest = `${root}.child('roleChangeRequests').child(${oldId})`;
+  const pointerRead = `${manager} || (${currentAuthorization()} && ${f(ownDevice, 'humanUid')} === $humanUid)`;
+  const deputyPointer = {
+    ...record(deputyFields, pointerRead, 'false'),
+    '.write': `${recent} && (newData.exists()
+      ? (newData.hasChildren(${JSON.stringify(deputyFields)}) && newData.child('operationId').isString()
+        && (!data.exists() || now >= ${f('data', 'endsAt')}
+          || ${f('data', 'expectedRevision')} !== ${f(role(root, '$humanUid'), 'revision')})
+        && !${root}.child('roleChangeRequests').child(${newId}).exists()
+        && ${f(newRequest, 'targetUid')} === $humanUid && ${f(newRequest, 'nextRole')} === 'deputy'
+        && ${equalFields('newData', newRequest, deputyFields)})
+      : (data.exists() && !${root}.child('roleChangeResults').child(${oldId}).exists()
+        && ${f(currentRequest, 'targetUid')} === $humanUid
+        && ${f(terminal, 'operationId')} === ${oldId} && ${f(terminal, 'targetUid')} === $humanUid
+        && (${f(terminal, 'status')} === 'committed' || ${f(terminal, 'status')} === 'cancelled')))`,
+  };
+
   return {
     manager,
     roles: {
       '.read': manager,
       $humanUid: record(roleFields, `${roleRead} || ${manager}`, roleWrite),
     },
+    deputyChangeByTarget: { $humanUid: deputyPointer },
     roleChangeRequests: {
       $operationId: record(
         requestFields,
         requestRead,
         `!data.exists() && ${requestValid('newData', '$operationId')}
+        && (newData.child('nextRole').val() !== 'deputy'
+          || ${equalFields(pointer(post, f('newData', 'targetUid')), 'newData', deputyFields)})
         && newData.child('requestedAt').val() === now
         && !${root}.child('roleChangeResults').child($operationId).exists()`,
       ),
