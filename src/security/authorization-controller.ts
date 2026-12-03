@@ -195,7 +195,7 @@ export class AuthorizationController {
     requireValue(
       human &&
         human.uid === snapshot.role.humanUid &&
-        human.emailVerified === true &&
+        (human.provider === 'password' || human.emailVerified === true) &&
         human.provider === snapshot.session.authProvider &&
         deviceUid === snapshot.deviceAuthUid,
       'CURRENT_IDENTITY_MISMATCH',

@@ -1,25 +1,30 @@
 // 通常SDKと製品Rulesで、臨時権限の保存・再起動回収と一般受付からの直接拒否を確認する。
 
 import { test, expect } from '@playwright/test';
-import { setup } from './management-fixture.mjs';
+import { randomUUID } from 'node:crypto';
+import { setup, watchInventoryReads } from './management-fixture.mjs';
 import { TEMPORARY_PERMISSIONS } from '../../src/domain/authorization/types.ts';
 
 /** 共通の通常登録fixtureへ、既存の臨時役割・初期設定を架空データとして投入する。 */
-async function prepare(page, browser) {
+async function prepare(page, browser, count = 1) {
   const f = await setup(page, browser);
   const data = await (await fetch(f.root, { headers: { authorization: 'Bearer owner' } })).json();
   const uid = data.devices[f.staffDevice].humanUid, role = { ...data.roles[uid], role: 'temporary' };
   const profile = { schemaVersion: 1, humanUid: uid, roleVersion: 1, status: 'active', validFrom: role.startsAt, validUntil: role.endsAt,
     permissions: Object.fromEntries(TEMPORARY_PERMISSIONS.map(key => [key, true])) };
+  const updates = { [`devices/${f.staffDevice}`]: { ...data.devices[f.staffDevice], active: true, approved: true, preparedRole: 'temporary', preparedRoleRevision: 1 } };
+  for (const humanUid of [uid, ...Array.from({ length: count - 1 }, () => randomUUID())]) {
+    updates[`roles/${humanUid}`] = { ...role, humanUid };
+    updates[`temporaryPermissionProfiles/${humanUid}/1`] = { ...profile, humanUid };
+  }
   const response = await fetch(f.root, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
-    body: JSON.stringify({ [`roles/${uid}`]: role, [`temporaryPermissionProfiles/${uid}/1`]: profile,
-      [`devices/${f.staffDevice}`]: { ...data.devices[f.staffDevice], active: true, approved: true, preparedRole: 'temporary', preparedRoleRevision: 1 } }) });
+    body: JSON.stringify(updates) });
   expect(response.status).toBe(200);
   return { ...f, uid };
 }
 
 /** 通常SDKの設定画面を開き、指定した1回だけ送信前後で応答を失わせる。 */
-async function mount(page, binding, loss = '') {
+async function mount(page, binding, loss = '', targetUid = '') {
   await page.evaluate(async ({ binding, loss }) => {
     const { createTemporaryPermissionsUiPort } = await import('/src/adapters/firebase/temporary-permissions-ui-port.ts');
     const { createTemporaryPermissionsScreen } = await import('/src/app/temporary-permissions-screen.ts');
@@ -29,6 +34,10 @@ async function mount(page, binding, loss = '') {
     window.permissionScreen = createTemporaryPermissionsScreen(port);
     document.body.replaceChildren(window.permissionScreen.element);
   }, { binding, loss });
+  const target = targetUid ? page.locator('.permission-card').filter({
+    has: page.getByRole('heading', { name: `臨時管理者（${targetUid.slice(-8)}）`, exact: true }),
+  }) : page;
+  await target.getByRole('button', { name: '権限の詳細を表示', exact: true }).click();
 }
 
 /** 本人・端末と保存済みの鍵を復元し、実接続の成立後に新しい画面を開く。 */
@@ -64,7 +73,15 @@ async function closeResult(page) {
   await page.getByRole('dialog', { name: '結果を確認しました', exact: true }).getByRole('button', { name: '閉じる', exact: true }).click();
 }
 
+/** 保存直後の一覧取得と選択中の詳細が、対象者1人分だけであることを確認する。 */
+function verifyRefresh(afterSave, count) {
+  const refreshed = afterSave.slice(afterSave.findIndex(read => read.kind === 'roles'));
+  expect(refreshed.map(read => read.kind)).toEqual(['roles', 'profile', 'target']);
+  console.log('TEMP329 更新後の本文計測', JSON.stringify({ count, refreshed }));
+}
+
 test('TEMP313-S01 通常SDKで変更・全解除・全選択を一体確定し、保存失敗と受付側の直接取得を拒否する', async ({ page, browser }) => {
+  const reads = watchInventoryReads(page);
   const f = await prepare(page, browser);
   try {
     await mount(page, f.binding);
@@ -82,8 +99,10 @@ test('TEMP313-S01 通常SDKで変更・全解除・全選択を一体確定し�
     expect(data.roles[f.uid].revision).toBe(1); expect(data.temporaryPermissionOperations).toBeUndefined();
     await page.evaluate(() => { IDBObjectStore.prototype.add = window.permissionOriginalAdd; });
     await page.getByRole('button', { name: '権限を設定', exact: true }).click();
+    const beforeSave = reads.length;
     await page.getByRole('checkbox', { name: '手動受付', exact: true }).uncheck(); await save(page); await closeResult(page);
     await expect(page.locator('.permission-card')).toContainText('手動受付：×');
+    verifyRefresh(reads.slice(beforeSave), 1);
     await page.getByRole('button', { name: '権限を設定', exact: true }).click();
     const all = page.getByRole('checkbox', { name: 'すべて選択／解除', exact: true });
     await all.check(); await all.uncheck(); await save(page); await closeResult(page);
@@ -108,6 +127,73 @@ test('TEMP313-S01 通常SDKで変更・全解除・全選択を一体確定し�
     }, f.scope);
     expect(denied).toBe(true);
   } finally { await f.other.close(); }
+});
+
+test('TEMP329-S02 10人の設定一覧でも保存後は選択中の詳細だけを最新化する', async ({ page, browser }) => {
+  const reads = watchInventoryReads(page);
+  const fixture = await prepare(page, browser, 10);
+  try {
+    await mount(page, fixture.binding, '', fixture.uid);
+    await expect(page.locator('.permission-card')).toHaveCount(10);
+    await expect(page.locator('.permission-row')).toHaveCount(9);
+    const current = await (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
+    await page.getByRole('button', { name: '権限を設定', exact: true }).click();
+    await page.getByRole('checkbox', { name: '手動受付', exact: true }).uncheck();
+    const beforeSave = reads.length;
+    await save(page);
+    await closeResult(page);
+    await expect(page.locator('.permission-row')).toHaveCount(9);
+    await expect(page.locator('.permission-details')).toContainText('手動受付：×');
+    verifyRefresh(reads.slice(beforeSave), 10);
+
+    const error = await page.evaluate(async role => {
+      try { await window.managementPort.roles.readTemporaryPermissionProfile(role); return null; }
+      catch (cause) { return cause.code; }
+    }, current.roles[fixture.uid]);
+    expect(error).toBe('STALE_OR_INACTIVE_TARGET');
+  } finally {
+    await fixture.other.close();
+  }
+});
+
+test('TEMP329-S03 詳細の開閉とページ再訪は再取得せず、手動更新で外部変更を反映する', async ({ page, browser }) => {
+  const reads = watchInventoryReads(page);
+  const fixture = await prepare(page, browser);
+  try {
+    await mount(page, fixture.binding);
+    const card = page.locator('.permission-card');
+    await expect(card).toContainText('許可する項目：9／9');
+    const first = reads.length;
+    const data = await (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
+    const changed = await fetch(fixture.root, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
+      body: JSON.stringify({
+        [`roles/${fixture.uid}/revision`]: 2,
+        [`temporaryPermissionProfiles/${fixture.uid}/2`]: { ...data.temporaryPermissionProfiles[fixture.uid]['1'],
+          roleVersion: 2, permissions: { ...data.temporaryPermissionProfiles[fixture.uid]['1'].permissions, manualReception: false } },
+      }),
+    });
+    expect(changed.ok).toBe(true);
+
+    await page.getByRole('button', { name: '権限の詳細を閉じる', exact: true }).click();
+    await page.getByRole('button', { name: '権限の詳細を表示', exact: true }).click();
+    await expect(card).toContainText('許可する項目：9／9');
+    await page.evaluate(() => window.permissionScreen.dispose());
+    await mount(page, fixture.binding);
+    await expect(card).toContainText('許可する項目：9／9');
+    expect(reads.slice(first)).toEqual([]);
+
+    // 保持している設定で編集しても、他端末が更新した版を上書きしない。
+    await page.getByRole('button', { name: '権限を設定', exact: true }).click();
+    await save(page);
+    await expect(page.getByRole('alert')).toContainText('設定や対象の役割が更新されています。');
+    const beforeRefresh = reads.length;
+    await page.getByRole('button', { name: '最新の設定を確認', exact: true }).click();
+    await expect(card).toContainText('許可する項目：8／9');
+    await expect(card).toContainText('手動受付：×');
+    expect(reads.slice(beforeRefresh).map(read => read.kind)).toEqual(['roles', 'profile', 'target']);
+  } finally {
+    await fixture.other.close();
+  }
 });
 
 test('TEMP313-S02 応答喪失と未送信を再起動後に回収し、同じIDの再試行・未確定案の取消しを行う', async ({ page, browser }) => {

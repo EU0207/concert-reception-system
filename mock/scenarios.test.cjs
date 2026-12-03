@@ -631,3 +631,31 @@ test('結果中の追加読取り拒否・終了後500ms・離脱時タイマー
   r("window.matchMedia=()=>({matches:true}); go('camera'); handle('scan:duplicate'); handle('next')"); h.tick(0); h.tick(500);
   assert.equal(r('S.cameraWaiting'), false);
 });
+
+// 任命通知が受付と既存の未読件数を変えず、開始操作を待つことを確認する。
+test('任命通知は受付を中断せず、この端末の追加準備まで残る', () => {
+  const { run: r } = harness();
+  r("S.devices.forEach(d => { d.current = d.id === 4; }); S.role = '一般受付担当者'; go('camera'); S.unsent = 2;");
+  r("handle('receiveDemoAppointment')");
+  assert.equal(r('S.screen'), 'camera');
+  assert.equal(r('S.noticeOpen'), false);
+  assert.equal(r('S.camera'), true);
+  assert.match(r('header()'), /未読3件、対応が必要/);
+  r("S.notices.forEach(n => { n.read = true; }); S.unread = 0;");
+  assert.match(r('header()'), /未読0件、対応が必要/);
+  assert.doesNotMatch(r('header()'), /class="badge"/);
+  r("S.cameraResult = true; handle('openRolePreparation')");
+  assert.equal(r('S.screen'), 'camera');
+  r("S.cameraResult = false; handle('messages')");
+  assert.match(r('messages()'), /対応が必要.*臨時管理者に任命されました/);
+  r("handle('openRolePreparation'); handle('returnFromRolePreparation')");
+  assert.equal(r('S.screen'), 'camera');
+  assert.match(r('header()'), /未読0件、対応が必要/);
+  r("handle('openRolePreparation'); S.online = false; handle('startRolePreparation')");
+  assert.equal(r('S.role'), '一般受付担当者');
+  assert.match(r('rolePreparation()'), /data-action="startRolePreparation" disabled/);
+  r("S.online = true; handle('startRolePreparation'); handle('returnFromRolePreparation')");
+  assert.equal(r('S.role'), '臨時管理者');
+  assert.equal(r('S.unsent'), 2);
+  assert.doesNotMatch(r('header()'), /対応が必要/);
+});

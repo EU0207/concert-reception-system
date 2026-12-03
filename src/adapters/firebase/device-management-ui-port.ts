@@ -50,7 +50,9 @@ export function createDeviceManagementUiPort(
     requireValue(version === generation && !disposed && actor.environmentId === binding.environmentId &&
       actor.performanceId === binding.performanceId && actor.role.humanUid === binding.humanUid &&
       actor.deviceAuthUid === binding.deviceUid && actor.device.storageEpoch === binding.storageEpoch, 'KEY_BINDING_MISMATCH');
-    current = { ...result, pending: [], obsolete: [] };
+    const human = authorization.identity().human;
+    current = { ...result, pending: [], obsolete: [],
+      ...(human?.uid === binding.humanUid && human.displayName ? { currentDisplayName: human.displayName } : {}) };
     loadedAt = performance.now();
     locked = false;
     try {

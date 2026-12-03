@@ -33,7 +33,7 @@ async function mount(page, binding, loss = '') {
 
 /** 対象端末カードの確認ダイアログから明示変更する。 */
 async function change(page, kind) {
-  const card = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: /一般受付担当者/ }) });
+  const card = page.locator('.device-card').filter({ has: page.locator('.device-card-meta').getByText('一般受付担当者', { exact: true }) });
   await card.getByRole('button', { name: kind, exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: `${kind}する`, exact: true }).click();
 }
@@ -67,7 +67,7 @@ async function reopen(page, fixture) {
     });
     await page.getByRole('button', { name: '最新の状態を確認', exact: true }).click();
   }
-  await expect(page.getByRole('alert')).toBeEmpty();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 }
 
 test('DEVICE308-S01 通常登録した端末を画面から承認・停止・解除・廃止し、自己廃止と一般受付の直接取得を拒否する', async ({ page, browser }) => {
@@ -99,8 +99,13 @@ test('DEVICE308-S01 通常登録した端末を画面から承認・停止・解
     // RTDBはnull値の子を保持しないため、未準備の役割は未存在として返る。
     expect(data.devices[f.staffDevice].preparedRole ?? null).toBe(null);
     expect(Object.keys(data.deviceAuthorizationOperations)).toHaveLength(4);
-    const own = page.locator('.device-card').filter({ hasText: '管理者の端末' });
+    const own = page.locator('.device-card-current');
     await own.getByRole('button', { name: '廃止', exact: true }).click();
+    const replacement = page.getByLabel('代わりに使用する管理端末');
+    await expect(replacement).toHaveCSS('appearance', 'base-select');
+    await replacement.press('Space');
+    await expect(page.locator('select:open')).toHaveCount(1);
+    await page.keyboard.press('Escape');
     await page.getByRole('dialog').getByRole('button', { name: '廃止する', exact: true }).click();
     await expect(page.getByRole('dialog').getByRole('alert')).toContainText('同じ管理者の別端末');
     await page.getByRole('dialog').getByRole('button', { name: 'キャンセル', exact: true }).click();

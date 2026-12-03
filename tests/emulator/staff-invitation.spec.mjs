@@ -1,0 +1,511 @@
+// 通常SDKで公演招待を発行し、役割のないスタッフが受諾して端末申請する経路を確認する。
+
+import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { person, principals, setup } from './management-fixture.mjs';
+import { staffInvitationUrl } from '../../src/app/staff-invitation-url.ts';
+import { ownerDeviceLinkDigest } from '../../src/domain/authorization/device-registration.ts';
+import { expectInsetFieldFocus } from '../fixtures/form-focus.mjs';
+
+/** 試験用の公演台帳から、受諾後の役割と端末状態を照合する。 */
+async function readPerformance(fixture) {
+  return (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
+}
+
+/** 公演の割当がない状態で、対象スタッフのブラウザーから招待を開く。 */
+async function openInvitation(page, scope, token) {
+  return page.evaluate(async ({ scope, token }) => {
+    const { createFirebaseInvitationAcceptance } = await import('/src/adapters/firebase/authorization-port.ts');
+    window.invitationPort = await createFirebaseInvitationAcceptance(window.devicePrincipals, scope.environmentId, { emulatorDatabasePort: 9100 });
+    return window.invitationPort.open(token);
+  }, { scope, token });
+}
+
+/** 招待URLから、公開情報を表示せずに受諾画面をローカル試験用の入口へ接続する。 */
+async function mountInvitation(page, url, settings) {
+  await page.goto(url);
+  await page.waitForFunction(() => window.deviceFixtureReady === true);
+  await page.evaluate(async (settings) => {
+    const { takeStaffInvitationToken } = await import('/src/app/staff-invitation-url.ts');
+    const { createFirebasePrincipals } = await import('/src/adapters/firebase/principals.ts');
+    const { createStaffInvitationUiPort } = await import('/src/adapters/firebase/staff-invitation-ui-port.ts');
+    const { createStaffInvitationScreen } = await import('/src/app/staff-invitation-screen.ts');
+    const token = takeStaffInvitationToken(new URL(location.href), () => history.replaceState(null, '', '#/staff-invitation'));
+    const principals = createFirebasePrincipals(settings, 9291);
+    const port = createStaffInvitationUiPort(principals, settings.environmentId, { emulatorDatabasePort: 9100 });
+    const performanceId = /^#\/staff-participation\/([a-f0-9-]{36})$/.exec(location.hash)?.[1];
+    const screen = createStaffInvitationScreen(port, token ? { token } : { performanceId }, id => {
+      history.replaceState(null, '', '#/staff-participation/' + id);
+    });
+    document.body.replaceChildren(screen.element);
+    window.invitedHumanAuth = principals.humanAuth;
+  }, settings);
+}
+
+/** 通常の管理者画面と既存の端末管理画面を、同じ公演のSDKへ接続する。 */
+async function mountManager(page, fixture) {
+  await page.evaluate(async ({ scope, binding, google }) => {
+    const { createStaffInvitationManagerPort } = await import('/src/adapters/firebase/staff-invitation-port.ts');
+    const { createStaffInvitationManagement } = await import('/src/app/staff-invitation-management.ts');
+    const { getFictionalDeviceDatabase, reauthenticateFictionalGoogle } = await import('/tests/emulator/sdk-fixture.mjs');
+    const database = getFictionalDeviceDatabase(window.devicePrincipals);
+    const authorization = window.managementPort;
+    window.invitationMetrics = [];
+    window.makeDirectory = () => createStaffInvitationManagerPort({ scope, database,
+      fetchCurrent: () => authorization.fetchCurrent(), measure: sample => window.invitationMetrics.push(sample) });
+    const currentTime = Date.now;
+    const screen = createStaffInvitationManagement(authorization, binding, location.href, async () => {
+      Date.now = currentTime;
+      await reauthenticateFictionalGoogle(window.devicePrincipals, google);
+      await authorization.issueSession(Date.now() + 30 * 60_000);
+    });
+    document.body.replaceChildren(screen.element);
+  }, { scope: fixture.scope, binding: fixture.binding, google: fixture.ownerGoogle });
+}
+
+/** 同じ端末時刻で入力する日時を、設定用の文字列にする。 */
+function localInput(time) {
+  const value = new Date(time);
+  return new Date(time - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+/** 描画後の隣接パネルの外枠を測り、余白が確保されていることを確認する。 */
+async function expectPanelGap(panels) {
+  const first = await panels.nth(0).boundingBox();
+  const next = await panels.nth(1).boundingBox();
+  expect(next.y - (first.y + first.height)).toBeGreaterThanOrEqual(16);
+}
+
+test('INV330-S01 通常SDKで一度だけ割当を確定し、本人が同じ結果を回収して端末を申請する', async ({ page, browser }) => {
+  const fixture = await setup(page, browser), recipient = await person();
+  const invitedContext = await browser.newContext(), invited = await invitedContext.newPage();
+  const secondContext = await browser.newContext(), second = await secondContext.newPage();
+
+  try {
+    const deviceUid = await principals(invited, fixture.settings, recipient, false);
+    const secondDeviceUid = await principals(second, fixture.settings, recipient, false);
+    expect(secondDeviceUid).not.toBe(deviceUid);
+    const invitation = await page.evaluate(async (email) => {
+      const now = Date.now();
+      return window.managementPort.staffInvitations.issue({
+        email: email.toUpperCase(), role: 'receptionist',
+        startsAt: now - 1000, expiresAt: now + 120_000, endsAt: now + 180_000,
+      });
+    }, recipient.email);
+
+    const firstLink = await openInvitation(invited, fixture.scope, invitation.token);
+    const secondLink = await openInvitation(second, fixture.scope, invitation.token);
+    const [applied, concurrent] = await Promise.all([
+      invited.evaluate(({ token, link }) => window.invitationPort.accept(token, link, '確認スタッフ'), { token: invitation.token, link: firstLink }),
+      second.evaluate(({ token, link }) => window.invitationPort.accept(token, link, '確認スタッフ'), { token: invitation.token, link: secondLink }),
+    ]);
+    const receipt = await invited.evaluate(async ({ scope, inviteId }) => {
+      const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
+      const receipt = await window.invitationPort.participation(scope.performanceId, inviteId);
+      const authorization = await createAuthorizationPort(window.devicePrincipals, scope, { emulatorDatabasePort: 9100 });
+      try {
+        await authorization.registration.request();
+        await authorization.registration.bindHuman();
+      } finally {
+        authorization.dispose();
+      }
+
+      return receipt;
+    }, { scope: fixture.scope, inviteId: invitation.inviteId });
+
+    expect(applied).toMatchObject({ inviteId: invitation.inviteId, humanUid: recipient.uid, roleRevision: 1 });
+    expect(concurrent).toEqual(applied);
+    expect(receipt).toEqual(applied);
+    const stored = await readPerformance(fixture);
+    expect(stored.roles[recipient.uid]).toMatchObject({ role: 'receptionist', revision: 1 });
+    expect(stored.devices[deviceUid]).toMatchObject({ humanUid: recipient.uid, approved: false, active: false, preparedRoleRevision: 0 });
+    expect(stored.devices[secondDeviceUid]).toBeUndefined();
+    const rows = await page.evaluate(() => window.managementPort.staffInvitations.list());
+    expect(rows).toEqual([]);
+    expect(stored.staffInvitationKeys?.[invitation.inviteId]).toBeUndefined();
+  } finally {
+    await secondContext.close();
+    await invitedContext.close();
+    await fixture.other.close();
+  }
+});
+
+test('INV330-S05 本人確認切れを更新し、入力済みの招待を明示操作で発行する', async ({ page, browser }) => {
+  const fixture = await setup(page, browser);
+  try {
+    await mountManager(page, fixture);
+    await page.getByRole('button', { name: 'スタッフを招待' }).click();
+    const form = page.getByRole('dialog', { name: 'スタッフを招待' });
+    const email = form.getByLabel('招待先メールアドレス');
+    const expiry = form.getByLabel('招待リンクの有効期限');
+    const expiryValue = await expiry.inputValue();
+    const recipient = 'invitation-review@example.invalid';
+    await email.fill(recipient);
+
+    // 入力中に15分が経過した状態を、実時間の待機を挟まず作る。
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 16 * 60_000;
+    });
+    const issue = form.getByRole('button', { name: 'リンクを発行', exact: true });
+    await issue.click();
+    await expect(form.getByText('管理者の本人確認が必要です')).toBeVisible();
+    await expect(form.getByText('入力を確認してください')).toHaveCount(0);
+    await form.getByRole('button', { name: '本人確認を更新', exact: true }).click();
+    await expect(form.getByText('本人確認を更新しました。', { exact: false })).toBeVisible();
+    await expect(email).toHaveValue(recipient);
+    await expect(expiry).toHaveValue(expiryValue);
+    expect((await readPerformance(fixture)).staffInvitations).toBeUndefined();
+    await issue.click();
+    const issued = page.getByRole('dialog', { name: '招待リンクを発行しました' });
+    await expect(issued).toBeVisible();
+    await issued.getByRole('button', { name: '閉じる' }).click();
+    await expect(page.getByText(recipient, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '取消し', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '招待を取り消す', exact: true }).click();
+    await expect(page.getByText('0件を表示しています。')).toBeVisible();
+    expect((await readPerformance(fixture)).staffInvitations).toBeUndefined();
+  } finally {
+    await fixture.other.close();
+  }
+});
+
+test('INV330-S02 確認メールなしで初回登録から受諾・端末承認申請へ進む', async ({ page, browser }) => {
+  const fixture = await setup(page, browser), wrong = await person();
+  const invitedContext = await browser.newContext(), incoming = await invitedContext.newPage();
+  const email = `invited-${randomUUID()}@example.invalid`;
+  const dbConnections = [];
+  const registrationChecks = [];
+  incoming.on('websocket', socket => { if (new URL(socket.url()).port === '9100') dbConnections.push(true); });
+  incoming.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/expiresAt.json')) registrationChecks.push(true);
+  });
+
+  try {
+    const invitation = await page.evaluate(email => {
+      const now = Date.now();
+      return window.managementPort.staffInvitations.issue({
+        email, role: 'receptionist', startsAt: now - 1000, expiresAt: now + 120_000, endsAt: now + 180_000,
+      });
+    }, email);
+    const url = staffInvitationUrl('http://127.0.0.1:4181/tests/emulator/device-management-fixture.html', invitation.token);
+    expect(new URL(url).search).toBe('');
+    await mountInvitation(incoming, url, fixture.settings);
+    await expect(incoming.getByRole('heading', { name: '公演スタッフの招待' })).toBeVisible();
+    await expect(incoming.getByLabel('メールアドレス', { exact: true })).toHaveCount(0);
+    expect(new URL(incoming.url()).hash).toBe('#/staff-invitation');
+    await expect(incoming.getByRole('button', { name: '公演スタッフとして参加する' })).toHaveCount(0);
+    expect(dbConnections).toHaveLength(0);
+
+    await incoming.getByRole('button', { name: 'アカウントをお持ちの方' }).click();
+    await expect(incoming.getByRole('button', { name: '初回登録', exact: true })).toHaveCount(0);
+    const passwordField = incoming.getByLabel('パスワード', { exact: true });
+    await expect(passwordField).toHaveAttribute('autocomplete', 'current-password');
+    await passwordField.fill('Fictional123');
+    await incoming.getByRole('button', { name: '戻る', exact: true }).click();
+    await incoming.getByRole('button', { name: '初めて利用する方' }).click();
+    await expect(incoming.getByRole('button', { name: 'メールでログイン', exact: true })).toHaveCount(0);
+    await expect(passwordField).toHaveAttribute('autocomplete', 'new-password');
+    await expect(passwordField).toHaveValue('');
+    await incoming.getByLabel('メールアドレス', { exact: true }).fill(email);
+    await incoming.getByLabel('パスワード', { exact: true }).fill('Fictional123');
+    await incoming.getByRole('button', { name: '初回登録' }).click();
+    await expect(incoming.getByLabel('表示名')).toHaveAttribute('aria-invalid', 'true');
+    expect(registrationChecks).toHaveLength(0);
+    await expect(incoming.getByText('設定した表示名はシステムを利用する他の利用者にも共有されます。')).toBeVisible();
+    await incoming.getByLabel('表示名').fill('確認スタッフ');
+    await incoming.getByRole('button', { name: '初回登録' }).click();
+    await expect(incoming.getByRole('button', { name: '公演スタッフとして参加する' })).toBeVisible();
+    expect(registrationChecks).toHaveLength(1);
+    await expect(incoming.getByRole('button', { name: /確認メール/ })).toHaveCount(0);
+    const humanUid = await incoming.evaluate(() => {
+      const user = window.invitedHumanAuth.currentUser;
+      if (user.emailVerified || user.displayName !== '確認スタッフ') throw Error('UNEXPECTED_STAFF_IDENTITY');
+      return user.uid;
+    });
+    expect((await readPerformance(fixture)).roles[humanUid]).toBeUndefined();
+    await incoming.getByRole('button', { name: '公演スタッフとして参加する' }).click();
+    await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加しました' })).toBeVisible();
+    await expect(incoming.getByRole('heading', { name: '端末の承認申請', exact: true })).toBeVisible();
+    await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(incoming.getByText('申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
+    const before = await readPerformance(fixture);
+    const deviceUid = Object.keys(before.devices).find(uid => before.devices[uid].humanUid === humanUid);
+    expect(before.devices[deviceUid]).toMatchObject({ active: false, approved: false, preparedRoleRevision: 0 });
+
+    await incoming.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(incoming.getByText('申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
+    expect((await readPerformance(fixture)).deviceRegistrationRequests[deviceUid]).toEqual(before.deviceRegistrationRequests[deviceUid]);
+
+    await incoming.getByRole('button', { name: 'ログアウト' }).click();
+    await incoming.getByRole('button', { name: 'アカウントをお持ちの方' }).click();
+    await incoming.getByLabel('メールアドレス', { exact: true }).fill(wrong.email);
+    await incoming.getByLabel('パスワード', { exact: true }).fill(wrong.password);
+    await incoming.getByRole('button', { name: 'メールでログイン' }).click();
+    await expect(incoming.getByText(/管理者に連絡し、招待先と最新の招待リンク/)).toBeVisible();
+    await expect(incoming.getByText(`ログイン中のメールアドレス：${wrong.email}`, { exact: true })).toBeVisible();
+    await expect(incoming.getByText(/招待されたメールアドレスでログインし直してください/)).toBeVisible();
+    expect(registrationChecks).toHaveLength(1);
+    await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加しました' })).toHaveCount(0);
+    expect((await readPerformance(fixture)).roles[wrong.uid]).toBeUndefined();
+  } finally {
+    await invitedContext.close();
+    await fixture.other.close();
+  }
+});
+
+test('INV330-S06 開いた後に期限切れの招待ではAuthに登録要求を送らない', async ({ page, browser }) => {
+  const fixture = await setup(page, browser);
+  const context = await browser.newContext(), incoming = await context.newPage();
+  const email = `expired-${randomUUID()}@example.invalid`;
+  const authRequests = [];
+  incoming.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/accounts:signUp')) authRequests.push(true);
+  });
+
+  try {
+    const invitation = await page.evaluate(email => {
+      const now = Date.now();
+      return window.managementPort.staffInvitations.issue({
+        email, role: 'receptionist', startsAt: now - 120_000, expiresAt: now + 120_000, endsAt: now + 180_000,
+      });
+    }, email);
+    const digest = await ownerDeviceLinkDigest(invitation.token);
+    const url = staffInvitationUrl('http://127.0.0.1:4181/tests/emulator/device-management-fixture.html', invitation.token);
+    await mountInvitation(incoming, url, fixture.settings);
+    await incoming.getByRole('button', { name: '初めて利用する方' }).click();
+    await incoming.getByLabel('メールアドレス', { exact: true }).fill(email);
+    await incoming.getByLabel('パスワード', { exact: true }).fill('Fictional123');
+    await incoming.getByLabel('表示名').fill('期限確認スタッフ');
+
+    // 開いた後に期限を迎えた台帳を再現し、ブラウザー時刻には依存しない。
+    const environment = new URL(fixture.root);
+    environment.pathname = `/environments/${fixture.scope.environmentId}.json`;
+    const link = new URL(environment);
+    link.pathname = `/environments/${fixture.scope.environmentId}/staffInvitationLinks/${digest}.json`;
+    expect((await fetch(link)).status).toBe(401);
+    await incoming.route('**/expiresAt.json?*', route => route.abort(), { times: 1 });
+    const formAlert = incoming.locator('form').getByRole('alert').filter({ hasText: '登録を確認してください' });
+    await incoming.getByRole('button', { name: '初回登録', exact: true }).click();
+    await expect(formAlert).toContainText('通信状態を確認して、もう一度お試しください。');
+    expect(authRequests).toHaveLength(0);
+    await incoming.getByLabel('パスワード', { exact: true }).fill('Fictional123');
+
+    const expiresAt = Date.now() - 1;
+    const expired = await fetch(environment, { method: 'PATCH',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
+      body: JSON.stringify({
+        [`staffInvitationLinks/${digest}/expiresAt`]: expiresAt,
+        [`performances/${fixture.scope.performanceId}/staffInvitations/${invitation.inviteId}/expiresAt`]: expiresAt,
+      }),
+    });
+    expect(expired.ok).toBe(true);
+    await incoming.getByRole('button', { name: '初回登録', exact: true }).click();
+    await expect(formAlert).toContainText('期限切れ、取消し、または使用済みの可能性があります。管理者に連絡');
+    expect(authRequests).toHaveLength(0);
+    expect(await incoming.evaluate(() => window.invitedHumanAuth.currentUser)).toBeNull();
+  } finally {
+    await context.close();
+    await fixture.other.close();
+  }
+});
+
+test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者の端末だけを承認する', async ({ page, browser }) => {
+  const fixture = await setup(page, browser), recipient = await person(false);
+  const guest = await browser.newContext(), incoming = await guest.newPage();
+  try {
+    await mountManager(page, fixture);
+    await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
+    const form = page.getByRole('dialog');
+    const startDefault = await form.getByLabel('役割の利用開始').inputValue();
+    const endDefault = await form.getByLabel('役割の利用終了').inputValue();
+    const expiryDefault = await form.getByLabel('招待リンクの有効期限').inputValue();
+    expect(endDefault).toBe(localInput((await readPerformance(fixture)).control.staffDeadline));
+    const defaultLinkMinutes = (Date.parse(expiryDefault) - Date.parse(startDefault)) / 60_000;
+    expect(defaultLinkMinutes).toBe(30);
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    await expect(form.getByLabel('招待先メールアドレス')).toHaveAttribute('aria-invalid', 'true');
+    await form.getByLabel('招待先メールアドレス').click();
+    await expectInsetFieldFocus(form.getByLabel('招待先メールアドレス'));
+    await form.getByLabel('招待先メールアドレス').fill(recipient.email);
+    await page.keyboard.press('Tab');
+    const role = form.getByLabel('割り当てる役割');
+    await expectInsetFieldFocus(role);
+    await page.keyboard.press('Space');
+    await expect(page.locator('.authentication-form select:open')).toHaveCount(1);
+    const picker = await role.evaluate((control) => {
+      const style = getComputedStyle(control, '::picker(select)');
+      return { border: style.borderTopWidth, margin: style.marginBlockStart };
+    });
+    expect(picker).toEqual({ border: '1px', margin: '6px' });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.authentication-form select:open')).toHaveCount(0);
+    await expect(role).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expectInsetFieldFocus(form.getByLabel('役割の利用開始'));
+    await form.getByLabel('役割の利用開始').click({ position: { x: 20, y: 22 } });
+    await expectInsetFieldFocus(form.getByLabel('役割の利用開始'));
+    const now = Date.now();
+    await form.getByLabel('役割の利用終了').fill(localInput(now + 120 * 60_000));
+    await form.getByLabel('招待リンクの有効期限').fill(localInput(now + 20 * 60_000));
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    await expect(form.getByText('役割の利用終了を、この公演のスタッフ利用期限までに設定してください。')).toBeVisible();
+    await expect(form.getByLabel('役割の利用終了')).toBeFocused();
+    expect((await readPerformance(fixture)).staffInvitations).toBeUndefined();
+    await form.getByLabel('役割の利用終了').fill(endDefault);
+    await form.getByLabel('招待リンクの有効期限').fill(expiryDefault);
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    const link = page.getByRole('dialog', { name: '招待リンクを発行しました' });
+    const firstUrl = await link.getByLabel('招待URL').inputValue();
+    await expect(link.getByText('閉じると、このリンクは再表示できません。')).toBeVisible();
+    await page.evaluate(() => {
+      window.linkCopyCount = 0;
+      Object.defineProperty(navigator.clipboard, 'writeText', { value: async () => { window.linkCopyCount++; } });
+    });
+    const copy = link.getByRole('button', { name: 'リンクをコピー', exact: true });
+    await copy.click();
+    await expect(link.getByRole('status')).toHaveText('コピーしました。');
+    await copy.click();
+    expect(await page.evaluate(() => window.linkCopyCount)).toBe(2);
+    await link.getByRole('button', { name: '閉じる' }).click();
+    await expect(page.getByText('発行済み', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
+    await form.getByLabel('招待先メールアドレス').fill(recipient.email.toUpperCase());
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    await expect(form.getByText(/このメールアドレスには招待を発行済みです/)).toBeVisible();
+    expect(Object.keys((await readPerformance(fixture)).staffInvitations)).toHaveLength(1);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'リンクを再発行', exact: true }).click();
+    await page.getByRole('dialog', { name: '招待リンクを再発行' }).getByRole('button', { name: 'リンクを再発行', exact: true }).click();
+    const newUrl = await link.getByLabel('招待URL').inputValue();
+    expect(firstUrl === newUrl).toBe(false);
+    await link.getByRole('button', { name: '閉じる' }).click();
+    await mountInvitation(incoming, newUrl, fixture.settings);
+    await incoming.getByRole('button', { name: 'アカウントをお持ちの方' }).click();
+    await incoming.getByLabel('メールアドレス', { exact: true }).fill(recipient.email);
+    await incoming.getByLabel('パスワード', { exact: true }).fill(recipient.password);
+    await incoming.getByRole('button', { name: 'メールでログイン' }).click();
+    await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加', exact: true })).toBeVisible();
+    await expectPanelGap(incoming.locator('.staff-invitation-screen > .panel'));
+    await incoming.getByLabel('表示名').fill('管理確認スタッフ');
+    await incoming.getByRole('button', { name: '公演スタッフとして参加する' }).click();
+    await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(incoming.getByText('申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
+
+    await page.getByRole('button', { name: '最新の状態を確認' }).click();
+    await expect(page.getByText('0件を表示しています。')).toBeVisible();
+    await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
+    await form.getByLabel('招待先メールアドレス').fill(recipient.email);
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    await expect(form.getByText(/このスタッフはすでにこの公演に参加しています/)).toBeVisible();
+    expect((await readPerformance(fixture)).staffInvitations).toBeUndefined();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: '端末管理' }).click();
+    const pending = await readPerformance(fixture);
+    const pendingUid = Object.values(pending.devices).find(device => device.humanUid === recipient.uid).deviceUid;
+    const card = page.locator('.device-card').filter({ hasText: pendingUid.slice(-8) });
+    await card.getByRole('button', { name: '承認', exact: true }).click();
+    const approval = page.getByRole('dialog', { name: '端末の承認' });
+    await expect(approval.getByText(/管理確認スタッフ/)).toBeVisible();
+    await expect(approval.getByText('申請者が承認対象の本人であることを確認してから、承認してください。')).toBeVisible();
+    await approval.getByRole('button', { name: '承認する' }).click();
+    await expect(page.getByRole('dialog', { name: '変更しました' })).toBeVisible();
+    const saved = await readPerformance(fixture);
+    const assigned = Object.values(saved.devices).find(device => device.humanUid === recipient.uid);
+    expect(assigned).toMatchObject({ active: true, approved: true, preparedRoleRevision: 0 });
+    expect(saved.devices[fixture.staffDevice].approved).toBe(false);
+
+    await incoming.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(incoming.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+    const resumed = incoming.url();
+    expect(new URL(resumed).hash).toBe('#/staff-participation/' + fixture.scope.performanceId);
+    await mountInvitation(incoming, resumed, fixture.settings);
+    await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(incoming.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+    const confirmed = await incoming.evaluate(async ({ settings, scope }) => {
+      const { createFirebasePrincipals } = await import('/src/adapters/firebase/principals.ts');
+      const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
+      const principals = createFirebasePrincipals(settings, 9291);
+      const authorization = await createAuthorizationPort(principals, scope, { emulatorDatabasePort: 9100 });
+      try {
+        await authorization.issueSession(Date.now() + 300_000);
+        const { snapshot } = await authorization.fetchCurrent();
+        return { name: snapshot.role.displayName, emailVerified: snapshot.session.emailVerified };
+      } finally {
+        authorization.dispose();
+      }
+    }, { settings: fixture.settings, scope: fixture.scope });
+    expect(confirmed).toEqual({ name: '管理確認スタッフ', emailVerified: false });
+
+    await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
+    await page.getByRole('button', { name: 'スタッフ招待に戻る' }).click();
+    const sessionUrl = new URL(fixture.root);
+    sessionUrl.pathname = sessionUrl.pathname.replace(/\.json$/, `/sessions/${fixture.binding.deviceUid}/humanAuthTime.json`);
+    const expired = await fetch(sessionUrl, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
+      body: JSON.stringify(now - 16 * 60_000) });
+    expect(expired.status).toBe(200);
+    await page.getByRole('button', { name: '最新の状態を確認' }).click();
+    await expect(page.getByText('管理者の本人確認の有効時間が過ぎました。', { exact: false })).toBeVisible();
+  } finally {
+    await guest.close();
+    await fixture.other.close();
+  }
+});
+
+test('INV330-S04 一覧をページ単位で取得し、同版再訪では本文0回、更新では該当行だけを読む', async ({ page, browser }) => {
+  const fixture = await setup(page, browser);
+  try {
+    await mountManager(page, fixture);
+    await expect(page.getByText('0件を表示しています。')).toBeVisible();
+    const samples = await page.evaluate(async () => {
+      const directory = window.makeDirectory();
+      const measurements = window.invitationMetrics;
+      const cases = [];
+      const now = Date.now();
+      for (let i = 1; i <= 31; i++) {
+        await directory.issue({ email: `staff-${i}@example.invalid`, role: 'receptionist', startsAt: now - 1000,
+          expiresAt: now + 120_000, endsAt: now + 180_000 });
+        if ([1, 10, 30, 31].includes(i)) {
+          measurements.length = 0;
+          const data = await window.makeDirectory().directory();
+          cases.push({ count: i, rows: data.rows.length, hasMore: data.hasMore, reads: [...measurements] });
+        }
+      }
+      await directory.directory();
+      measurements.length = 0;
+      const all = await directory.directory(60);
+      const next = [...measurements];
+      measurements.length = 0;
+      await directory.directory(60);
+      const repeated = [...measurements];
+      const { reconnectFictionalDevice } = await import('/tests/emulator/sdk-fixture.mjs');
+      await reconnectFictionalDevice(window.devicePrincipals);
+      measurements.length = 0;
+      await directory.directory(60);
+      const reconnected = [...measurements];
+      await directory.issue({ email: all.rows[0].email, role: 'receptionist', startsAt: now - 1000,
+        expiresAt: now + 120_000, endsAt: now + 180_000 }, all.rows[0]);
+      measurements.length = 0;
+      const updated = await directory.directory(60);
+      const delta = [...measurements];
+      return { cases, next, repeated, reconnected, delta, changed: updated.rows[0].revision };
+    });
+    expect(samples.cases.map(({ rows, hasMore }) => ({ rows, hasMore }))).toEqual([
+      { rows: 1, hasMore: false }, { rows: 10, hasMore: false }, { rows: 30, hasMore: false }, { rows: 30, hasMore: true },
+    ]);
+    for (const entry of samples.cases) expect(entry.reads.map(read => read.kind)).toEqual(['head', 'page', 'head']);
+    expect(samples.next.filter(read => read.kind === 'page').map(read => read.records)).toEqual([1]);
+    expect(samples.repeated.map(read => read.kind)).toEqual(['head']);
+    expect(samples.reconnected.map(read => read.kind)).toEqual(['head']);
+    expect(samples.changed).toBe(2);
+    expect(samples.delta.filter(read => read.kind !== 'head').every(read => read.kind === 'delta' && read.records <= 2)).toBe(true);
+    expect(samples.delta.some(read => read.kind === 'delta')).toBe(true);
+    console.log('INV330-S04 SDK本文計測', JSON.stringify(samples));
+    await page.getByRole('button', { name: '最新の状態を確認' }).click();
+    const panels = page.locator('.staff-invitation-manager > article.panel');
+    await expect(panels).toHaveCount(30);
+    await expectPanelGap(panels);
+  } finally {
+    await fixture.other.close();
+  }
+});

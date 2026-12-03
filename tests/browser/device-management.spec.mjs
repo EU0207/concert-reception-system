@@ -20,6 +20,10 @@ async function closeConfirmation(page) {
 test('DEVICE308-B01 承認・停止・解除・廃止を確認し、管理端末の代替保護を維持する', async ({ page }) => {
   await page.goto(route);
   const pending = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: /pending/ }) });
+  const recordNote = '端末を停止・廃止しても受付記録は保持されます。';
+  await expect(page.getByText(recordNote, { exact: true })).toHaveCount(1);
+  await expect(page.getByText(/未送信件数/)).toHaveCount(0);
+  await expect(page.locator('.device-card').getByText(recordNote, { exact: true })).toHaveCount(0);
   await expect(pending).toContainText('承認待ち');
   await expect(pending.locator('[data-device-status="approval"] .device-status-mark')).toHaveText('△');
   await expect(pending.locator('[data-device-status="preparation"]')).toContainText('—承認後に準備');
@@ -54,9 +58,16 @@ test('DEVICE308-B01 承認・停止・解除・廃止を確認し、管理端末
   await retired.getByText('廃止済み端末一覧（1台）', { exact: true }).click();
   await expect(pending).toContainText('廃止済み');
   await expect(pending.getByRole('button')).toHaveCount(0);
-  await expect(pending).toContainText('未送信件数は未取得');
+  await expect(page.getByText(recordNote, { exact: true })).toBeVisible();
   await expect(pending).not.toContainText('同期済み');
-  const owner = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: /管理者の端末.*この端末/ }) });
+  const owner = page.locator('.device-card-current');
+  await expect(owner).toHaveCount(1);
+  await expect(owner.getByRole('heading')).toHaveText('田中の端末（-current）');
+  await expect(owner.locator('.device-card-meta')).toHaveText('管理者PC');
+  const activeBadge = page.getByText('この端末', { exact: true });
+  await expect(activeBadge).toHaveCount(1);
+  await expect(activeBadge).toHaveCSS('background-color', 'rgb(220, 239, 231)');
+  await expect(pending.locator('.device-card-meta')).toHaveText('一般受付担当者iPhone 17');
   await expect(owner.getByRole('button', { name: '停止', exact: true })).toHaveCount(0);
   await expect(owner).toContainText('使用中のこの端末は停止できません');
   await change(page, owner, '廃止');
@@ -220,9 +231,9 @@ test('DEVICE308-B07 確定後の再取得中に失効したら、遅い応答で
 
 test('DEVICE308-B08 代理端末の廃止では管理者端末を自動確認し、選択なしで廃止できる', async ({ page }) => {
   await page.goto(route);
-  const deputy = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: /代理管理者/ }) });
+  const deputy = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: /佐藤の端末/ }) });
   await deputy.getByRole('button', { name: '廃止', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('廃止後も利用できる管理端末：管理者の端末');
+  await expect(page.getByRole('dialog')).toContainText('廃止後も利用できる管理端末：田中の端末');
   await expect(page.getByRole('dialog').locator('select')).toHaveCount(0);
   await page.getByRole('dialog').getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(deputy).toBeVisible();
@@ -253,7 +264,7 @@ test('DEVICE308-B09 準備済みの代替管理端末がなければ代理端末
     trial.screen = createDeviceManagementScreen(trial.port, true);
     document.body.replaceChildren(trial.screen.element);
   });
-  const deputy = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: /代理管理者/ }) });
+  const deputy = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: /佐藤の端末/ }) });
   await deputy.getByRole('button', { name: '廃止', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('準備済みの管理端末が確認できません');
   await page.getByRole('dialog').getByRole('button', { name: '廃止する', exact: true }).click();
@@ -275,8 +286,8 @@ test('DEVICE308-B10 臨時任期の終了で端末一覧の役割名が自動で
   });
   await page.getByRole('button', { name: '最新の状態を確認', exact: true }).click();
   const card = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: /pending/ }) });
-  await expect(card.getByRole('heading')).toContainText('臨時管理者');
+  await expect(card.locator('.device-card-meta')).toContainText('臨時管理者');
   await page.clock.fastForward(5100);
-  await expect(card.getByRole('heading')).toContainText('一般受付担当者');
+  await expect(card.locator('.device-card-meta')).toContainText('一般受付担当者');
   expect(await page.evaluate(() => window.deviceTrial.getCalls())).toBe(0);
 });

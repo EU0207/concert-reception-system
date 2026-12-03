@@ -57,7 +57,8 @@ export function registrationProofValid(root, device, role, provider) {
 
   return `${proof}.exists() && ${scope(proof)} && ${f(proof, 'schemaVersion')} === 1
     && ${same(proof, device, ['deviceUid', 'humanUid', 'storageEpoch'])}
-    && ${f(proof, 'roleRevision')} === ${f(role, 'revision')} && ${f(proof, 'emailVerified')} === true
+    && ${f(proof, 'roleRevision')} === ${f(role, 'revision')}
+    && (${f(proof, 'authProvider')} === 'password' || ${f(proof, 'emailVerified')} === true)
     && ${f(proof, 'issuedAt')} <= now && ${f(proof, 'humanAuthTime')} <= ${f(proof, 'issuedAt')}
     && ${provider(role, f(proof, 'authProvider'))}`;
 }
@@ -67,7 +68,7 @@ export function deviceRegistrationRules({ root, manager, roleValid, provider }) 
   const device = `${root}.child('devices').child($deviceUid)`;
   const request = `${root}.child('deviceRegistrationRequests').child($deviceUid)`;
   const ownRole = `${root}.child('roles').child(auth.uid)`;
-  const currentHuman = `auth != null && auth.token.email_verified === true && ${roleValid(ownRole)}
+  const currentHuman = `auth != null && (auth.token.firebase.sign_in_provider === 'password' || auth.token.email_verified === true) && ${roleValid(ownRole)}
     && ${f(ownRole, 'humanUid')} === auth.uid && ${provider(ownRole, 'auth.token.firebase.sign_in_provider')}
     && ((${f(ownRole, 'role')} === 'owner' || ${f(ownRole, 'role')} === 'deputy')
       || now < ${f(`${root}.child('control')`, 'staffDeadline')})`;
@@ -104,7 +105,8 @@ export function deviceRegistrationRules({ root, manager, roleValid, provider }) 
       && ${f(request, 'requestedAt')} <= now && now < ${f(request, 'expiresAt')}
       && ${proof}.hasChildren(${JSON.stringify(proofFields)}) && ${scope(proof)} && ${f(proof, 'schemaVersion')} === 1
       && ${same(proof, request, binding)} && ${f(proof, 'roleRevision')} === ${f(ownRole, 'revision')}
-      && ${f(proof, 'authProvider')} === auth.token.firebase.sign_in_provider && ${f(proof, 'emailVerified')} === true
+      && ${f(proof, 'authProvider')} === auth.token.firebase.sign_in_provider
+      && ${f(proof, 'emailVerified')} === (auth.token.email_verified === true)
       && ${f(proof, 'humanAuthTime')} === auth.token.auth_time * 1000 && ${f(proof, 'humanAuthTime')} <= now
       && (${f(ownRole, 'role')} !== 'owner' || now - auth.token.auth_time * 1000 <= 900000)
       && ${f(proof, 'issuedAt')} === now && ${positive(proof, 'revision')}

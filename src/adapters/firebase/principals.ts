@@ -209,6 +209,7 @@ export async function readHumanIdentity(
     uid: human.uid,
     emailVerified: result.claims.email_verified === true,
     provider,
+    ...(human.displayName ? { displayName: human.displayName } : {}),
     authenticatedAt: authTime * 1000,
   };
 }

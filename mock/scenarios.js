@@ -353,6 +353,50 @@ function unreadCount() {
   return S.notices.filter(n => !n.read).length;
 }
 
+// 自分が使っている見本端末と公演で、対応が必要な任命だけを返す。
+function pendingTemporaryAppointment() {
+  const appointment = S.temporaryAppointment;
+  return appointment && appointment.deviceId === S.devices.find(device => device.current)?.id &&
+    appointment.scenario === S.scenario && S.role === '一般受付担当者' ? appointment : null;
+}
+
+// 任命到着時は受付や読取りの状態を動かさず、表示だけを更新する。
+function receiveDemoAppointment() {
+  if (S.screen !== 'camera' || !S.online || S.role !== '一般受付担当者' || pendingTemporaryAppointment()) return;
+
+  S.temporaryAppointment = {
+    deviceId: S.devices.find(device => device.current).id,
+    scenario: S.scenario,
+    deadline: roleChangeDeadline()
+  };
+  render();
+}
+
+// 任命の内容と本人が開始する追加準備を表示する。
+function rolePreparation() {
+  const appointment = pendingTemporaryAppointment();
+  const completed = S.role === '臨時管理者' && !appointment;
+  const detail = appointment
+    ? `<p>公演：${esc(S.form.title)}</p><p>利用期限：${esc(appointment.deadline)}</p>
+      <p>${S.online ? '開始すると、この端末に必要なデータを追加します。' : '通信が回復すると追加準備を開始できます。'}</p>
+      ${btn('追加準備を開始', 'startRolePreparation', 'primary', S.online ? '' : 'disabled')}`
+    : `<p role="status">${completed ? '臨時管理者として利用できます' : 'この端末で対応する任命はありません。'}</p>`;
+
+  return page('臨時管理者の追加準備', `<section class="card stack">${detail}
+    <div class="row">${btn('受付に戻る', 'returnFromRolePreparation')}</div></section>`);
+}
+
+// 本人が開始を選んだ場合だけ、この端末の準備完了を見本として再現する。
+function startRolePreparation() {
+  if (S.screen !== 'rolePreparation' || !S.online || !pendingTemporaryAppointment()) return;
+
+  const device = S.devices.find(entry => entry.current);
+  device.role = '臨時管理者';
+  S.role = device.role;
+  S.temporaryAppointment = null;
+  render();
+}
+
 // 既存の連絡画面を、重要度・日時順と個別の既読状態が分かる一覧に差し替える。
 messages = function () {
   const rows = [...S.notices]
@@ -362,7 +406,8 @@ messages = function () {
       `<span><small>${n.important ? '<span class="important-label">重要</span> · ' : ''}${n.date}</small>` +
       `<strong>${esc(n.title)}</strong></span></button>`)
     .join('');
-  return page('スタッフ連絡', `<p>未読 ${unreadCount()}件</p><div class="stack">${rows}</div>` +
+  const action = pendingTemporaryAppointment() ? `<section class="card stack"><h2>対応が必要</h2>${btn('臨時管理者に任命されました', 'openRolePreparation')}</section>` : '';
+  return page('スタッフ連絡', `${action}<p>未読 ${unreadCount()}件</p><div class="stack">${rows}</div>` +
     `<p>${btn('戻る', 'back')}</p>`,
   '左端の印は未読です。重要連絡は内容を確認してから「確認しました」を押します。');
 };
@@ -597,7 +642,7 @@ const baseResult = result;
 camera = function () {
   // 確認ダイアログや通知で再表示しても、表示中の受付結果には入場アニメーションを付け直さない。
   const entering = !document.querySelector('.camera-result');
-  return `${baseCamera().replace('架空QRの判定を選んで試してください', S.cameraWaiting ? '読取り再開を待っています…' : '架空QRの判定を選んで試してください')}<p>${btn('会場席を確認', 'venue')}</p>${S.cameraResult ? `<div class="camera-result ${S.cameraClosing ? 'closing' : entering ? 'entering' : ''}" role="dialog" aria-modal="true" aria-label="受付結果">${baseResult()}</div>` : ''}`;
+  return `${baseCamera().replace('架空QRの判定を選んで試してください', S.cameraWaiting ? '読取り再開を待っています…' : '架空QRの判定を選んで試してください')}<p>${btn('会場席を確認', 'venue')}</p>${S.role === '一般受付担当者' && S.online && !pendingTemporaryAppointment() ? `<p>${btn('任命通知の到着を再現', 'receiveDemoAppointment')}</p>` : ''}${S.cameraResult ? `<div class="camera-result ${S.cameraClosing ? 'closing' : entering ? 'entering' : ''}" role="dialog" aria-modal="true" aria-label="受付結果">${baseResult()}</div>` : ''}`;
 };
 
 // 再描画後の操作抑止と、画像のスクロール位置の復元をまとめる。
@@ -635,6 +680,15 @@ render = function () {
 // 追加シナリオだけ先に受け、既存操作は app.js の処理へ渡す。
 const baseHandle = handle;
 handle = function (action) {
+  if (action === 'receiveDemoAppointment') return receiveDemoAppointment();
+  if (action === 'openRolePreparation') {
+    if (!pendingTemporaryAppointment() || (S.screen === 'camera' && S.cameraResult)) return;
+
+    S.rolePreparationReturn = S.screen === 'camera' || (S.screen === 'messages' && S.history.at(-1) === 'camera') ? 'camera' : 'day';
+    return go('rolePreparation');
+  }
+  if (action === 'returnFromRolePreparation' && S.screen === 'rolePreparation') return go(S.rolePreparationReturn || 'day');
+  if (action === 'startRolePreparation') return startRolePreparation();
   if (['exceptionClose', 'closeDo'].includes(action) && (S.screen !== 'close' || !['管理者', '代理管理者'].includes(S.role))) {
     S.modal = null;
     return toast('公演終了・締めは管理者または代理管理者が行います');

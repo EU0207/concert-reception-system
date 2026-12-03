@@ -36,7 +36,7 @@ export async function createOfflineAuthorizationPort(
       !disposed &&
       !invalidated &&
       human?.uid === expected.role.humanUid &&
-      human.emailVerified === true &&
+      (expected.session.authProvider === 'password' || human.emailVerified === true) &&
       device?.isAnonymous === true &&
       device.uid === expected.deviceAuthUid;
 
@@ -44,7 +44,7 @@ export async function createOfflineAuthorizationPort(
       human: matches
         ? {
             uid: human.uid,
-            emailVerified: true,
+            emailVerified: human.emailVerified,
             // providerDataの「連携済み方式」を今回のログイン方式と誤認せず、最後の確認値を使う。
             provider: expected.session.authProvider,
             authenticatedAt: expected.session.humanAuthTime,

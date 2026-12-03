@@ -35,6 +35,24 @@ export function actionGroup(...actions: HTMLElement[]): HTMLDivElement {
   return group;
 }
 
+/** 発行済みリンクを何度でもコピーできるようにし、結果をボタンの近くに知らせる。 */
+export function issuedLinkCopy(field: HTMLInputElement | HTMLTextAreaElement) {
+  const guidance = el('p', 'muted', '閉じると、このリンクは再表示できません。');
+  const status = el('p', 'muted link-copy-status');
+  status.setAttribute('role', 'status');
+  const copy = button('リンクをコピー', async () => {
+    try {
+      await navigator.clipboard.writeText(field.value);
+      status.textContent = 'コピーしました。';
+    } catch {
+      field.focus();
+      field.select();
+      status.textContent = 'リンクを選択しました。手動でコピーしてください。';
+    }
+  });
+  return { guidance, status, copy };
+}
+
 /** エラー文と該当入力を関連付け、解消時にこの案内だけを外す。 */
 export function formError(title: string) {
   const element = el('div', 'form-error');
