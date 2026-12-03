@@ -5,6 +5,7 @@ import type { Database, QueryConstraint } from 'firebase/database';
 import type { Scope } from '../../domain/seats/types.ts';
 import { checkScope, isId, requireValue } from '../../domain/seats/validation.ts';
 import { createOwnerDeviceToken, ownerDeviceLinkDigest } from '../../domain/authorization/device-registration.ts';
+import { staffInvitationRecipientKey } from '../../domain/authorization/staff-invitation-recipient.ts';
 import { authorizeOnline, RECENT_AUTH_WINDOW } from '../../domain/authorization/policy.ts';
 import { TEMPORARY_PERMISSIONS } from '../../domain/authorization/types.ts';
 import type { AuthorizationSnapshot, HumanIdentity, RoleGrant, TemporaryProfile } from '../../domain/authorization/types.ts';
@@ -51,7 +52,7 @@ interface ManagerContext {
 interface InviteeContext {
   environmentId: string;
   database: Database;
-  verify(): Promise<HumanIdentity>;
+  verify(): Promise<HumanIdentity & { email: string }>;
 }
 
 interface InvitationHead {
@@ -59,6 +60,17 @@ interface InvitationHead {
   revision: number;
   changedAt: number;
   count: number;
+}
+
+interface InvitationRecipient {
+  inviteId: string;
+  expiresAt: number;
+  acceptedUid: string;
+}
+
+/** 同じ公演で、招待発行中と参加済みを判定する宛先索引を指す。 */
+function recipientPath(performance: string, email: string) {
+  return `${performance}/staffInvitationRecipients/${staffInvitationRecipientKey(email)}`;
 }
 
 /** この変更を一覧の版へ結び付ける。版と件数は別端末との並行変更にも対応する。 */
@@ -181,7 +193,7 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
       && serverNow < input.expiresAt && input.expiresAt <= input.endsAt, 'INVALID_INVITATION_PERIOD');
     requireValue(input.endsAt <= snapshot.staffDeadline, 'INVITATION_STAFF_DEADLINE_EXCEEDED');
     requireValue(!previous || (isId(previous.inviteId) && previous.performanceId === context.scope.performanceId
-      && previous.status !== 'accepted'), 'INVALID_INVITATION_REISSUE');
+      && previous.status !== 'accepted' && email === previous.email), 'INVALID_INVITATION_REISSUE');
 
     // 追加端末リンクと同じ乱数長・SHA-256方式を使い、保存先とURLの入口で用途を区別する。
     const { token, digest } = await createOwnerDeviceToken();
@@ -193,6 +205,7 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     };
     const rowPath = `${rows}/${link.inviteId}`;
     const keyPath = `${performance}/staffInvitationKeys/${link.inviteId}`;
+    const recipient = recipientPath(performance, email);
     const oldDigest = previous ? await activeDigest(keyPath) : undefined;
 
     try {
@@ -201,13 +214,21 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
         [rowPath]: { ...link, email, status: 'pending', issuedAt: serverTimestamp(), issuedBy: snapshot.role.humanUid,
           changedAt: serverTimestamp(), acceptedUid: '' },
         [keyPath]: digest,
+        [recipient]: { inviteId: link.inviteId, expiresAt: link.expiresAt, acceptedUid: '' },
         [headPath]: invitationHeadUpdate(link.inviteId, previous ? 0 : 1),
         ...(oldDigest ? { [`staffInvitationLinks/${oldDigest}`]: null } : {}),
       });
     } catch (error) {
       // 応答が不明なときは同じ照合先を確認する。新しい操作として再発行しない。
       const stored = await get(ref(context.database, `${environment}/${keyPath}`));
-      if (stored.val() !== digest) throw error;
+      if (stored.val() !== digest) {
+        // 通常は追加読取りせず、競合した場合だけ対象宛先を1件照会して理由を知らせる。
+        const existing = await readRecipient(email);
+        requireValue(!existing?.acceptedUid, 'STAFF_INVITATION_RECIPIENT_JOINED');
+        requireValue(!existing || existing.inviteId === link.inviteId || existing.expiresAt <= serverNow,
+          'STAFF_INVITATION_RECIPIENT_PENDING');
+        throw error;
+      }
     }
 
     return { token, inviteId: link.inviteId, revision: link.revision };
@@ -220,18 +241,28 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     return digest;
   }
 
+  /** 操作対象の宛先の現在の索引だけを取得する。 */
+  async function readRecipient(email: string): Promise<InvitationRecipient | null> {
+    return (await get(ref(context.database, `${environment}/${recipientPath(performance, email)}`))).val();
+  }
+
   /** 現在の版を取り消す。同時に変更された行はRulesが拒否する。 */
   async function removePending(row: StaffInvitationRow) {
     requireValue(row.performanceId === context.scope.performanceId && isId(row.inviteId)
       && row.status === 'pending', 'INVALID_INVITATION_CANCELLATION');
     const keyPath = `${performance}/staffInvitationKeys/${row.inviteId}`;
     const digest = await activeDigest(keyPath);
-    const current = (await get(ref(context.database, `${environment}/${rows}/${row.inviteId}`))).val() as StaffInvitationRow | null;
+    const [snapshot, recipient] = await Promise.all([
+      get(ref(context.database, `${environment}/${rows}/${row.inviteId}`)),
+      readRecipient(row.email),
+    ]);
+    const current = snapshot.val() as StaffInvitationRow | null;
     requireValue(current?.revision === row.revision, 'INVITATION_NOT_AVAILABLE');
     await update(ref(context.database, environment), {
       [`${rows}/${row.inviteId}`]: null,
       [keyPath]: null,
       [`staffInvitationLinks/${digest}`]: null,
+      ...(recipient?.inviteId === row.inviteId && !recipient.acceptedUid ? { [recipientPath(performance, row.email)]: null } : {}),
       [headPath]: invitationHeadUpdate(row.inviteId, -1),
     });
   }
@@ -297,6 +328,7 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
       [`${performance}/staffInvitations/${link.inviteId}`]: null,
       [`${performance}/staffInvitationKeys/${link.inviteId}`]: null,
       [`staffInvitationLinks/${digest}`]: null,
+      [recipientPath(performance, human.email)]: { inviteId: link.inviteId, expiresAt: 0, acceptedUid: human.uid },
       [`${performance}/staffInvitationHead`]: invitationHeadUpdate(link.inviteId, -1),
       [`${performance}/roles/${human.uid}`]: role,
     };

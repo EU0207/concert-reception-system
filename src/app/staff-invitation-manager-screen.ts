@@ -87,6 +87,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     const form = el('form', 'authentication-form');
     const email = el('input');
     email.type = 'email'; email.required = true; email.maxLength = 254; email.value = previous?.email ?? '';
+    email.readOnly = Boolean(previous);
     const role = el('select');
     for (const [value, label] of [['receptionist', '一般受付担当者'], ['temporary', '臨時管理者']]) {
       const option = el('option', '', label); option.value = value!; role.append(option);
@@ -209,6 +210,10 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
         if (cause instanceof SeatDomainError && cause.code === 'INVITATION_STAFF_DEADLINE_EXCEEDED') {
           error.show('公演のスタッフ利用期限が変更されました。最新の状態を確認し、利用終了を設定し直してください。', [end]);
           end.focus();
+        } else if (cause instanceof SeatDomainError && cause.code === 'STAFF_INVITATION_RECIPIENT_PENDING') {
+          error.show('このメールアドレスには招待を発行済みです。一覧の「リンクを再発行」を使ってください。', [email]);
+        } else if (cause instanceof SeatDomainError && cause.code === 'STAFF_INVITATION_RECIPIENT_JOINED') {
+          error.show('このスタッフはすでにこの公演に参加しています。スタッフ・端末一覧をご確認ください。', [email]);
         } else if (verificationExpired(cause)) {
           verificationError.show(renew
             ? '本人確認の有効時間が過ぎました。「本人確認を更新」を押してください。'

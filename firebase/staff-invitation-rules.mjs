@@ -8,6 +8,7 @@ const performanceRoot = `${environment}.child('performances').child($performance
 const links = 'staffInvitationLinks';
 const rows = 'staffInvitations';
 const keys = 'staffInvitationKeys';
+const recipients = 'staffInvitationRecipients';
 const head = 'staffInvitationHead';
 const staffProfiles = 'staffProfiles';
 const linkFields = ['performanceId', 'inviteId', 'revision', 'role', 'startsAt', 'endsAt', 'expiresAt'];
@@ -36,6 +37,17 @@ const rowAt = (performance, id) => `${performance}.child('${rows}').child(${id})
 
 /** 管理操作時にだけ取得できる、現行リンクの照合キーを指す。 */
 const keyAt = (performance, id) => `${performance}.child('${keys}').child(${id})`;
+
+/** RTDBのキーに使えない文字を一意に符号化する。 */
+function recipientKey(row) {
+  const email = value(row, 'email');
+  return `${email}.toLowerCase().replace('%', '%25').replace('.', '%2E').replace('#', '%23').replace('$', '%24').replace('[', '%5B').replace(']', '%5D').replace('/', '%2F')`;
+}
+
+/** 公演内の宛先索引から、招待行に対応する記録を指す。 */
+function recipientAt(performance, row) {
+  return `${performance}.child('${recipients}').child(${recipientKey(row)})`;
+}
 
 /** 招待先の本人を、Firebase Authenticationが発行した値で検査する。 */
 const invitee = (row) => `auth != null && auth.token.firebase.sign_in_provider === 'password'
@@ -83,9 +95,25 @@ function consume({ before, after, postEnvironment, id, digest }) {
 
 /** 有効な管理端末が操作し、未使用の招待に対する削除をまとめて確定する。 */
 function cancellation(change, manager) {
-  const { before, id } = change;
-  return `(${recentManager(before, manager)} && ${value(rowAt(before, id), 'status')} === 'pending'
+  const { before, after, id } = change;
+  const row = rowAt(before, id);
+  const prior = recipientAt(before, row);
+  const next = recipientAt(after, row);
+  return `(${recentManager(before, manager)} && ${value(row, 'status')} === 'pending'
+    && (${value(prior, 'inviteId')} === ${id} && ${value(prior, 'acceptedUid')} === '' ? !${next}.exists()
+      : (${equal(prior, next, ['inviteId', 'acceptedUid', 'expiresAt'])}))
     && ${consume(change)})`;
+}
+
+/** 同じ宛先への有効な別の招待と、参加済みの記録を上書きさせない。 */
+function reserveRecipient(before, after, row, id) {
+  const prior = recipientAt(before, row);
+  const next = recipientAt(after, row);
+
+  return `(!${prior}.exists() || (${value(prior, 'acceptedUid')} === ''
+    && (${value(prior, 'inviteId')} === ${id} || ${value(prior, 'expiresAt')} <= now)))
+    && ${value(next, 'inviteId')} === ${id} && ${value(next, 'acceptedUid')} === ''
+    && ${value(next, 'expiresAt')} === ${value(row, 'expiresAt')}`;
 }
 
 /** 承認済み管理端末の現在の操作者と招待の入力を照合する。 */
@@ -96,9 +124,11 @@ function issuance(performance, id, row, previous, manager, integer) {
   return `(${recentManager(performance, manager)} && ${value(row, 'inviteId')} === ${id}
     && ${id}.matches(/${inviteIdPattern}/) && ${value(row, 'status')} === 'pending' && ${value(row, 'acceptedUid')} === ''
     && (!${previous}.exists() || ${value(previous, 'status')} === 'pending' || ${value(previous, 'status')} === 'cancelled')
+    && (!${previous}.exists() || ${value(row, 'email')} === ${value(previous, 'email')})
     && ${value(row, 'revision')} === (${previous}.exists() ? ${value(previous, 'revision')} + 1 : 1)
     && ${value(row, 'issuedAt')} === now && ${value(row, 'issuedBy')} === ${value(actorDevice, 'humanUid')}
     && ${row}.child('email').isString() && ${value(row, 'email')}.length <= 254
+    && ${value(row, 'email')} === ${value(row, 'email')}.toLowerCase()
     && ${value(row, 'email')}.matches(/^[^@ ]+@[^@ ]+$/)
     && (${value(row, 'role')} === 'receptionist' || ${value(row, 'role')} === 'temporary')
     && ${integer(value(row, 'startsAt'))} && ${integer(value(row, 'endsAt'), 1)} && ${integer(value(row, 'expiresAt'), 1)}
@@ -117,10 +147,15 @@ function acceptance({ before, after, postEnvironment, id, digest, uid, performan
   const profile = `${after}.child('temporaryPermissionProfiles').child(${uid}).child(${revision} + '')`;
   const staff = `${postEnvironment}.child('${staffProfiles}').child(${uid})`;
   const priorStaff = `${environment}.child('${staffProfiles}').child(${uid})`;
+  const priorRecipient = recipientAt(before, previous);
+  const nextRecipient = recipientAt(after, previous);
 
   return `(${invitee(previous)} && auth.uid === ${uid} && ${open(link, before, digest)}
     && ${value(link, 'inviteId')} === ${id} && ${value(link, 'performanceId')} === ${performanceId}
     && ${consume({ before, after, postEnvironment, id, digest })}
+    && (!${priorRecipient}.exists() || (${value(priorRecipient, 'inviteId')} === ${id} && ${value(priorRecipient, 'acceptedUid')} === ''))
+    && ${value(nextRecipient, 'inviteId')} === ${id} && ${value(nextRecipient, 'acceptedUid')} === ${uid}
+    && ${value(nextRecipient, 'expiresAt')} === 0
     && !${priorRole}.exists() && ${revision} === 1
     && ${value(role, 'environmentId')} === $environmentId && ${value(role, 'performanceId')} === ${performanceId}
     && ${value(role, 'humanUid')} === ${uid} && ${value(role, 'lastOperationId')} === ${id}
@@ -144,12 +179,20 @@ export function invitationPerformanceRules({ manager, integer }) {
   const oldLink = `${environment}.child('${links}').child(${digest})`;
   const priorDigest = `${keyAt(performanceRoot, '$inviteId')}.val()`;
   const issued = `${issuance(performanceRoot, '$inviteId', 'newData', 'data', manager, integer)}
+    && ${reserveRecipient(performanceRoot, post, 'newData', '$inviteId')}
     && !${oldLink}.exists() && ${newLink}.exists() && ${equal('newData', newLink, linkFields)}
     && (!data.exists() || !${postEnvironment}.child('${links}').child(${priorDigest}).exists())
     && ${value('newData', 'performanceId')} === $performanceId`;
   const change = { before: performanceRoot, after: post, postEnvironment, id: '$inviteId', digest: priorDigest,
     uid: 'auth.uid', performanceId: '$performanceId' };
   const remove = `(${cancellation(change, manager)}) || (${acceptance(change)})`;
+  const recipientId = value('newData', 'inviteId');
+  const recipientUid = value('newData', 'acceptedUid');
+  const recipientRow = rowAt(post, recipientId);
+  const oldRecipientRow = rowAt(performanceRoot, recipientId);
+  /** 宛先索引と行の更新を、同じ操作の前後で照合する。 */
+  const recipientChange = (id, uid) => ({ before: performanceRoot, after: post, postEnvironment, id, uid,
+    digest: `${keyAt(performanceRoot, id)}.val()`, performanceId: '$performanceId' });
 
   /** 役割またはプロファイルの書込み後ルートから、同じ受諾の成立を判定する。 */
   function roleAdmission(after) {
@@ -179,6 +222,17 @@ export function invitationPerformanceRules({ manager, integer }) {
           && ${value(`${postEnvironment}.child('${links}').child(newData.val())`, 'inviteId')} === $inviteId
           && ${value(rowAt(post, '$inviteId'), 'revision')} === (data.exists() ? ${value(rowAt(performanceRoot, '$inviteId'), 'revision')} + 1 : 1))`,
       },
+    },
+    recipients: {
+      $emailKey: record(['inviteId', 'expiresAt', 'acceptedUid'], manager,
+        `(${recipientUid} === '' && ${recipientRow}.exists() && $emailKey === ${recipientKey(recipientRow)}
+          && ${issuance(performanceRoot, recipientId, recipientRow, oldRecipientRow, manager, integer)}
+          && ${reserveRecipient(performanceRoot, post, recipientRow, recipientId)})
+        || (${recipientUid} !== '' && ${oldRecipientRow}.exists() && $emailKey === ${recipientKey(oldRecipientRow)}
+          && ${acceptance(recipientChange(recipientId, recipientUid))})`,
+        `${value('data', 'acceptedUid')} === ''
+          && $emailKey === ${recipientKey(rowAt(performanceRoot, value('data', 'inviteId')))}
+          && ${cancellation(recipientChange(value('data', 'inviteId'), 'auth.uid'), manager)}`),
     },
     roleWrite: roleAdmission(post),
     profileWrite: `!data.exists() && ${value('newData', 'roleVersion')} + '' === $roleVersion

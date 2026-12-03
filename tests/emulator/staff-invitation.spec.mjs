@@ -369,6 +369,12 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     expect(await page.evaluate(() => window.linkCopyCount)).toBe(2);
     await link.getByRole('button', { name: '閉じる' }).click();
     await expect(page.getByText('発行済み', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
+    await form.getByLabel('招待先メールアドレス').fill(recipient.email.toUpperCase());
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    await expect(form.getByText(/このメールアドレスには招待を発行済みです/)).toBeVisible();
+    expect(Object.keys((await readPerformance(fixture)).staffInvitations)).toHaveLength(1);
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'リンクを再発行', exact: true }).click();
     await page.getByRole('dialog', { name: '招待リンクを再発行' }).getByRole('button', { name: 'リンクを再発行', exact: true }).click();
     const newUrl = await link.getByLabel('招待URL').inputValue();
@@ -388,6 +394,12 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
 
     await page.getByRole('button', { name: '最新の状態を確認' }).click();
     await expect(page.getByText('0件を表示しています。')).toBeVisible();
+    await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
+    await form.getByLabel('招待先メールアドレス').fill(recipient.email);
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    await expect(form.getByText(/このスタッフはすでにこの公演に参加しています/)).toBeVisible();
+    expect((await readPerformance(fixture)).staffInvitations).toBeUndefined();
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '端末管理' }).click();
     const pending = await readPerformance(fixture);
     const pendingUid = Object.values(pending.devices).find(device => device.humanUid === recipient.uid).deviceUid;

@@ -161,7 +161,9 @@ export async function createFirebaseInvitationAcceptance(
       await getToken(appCheckFor(principals.humanApp, key));
     }
 
-    return human;
+    const account = principals.humanAuth.currentUser;
+    requireValue(account?.uid === human.uid && account.email, 'INVITATION_PASSWORD_IDENTITY_REQUIRED');
+    return { ...human, email: account.email };
   }
 
   const port = options.emulatorDatabasePort;
