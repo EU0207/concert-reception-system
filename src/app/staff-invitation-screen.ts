@@ -13,6 +13,7 @@ export type StaffInvitationState =
 
 export interface StaffInvitationUiPort {
   authentication: AuthenticationUiPort;
+  currentEmail(uid: string): string | null;
   register(token: string, email: string, password: string, displayName: string): Promise<void>;
   inspect(token: string): Promise<StaffInvitationState>;
   accept(token: string, link: StaffInvitationLink, displayName?: string): Promise<StaffInvitationReceipt>;
@@ -158,6 +159,7 @@ export function createStaffInvitationScreen(
 
   const authentication = createAuthenticationScreen(port.authentication, false, {
     ...('token' in entry ? { register: (email: string, password: string, name: string) => port.register(entry.token, email, password, name) } : {}),
+    currentEmail: port.currentEmail,
     onIdentity: identityChanged,
   });
   root.append(el('h1', '', 'token' in entry ? '公演スタッフの招待' : '公演スタッフの端末承認'), authentication.element, panel);

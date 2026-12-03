@@ -243,6 +243,8 @@ test('INV330-S02 確認メールなしで初回登録から受諾・端末承認
     await incoming.getByLabel('パスワード', { exact: true }).fill(wrong.password);
     await incoming.getByRole('button', { name: 'メールでログイン' }).click();
     await expect(incoming.getByText(/管理者に連絡し、招待先と最新の招待リンク/)).toBeVisible();
+    await expect(incoming.getByText(`ログイン中のメールアドレス：${wrong.email}`, { exact: true })).toBeVisible();
+    await expect(incoming.getByText(/招待されたメールアドレスでログインし直してください/)).toBeVisible();
     expect(registrationChecks).toHaveLength(1);
     await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加しました' })).toHaveCount(0);
     expect((await readPerformance(fixture)).roles[wrong.uid]).toBeUndefined();

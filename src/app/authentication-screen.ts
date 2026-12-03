@@ -19,6 +19,7 @@ export interface AuthenticationUiPort {
 /** 招待画面が既存のメール認証に初回登録を加え、本人確認を受け取る契約。 */
 interface InvitationAuthentication {
   register?(email: string, password: string, displayName: string): Promise<void>;
+  currentEmail(uid: string): string | null;
   onIdentity(identity: HumanIdentity | null): void;
 }
 
@@ -219,6 +220,8 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
       const needsVerification = !identity.emailVerified && (!invitation || identity.provider !== 'password');
       root.append(el('p', 'pill', needsVerification ? 'メール確認が必要です'
         : preview ? '見本：本人認証後の表示' : invitation ? 'ログイン済み' : '本人認証済み'));
+      const signedInEmail = identity.provider === 'password' ? invitation?.currentEmail(identity.uid) : null;
+      if (signedInEmail) root.append(el('p', 'muted', `ログイン中のメールアドレス：${signedInEmail}`));
       if (needsVerification) {
         root.append(el('p', '', '確認メールのリンクを開いた後、「確認状況を更新」を押してください。'));
         actions.append(button('確認メールを再送', () => {

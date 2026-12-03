@@ -24,6 +24,12 @@ export function createStaffInvitationUiPort(
   return {
     authentication: createAuthenticationUiPort(principals),
 
+    /** 招待画面で照合の手掛かりを表示するため、現在の本人のアドレスを返す。 */
+    currentEmail(uid) {
+      const user = principals.humanAuth.currentUser;
+      return user?.uid === uid ? user.email : null;
+    },
+
     /** 現在有効な招待を確認してからFirebase Authアカウントを作成する。 */
     async register(token, email, password, displayName) {
       await principals.humanAuth.authStateReady();

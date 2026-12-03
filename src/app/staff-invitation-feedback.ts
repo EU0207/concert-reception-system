@@ -13,6 +13,6 @@ export function invitationFeedback(cause: unknown, checkRecipient = false): stri
     && message !== 'INVITATION_NOT_AVAILABLE' && !/^permission[ _-]denied[.!]?$/i.test(message)) return undefined;
 
   return checkRecipient
-    ? 'この招待リンクは利用できません。期限切れ、取消し、使用済み、または招待先と異なるアカウントでログインしている可能性があります。解決しない場合は、管理者に連絡し、招待先と最新の招待リンクをご確認ください。'
+    ? 'この招待リンクは利用できません。期限切れ、取消し、使用済み、またはログイン中のメールアドレスが招待先と異なる可能性があります。別のアカウントでログインしている場合は、招待されたメールアドレスでログインし直してください。解決しない場合は、管理者に連絡し、招待先と最新の招待リンクをご確認ください。'
     : unavailable;
 }
