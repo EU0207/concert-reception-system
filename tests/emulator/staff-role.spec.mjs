@@ -1,6 +1,8 @@
 // 通常SDKと製品Rulesで、任命・解除の一体確定、保存失敗と再起動回収を確認する。
 
 import { test, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { TEMPORARY_PERMISSIONS } from '../../src/domain/authorization/types.ts';
 import { setup } from './management-fixture.mjs';
 
 /** 架空の公演を、エミュレーター管理経路だけで検査する。 */
@@ -68,6 +70,79 @@ async function closeResult(page) {
   await expect.poll(async () => page.evaluate(() => document.querySelector('dialog[open]') ? 'completed' : window.roleFailure ?? 'waiting')).toBe('completed');
   await page.getByRole('dialog', { name: '結果を確認しました', exact: true }).getByRole('button', { name: '閉じる', exact: true }).click();
 }
+
+/** RTDBの一覧と対象設定を読むWebSocket要求・応答の本文だけを数える。 */
+function watchInventoryReads(page) {
+  const reads = [];
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).port !== '9100') return;
+    const pending = new Map();
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.startsWith('{')) return;
+      const { d: message } = JSON.parse(payload);
+      const path = message?.b?.p;
+      if (message?.a !== 'g' || typeof path !== 'string') return;
+      if (path.endsWith('/roles')) pending.set(message.r, 'roles');
+      if (path.includes('/temporaryPermissionProfiles/')) pending.set(message.r, 'profile');
+    });
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.startsWith('{')) return;
+      const { d: message } = JSON.parse(payload);
+      if (!pending.has(message?.r)) return;
+      if (message.b?.s === 'ok') {
+        reads.push({ kind: pending.get(message.r), bytes: Buffer.byteLength(JSON.stringify(message.b.d)) });
+      }
+      pending.delete(message.r);
+    });
+  });
+  return reads;
+}
+
+test('ROLE329-S01 役割変更一覧は臨時管理者の人数に関係なく設定を取得しない', async ({ page, browser }) => {
+  const reads = watchInventoryReads(page);
+  const fixture = await setup(page, browser);
+  const now = Date.now(), measurements = [];
+
+  try {
+    for (const count of [1, 10]) {
+      const updates = {};
+      const current = await data(fixture);
+      const staffUid = current.devices[fixture.staffDevice].humanUid;
+      const uids = [staffUid, ...Array.from({ length: count - 1 }, () => randomUUID())];
+      for (const humanUid of uids) {
+        updates[`roles/${humanUid}`] = { ...fixture.scope, humanUid, role: 'temporary', revision: 1,
+          active: true, startsAt: now - 10_000, endsAt: now + 300_000 };
+        updates[`temporaryPermissionProfiles/${humanUid}/1`] = { schemaVersion: 1, humanUid, roleVersion: 1,
+          status: 'active', validFrom: now - 10_000, validUntil: now + 300_000,
+          permissions: Object.fromEntries(TEMPORARY_PERMISSIONS.map(key => [key, true])) };
+      }
+      const seeded = await fetch(fixture.root, { method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer owner' }, body: JSON.stringify(updates) });
+      expect(seeded.ok).toBe(true);
+
+      const baseline = reads.length;
+      await page.evaluate(() => window.managementPort.roles.listTemporaryPermissions());
+      const previous = reads.slice(baseline);
+      expect(previous.filter(read => read.kind === 'profile')).toHaveLength(count);
+      expect(previous.filter(read => read.kind === 'roles')).toHaveLength(1);
+
+      for (const visit of ['first', 'repeat']) {
+        const start = reads.length;
+        const targets = await page.evaluate(async () => (await window.managementPort.roles.listStaffRoles()).targets);
+        expect(targets).toHaveLength(count);
+        expect(targets.every(target => !('profile' in target))).toBe(true);
+        const current = reads.slice(start);
+        expect(current.map(read => read.kind)).toEqual(['roles']);
+        measurements.push({ count, visit, previousReads: previous.length,
+          previousBytes: previous.reduce((sum, read) => sum + read.bytes, 0),
+          currentReads: current.length, currentBytes: current[0].bytes });
+      }
+    }
+    console.log('ROLE329-S01 SDK本文計測', JSON.stringify(measurements));
+  } finally {
+    await fixture.other.close();
+  }
+});
 
 test('ROLE315-S01 任命・解除を一体確定し、保存失敗時は送信せず、対象の準備版は保持する', async ({ page, browser }) => {
   const f = await setup(page, browser);

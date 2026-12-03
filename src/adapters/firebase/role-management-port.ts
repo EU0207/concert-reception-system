@@ -358,8 +358,8 @@ export function createRoleManagementPort(context: Context) {
     authorizeOnline(current.snapshot, 'manageRoles', current.serverNow);
     const roles = await read(context.deviceDatabase, 'roles') as Record<string, RoleGrant> | null;
     requireValue(roles, 'ROLE_INVENTORY_REQUIRED');
-    const targets = await Promise.all(Object.values(roles).filter(role => role.role === 'temporary' || role.role === 'receptionist')
-      .map(async role => ({ role, profile: await previousProfile(role) })));
+    const targets = Object.values(roles).filter(role => role.role === 'temporary' || role.role === 'receptionist')
+      .map(role => ({ role }));
     return { ...current, targets };
   }
 
