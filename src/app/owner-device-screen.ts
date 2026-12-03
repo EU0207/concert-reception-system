@@ -1,6 +1,6 @@
 // 管理者の追加端末リンクを発行・確認し、本人の新端末の承認へ接続する。
 
-import { actionGroup, button, el, formError, showDialog } from './dom.ts';
+import { actionGroup, button, el, formError, issuedLinkCopy, showDialog } from './dom.ts';
 import { ownerDeviceUrl, parseOwnerDeviceUrl } from './owner-device-url.ts';
 import type { OwnerDeviceIssue, OwnerDeviceUiPort, OwnerDeviceView } from './owner-device-types.ts';
 
@@ -80,13 +80,9 @@ export function createOwnerDeviceScreen(port: OwnerDeviceUiPort, preview = false
       const body = el('div'), input = el('textarea', 'owner-device-link');
       input.readOnly = true; input.setAttribute('aria-label', '追加端末リンク');
       input.value = ownerDeviceUrl(location.href, basis, issued.token);
+      const { guidance, status, copy } = issuedLinkCopy(input);
       body.append(el('p', '', '新しい端末で、このリンクを開いてください。'),
-        el('p', 'muted', '閉じると、このURLは再表示できません。'),
-        el('p', 'muted', '有効期限：' + new Date(issued.link.expiresAt).toLocaleString()), input);
-      const copy = button('リンクをコピー', () => {
-        void navigator.clipboard.writeText(input.value).then(() => { copy.textContent = 'コピーしました'; },
-          () => { input.focus(); input.select(); copy.textContent = 'リンクを選択しました'; });
-      });
+        guidance, el('p', 'muted', '有効期限：' + new Date(issued.link.expiresAt).toLocaleString()), input, status);
       dialog = showDialog('追加端末リンク', body, [copy]);
       dialog.addEventListener('close', () => { input.value = ''; clearTimeout(timeout); }, { once: true });
       timeout = setTimeout(() => { closeShare(); notice = 'リンクの有効期限を過ぎました。'; render(); },

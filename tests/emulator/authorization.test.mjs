@@ -9,6 +9,7 @@ import { createAuthorizationAudit } from '../../src/domain/authorization/role-ma
 import { changeTemporaryPermissions } from '../../src/domain/authorization/role-management.ts';
 import { cancelAuthorizationChange } from '../../src/domain/authorization/role-management.ts';
 import { createOwnerDeviceToken } from '../../src/domain/authorization/device-registration.ts';
+import { staffInvitationRecipientKey } from '../../src/domain/authorization/staff-invitation-recipient.ts';
 import { createPerformanceCalendar } from '../../src/domain/authorization/performance-calendar.ts';
 import { createLayout, createSection } from '../../src/domain/seats/layout.ts';
 import { planSharedDraft } from '../../src/domain/seats/shared-draft.ts';
@@ -246,10 +247,11 @@ test('IMG244-R03 1MBの5画像を6つの独立した受付資格で取得し、�
 });
 
 /** ローカルdemoへ直接要求し、検証ツールの500応答を認可の拒否と混同しない。 */
-async function request(path, method = 'GET', body, token = 'owner') {
+async function request(path, method = 'GET', body, token = 'owner', query = {}) {
   const url = new URL(`http://127.0.0.1:9100/${path}.json`);
   url.searchParams.set('ns', namespace);
   if (token && token !== 'owner') url.searchParams.set('auth', token);
+  for (const [key, param] of Object.entries(query)) url.searchParams.set(key, JSON.stringify(param));
   const response = await fetch(url, {
     method,
     headers: {
@@ -325,6 +327,7 @@ async function auth(provider = 'password', verified = true) {
     uid: result.localId,
     token: result.idToken,
     authTime: claims.auth_time * 1000,
+    email,
   };
 }
 
@@ -385,6 +388,210 @@ async function fixture(
   };
   return { human, device, grant, registration, session };
 }
+
+/** 現在の管理端末から発行する招待の一覧行・非公開照合先を組み立てる。 */
+function inviteWrites(manager, email, role = 'receptionist', previous = null, targetPerformanceId = performanceId) {
+  const digest = createHash('sha256').update(randomUUID()).digest('hex');
+  const now = Date.now();
+  const link = {
+    performanceId: targetPerformanceId, inviteId: previous?.link.inviteId ?? randomUUID(),
+    revision: (previous?.link.revision ?? 0) + 1, role,
+    startsAt: now - 1000, endsAt: now + 3600000, expiresAt: now + 1800000,
+  };
+  const row = { ...link, email, status: 'pending', issuedAt: { '.sv': 'timestamp' }, issuedBy: manager.human.uid,
+    changedAt: { '.sv': 'timestamp' }, acceptedUid: '' };
+  const perf = `performances/${targetPerformanceId}`;
+  return { digest, link, row, writes: {
+    [`staffInvitationLinks/${digest}`]: link,
+    [`${perf}/staffInvitations/${link.inviteId}`]: row,
+    [`${perf}/staffInvitationKeys/${link.inviteId}`]: digest,
+    [`${perf}/staffInvitationRecipients/${staffInvitationRecipientKey(email)}`]: {
+      inviteId: link.inviteId, expiresAt: link.expiresAt, acceptedUid: '',
+    },
+    [`${perf}/staffInvitationHead`]: invitationHead(link.inviteId, previous ? 0 : 1),
+    ...(previous ? { [`staffInvitationLinks/${previous.digest}`]: null } : {}),
+  } };
+}
+
+/** 一覧の版を更新するRTDBのサーバー値を組み立てる。 */
+function invitationHead(inviteId, countChange) {
+  return { inviteId, revision: { '.sv': { increment: 1 } }, changedAt: { '.sv': 'timestamp' },
+    count: { '.sv': { increment: countChange } } };
+}
+
+/** 一覧と現在のリンク参照を一括で削除する書込みを作る。 */
+function inviteRemoval(invite) {
+  const perf = `performances/${performanceId}`, { inviteId } = invite.link;
+  return {
+    [`staffInvitationLinks/${invite.digest}`]: null,
+    [`${perf}/staffInvitationKeys/${inviteId}`]: null,
+    [`${perf}/staffInvitations/${inviteId}`]: null,
+    [`${perf}/staffInvitationRecipients/${staffInvitationRecipientKey(invite.row.email)}`]: null,
+    [`${perf}/staffInvitationHead`]: invitationHead(inviteId, -1),
+  };
+}
+
+/** 公演の招待を現在の本人が受諾する入力と、任命時の初期設定を組み立てる。 */
+function inviteAcceptance(invite, human) {
+  const perf = `performances/${performanceId}`, { inviteId, role, startsAt, endsAt } = invite.link;
+  const writes = {
+    ...inviteRemoval(invite),
+    [`${perf}/staffInvitationRecipients/${staffInvitationRecipientKey(invite.row.email)}`]: {
+      inviteId, expiresAt: 0, acceptedUid: human.uid,
+    },
+    [`staffProfiles/${human.uid}`]: { displayName: '確認用スタッフ', firstPerformanceId: performanceId, firstInvitationId: inviteId },
+    [`${perf}/roles/${human.uid}`]: { ...scope, humanUid: human.uid, displayName: '確認用スタッフ', role, active: true,
+      revision: 1, startsAt, endsAt, lastOperationId: inviteId },
+  };
+  if (role === 'temporary') {
+    writes[`${perf}/temporaryPermissionProfiles/${human.uid}/1`] = {
+      schemaVersion: 1, humanUid: human.uid, roleVersion: 1, status: 'active',
+      validFrom: startsAt, validUntil: endsAt,
+      permissions: Object.fromEntries(TEMPORARY_PERMISSIONS.map((permission) => [permission, true])),
+    };
+  }
+  return writes;
+}
+
+test('INV330-R01 管理者が発行し、本人だけが招待を読み、再発行後に古いリンクを拒否する', async () => {
+  const manager = await fixture(), stranger = await auth(), human = await auth(), unverified = await auth('password', false);
+  const ordinary = await fixture('receptionist');
+  const env = `environments/${environmentId}`;
+  for (const actor of [manager, ordinary]) {
+    assert.equal((await request(`${root}/sessions/${actor.device.uid}`, 'PUT', actor.session, actor.human.token)).status, 200);
+  }
+  const invitation = inviteWrites(manager, human.email);
+  const linkPath = `${env}/staffInvitationLinks/${invitation.digest}`;
+  assert.equal((await request(env, 'PATCH', invitation.writes, ordinary.device.token)).status, 401);
+  const sessionPath = `${root}/sessions/${manager.device.uid}/humanAuthTime`;
+  assert.equal((await request(sessionPath, 'PUT', Date.now() - 901000)).status, 200);
+  assert.equal((await request(env, 'PATCH', invitation.writes, manager.device.token)).status, 401);
+  assert.equal((await request(sessionPath, 'PUT', manager.session.humanAuthTime)).status, 200);
+  assert.equal((await request(linkPath, 'PUT', invitation.link, manager.device.token)).status, 401);
+  assert.equal((await request(env, 'PATCH', invitation.writes, manager.device.token)).status, 200);
+  assert.equal((await request(env, 'PATCH', inviteWrites(manager, human.email).writes, manager.device.token)).status, 401);
+  const unverifiedInvitation = inviteWrites(manager, unverified.email);
+  assert.equal((await request(env, 'PATCH', unverifiedInvitation.writes, manager.device.token)).status, 200);
+  assert.equal((await request(`${env}/staffInvitationLinks/${unverifiedInvitation.digest}`, 'GET', undefined, unverified.token)).status, 200);
+  for (const token of [null, stranger.token, unverified.token]) {
+    assert.equal((await request(linkPath, 'GET', undefined, token)).status, 401);
+  }
+  assert.deepEqual((await request(linkPath, 'GET', undefined, human.token)).body, invitation.link);
+  assert.equal((await request(`${env}/staffInvitationLinks`, 'GET', undefined, human.token)).status, 401);
+  const replacement = inviteWrites(manager, human.email, 'receptionist', invitation);
+  assert.equal((await request(env, 'PATCH', replacement.writes, manager.device.token)).status, 200);
+  assert.equal((await request(linkPath, 'GET', undefined, human.token)).status, 401);
+  assert.equal((await request(`${env}/staffInvitationLinks/${replacement.digest}`, 'GET', undefined, human.token)).status, 200);
+  const row = `${root}/staffInvitations/${replacement.link.inviteId}`;
+  assert.equal((await request(row, 'PATCH', { status: 'cancelled' }, manager.device.token)).status, 401);
+  const perf = `performances/${performanceId}`;
+  assert.equal((await request(row, 'DELETE', undefined, manager.device.token)).status, 401);
+  assert.equal((await request(linkPath)).body, null);
+  assert.equal((await request(env, 'PATCH', inviteRemoval(replacement), manager.device.token)).status, 200);
+  assert.equal((await request(row)).body, null);
+  assert.equal((await request(`${env}/${perf}/staffInvitationKeys/${replacement.link.inviteId}`)).body, null);
+  assert.equal((await request(`${env}/staffInvitationLinks/${replacement.digest}`, 'GET', undefined, human.token)).status, 401);
+
+  // 時計の待機に依存せず、発行時点では有効だった招待が今は期限切れの状態を作る。
+  const expired = inviteWrites(manager, human.email);
+  const past = Date.now() - 10_000;
+  const expiredLink = { ...expired.link, startsAt: past - 2000, expiresAt: past };
+  const expiredRow = { ...expired.row, ...expiredLink, issuedAt: past - 1000, changedAt: past - 1000 };
+  assert.equal((await request(env, 'PATCH', {
+    ...expired.writes,
+    [`staffInvitationLinks/${expired.digest}`]: expiredLink,
+    [`${perf}/staffInvitations/${expired.link.inviteId}`]: expiredRow,
+    [`${perf}/staffInvitationRecipients/${staffInvitationRecipientKey(human.email)}`]: {
+      inviteId: expired.link.inviteId, expiresAt: past, acceptedUid: '',
+    },
+  })).status, 200);
+  assert.equal((await request(`${env}/staffInvitationLinks/${expired.digest}`, 'GET', undefined, human.token)).status, 401);
+  assert.equal((await request(env, 'PATCH', inviteAcceptance({ ...expired, link: expiredLink }, human), human.token)).status, 401);
+  const next = inviteWrites(manager, human.email);
+  const competing = inviteWrites(manager, human.email);
+  const parallelIssue = await Promise.all([next, competing].map(invite =>
+    request(env, 'PATCH', invite.writes, manager.device.token)));
+  assert.deepEqual(parallelIssue.map(({ status }) => status).sort(), [200, 401]);
+  const cleanup = inviteRemoval(expired);
+  delete cleanup[`${perf}/staffInvitationRecipients/${staffInvitationRecipientKey(human.email)}`];
+  assert.equal((await request(env, 'PATCH', cleanup, manager.device.token)).status, 200);
+  assert.equal((await request(env, 'PATCH', inviteWrites(manager, human.email).writes, manager.device.token)).status, 401);
+});
+
+test('INV330-R03 管理一覧を30件までに制限し、31件目はカーソルの次へ送る', async () => {
+  const manager = await fixture();
+  const env = `environments/${environmentId}`;
+  const inventory = `${root}/staffInvitations`;
+  assert.equal((await request(inventory, 'DELETE')).status, 200);
+  assert.equal((await request(`${root}/staffInvitationHead`, 'DELETE')).status, 200);
+  assert.equal((await request(`${root}/staffInvitationRecipients`, 'DELETE')).status, 200);
+  assert.equal((await request(`${root}/sessions/${manager.device.uid}`, 'PUT', manager.session, manager.human.token)).status, 200);
+  const results = await Promise.all(Array.from({ length: 31 }, (_, index) =>
+    request(env, 'PATCH', inviteWrites(manager, `staff-${index}@example.invalid`).writes, manager.device.token)));
+  assert.ok(results.every((result) => result.status === 200));
+
+  const page = { orderBy: '$key', limitToFirst: 30 };
+  const first = await request(inventory, 'GET', undefined, manager.device.token, page);
+  assert.equal(first.status, 200);
+  const ids = Object.keys(first.body).sort();
+  assert.equal(ids.length, 30);
+  assert.ok(Object.values(first.body).every((row) => !('digest' in row)));
+  const rest = await request(inventory, 'GET', undefined, manager.device.token, { ...page, startAfter: ids.at(-1) });
+  assert.equal(rest.status, 200);
+  assert.equal(Object.keys(rest.body).length, 1);
+  assert.equal((await request(inventory, 'GET', undefined, manager.device.token)).status, 401);
+  assert.equal((await request(inventory, 'GET', undefined, manager.device.token, { ...page, limitToFirst: 31 })).status, 401);
+});
+
+test('INV330-R02 受諾と役割・臨時設定を一括確定し、再試行は本人の結果だけを照会できる', async () => {
+  const manager = await fixture('deputy'), human = await auth('password', false), other = await auth();
+  const env = `environments/${environmentId}`;
+  assert.equal((await request(`${root}/sessions/${manager.device.uid}`, 'PUT', manager.session, manager.human.token)).status, 200);
+  for (const role of ['receptionist', 'temporary']) {
+    const recipient = role === 'receptionist' ? human : await auth();
+    const invitation = inviteWrites(manager, recipient.email, role);
+    const rowPath = `${root}/staffInvitations/${invitation.link.inviteId}`;
+    const staffPath = `${env}/staffProfiles/${recipient.uid}`;
+    assert.equal((await request(env, 'PATCH', invitation.writes, manager.device.token)).status, 200);
+    const writes = inviteAcceptance(invitation, recipient);
+    const rolePath = `performances/${performanceId}/roles/${recipient.uid}`;
+    assert.equal((await request(`${env}/${rolePath}`, 'PUT', writes[rolePath], recipient.token)).status, 401);
+    const incomplete = { ...writes };
+    delete incomplete[rolePath];
+    assert.equal((await request(env, 'PATCH', incomplete, recipient.token)).status, 401);
+    if (role === 'temporary') {
+      const noProfile = { ...writes };
+      delete noProfile[`performances/${performanceId}/temporaryPermissionProfiles/${recipient.uid}/1`];
+      assert.equal((await request(env, 'PATCH', noProfile, recipient.token)).status, 401);
+    }
+    assert.equal((await request(env, 'PATCH', writes, other.token)).status, 401);
+    const parallel = await Promise.all([request(env, 'PATCH', writes, recipient.token), request(env, 'PATCH', writes, recipient.token)]);
+    assert.deepEqual(parallel.map(({ status }) => status).sort(), [200, 401]);
+    assert.equal((await request(`${env}/${rolePath}`, 'GET', undefined, recipient.token)).body.revision, 1);
+    assert.deepEqual((await request(staffPath, 'GET', undefined, recipient.token)).body,
+      { displayName: '確認用スタッフ', firstPerformanceId: performanceId, firstInvitationId: invitation.link.inviteId });
+    assert.equal((await request(staffPath, 'GET', undefined, other.token)).status, 401);
+    assert.equal((await request(rowPath, 'GET', undefined, manager.device.token)).body, null);
+    assert.equal((await request(`${env}/staffInvitationLinks/${invitation.digest}`)).body, null);
+    assert.equal((await request(`${root}/control`, 'GET', undefined, recipient.token)).status, 401);
+    const duplicate = inviteWrites(manager, recipient.email);
+    assert.equal((await request(env, 'PATCH', duplicate.writes, manager.device.token)).status, 401);
+    assert.equal((await request(env, 'PATCH', inviteAcceptance(duplicate, recipient), recipient.token)).status, 401);
+  }
+
+  const otherPerformanceId = randomUUID();
+  const otherScope = { environmentId, performanceId: otherPerformanceId };
+  const otherRoot = `${env}/performances/${otherPerformanceId}`;
+  assert.equal((await request(otherRoot, 'PATCH', {
+    [`roles/${manager.human.uid}`]: { ...manager.grant, ...otherScope },
+    [`devices/${manager.device.uid}`]: { ...manager.registration, ...otherScope },
+    control: { ...otherScope, state: 'preparing', staffDeadline: Date.now() + 7_200_000 },
+  })).status, 200);
+  assert.equal((await request(`${otherRoot}/sessions/${manager.device.uid}`, 'PUT',
+    { ...manager.session, ...otherScope }, manager.human.token)).status, 200);
+  const otherInvitation = inviteWrites(manager, human.email, 'receptionist', null, otherPerformanceId);
+  assert.equal((await request(env, 'PATCH', otherInvitation.writes, manager.device.token)).status, 200);
+});
 
 test('AUTH110-R01 本人だけが証跡を作り、結合された端末で状態を取得する', async () => {
   const f = await fixture();

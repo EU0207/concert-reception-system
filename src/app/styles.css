@@ -52,6 +52,12 @@ button:disabled {
   outline-offset: 4px;
 }
 
+/* 入力欄のフォーカスは境界の内側に収め、隣のラベルや案内を覆わない。 */
+:where(input:not([type='button'], [type='submit'], [type='reset'], [type='image'], [type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color']), select, textarea):focus-visible {
+  outline: 2px solid #5e6b68;
+  outline-offset: -2px;
+}
+
 h1,
 h2,
 p {
@@ -366,6 +372,15 @@ p {
 }
 
 /* 公演準備の情報枠と機能ボタン。 */
+.stack:where(:not([hidden])) {
+  display: grid;
+  gap: 16px;
+}
+
+.stack > button {
+  justify-self: start;
+}
+
 .panel {
   background: #fff;
   border: 1px solid #dce2d8;
@@ -705,14 +720,6 @@ p {
   }
 }
 
-/* 入力欄と選択欄の内側にフォーカスを表示し、ラベルへの重なりを避ける。 */
-.seat-input input:focus-visible,
-.seat-input select:focus-visible,
-.seat-field select:focus-visible {
-  outline: 2px solid #5e6b68;
-  outline-offset: -2px;
-}
-
 /* 通常ボタンとダイアログなどの共通部品。 */
 .button {
   border: 1px solid #24594c;
@@ -908,7 +915,6 @@ p {
 .venue-image-manage .seat-field { flex: 1 1 140px; }
 .button.venue-image-remove { color: #973c35; }
 .venue-images select { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #c4d2cd; border-radius: 8px; background: #fff; font: inherit; }
-.venue-images select:focus-visible { outline: 2px solid #98aba4; outline-offset: -2px; box-shadow: none; }
 .photo-preview { width: 100%; max-height: 42vh; overflow: auto; background: #f2eddf; border: 1px solid #d9d4c8; border-radius: 8px; margin: 12px 0; }
 .photo-preview img { display: block; max-width: 100%; height: auto; margin: auto; }
 .photo-preview-actual img { max-width: none; margin: 0; }
@@ -944,8 +950,10 @@ p {
   gap: 16px;
   margin-top: 24px;
 }
-.authentication-screen .seat-field { display: grid; gap: 8px; font-weight: 700; font-size: .9rem; }
-.authentication-screen input {
+.authentication-form .seat-field,
+.staff-invitation-link { display: grid; gap: 8px; font-weight: 700; font-size: .9rem; }
+.authentication-form :is(input, select),
+.staff-invitation-link input {
   width: 100%;
   min-width: 0;
   min-height: 44px;
@@ -956,7 +964,45 @@ p {
   color: #173b39;
   font-weight: 400;
 }
-.authentication-screen input:focus-visible { outline: 2px solid #5e6b68; outline-offset: -2px; }
+/* 単一選択のドロップダウンをテキスト入力欄と見分けられるようにする。 */
+select:not([multiple], [size]):enabled {
+  background-color: #f0f6f3;
+  cursor: pointer;
+}
+
+/* 選択肢の一覧を独立した枠で表示し、下の入力欄と見分けられるようにする。 */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  select:not([multiple], [size]),
+  select:not([multiple], [size])::picker(select) {
+    appearance: base-select;
+  }
+
+  select:not([multiple], [size]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  select:not([multiple], [size])::picker(select) {
+    margin-block: 6px;
+    padding: 4px;
+    border: 1px solid #698579;
+    border-radius: 8px;
+    background: #fff;
+    color: #173b39;
+    box-shadow: 0 5px 14px rgb(23 59 57 / 20%);
+  }
+
+  select:not([multiple], [size]) option {
+    padding: 8px 10px;
+    border-radius: 4px;
+  }
+
+  select:not([multiple], [size]) option:checked {
+    background-color: #e5f1eb;
+    font-weight: 700;
+  }
+}
 .authentication-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
 .authentication-screen .button { min-height: 44px; white-space: normal; }
 .authentication-screen .field-error { color: #a12622; }
@@ -966,6 +1012,11 @@ p {
 /* 端末台帳はモックと同じカード配置で、状態・準備と未取得の件数を区別する。 */
 .device-cards { display: grid; gap: 16px; margin-top: 20px; }
 .device-card { overflow-wrap: anywhere; }
+.device-card-current { border-color: #3a7665; box-shadow: inset 4px 0 #3a7665; }
+.device-card-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.device-card-heading h3 { min-width: 0; margin: 0; }
+.device-current-badge { padding: 2px 9px; border-radius: 999px; background: #dcefe7; color: #215647; font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.device-card-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 6px 0 0; color: #53615f; font-size: .9rem; }
 .device-error { color: #a12622; }
 
 /* 管理者停止の最終確認だけに警告色を使い、通常確認と区別する。 */
@@ -1023,7 +1074,6 @@ p {
 .permission-period { display: grid; gap: 12px; margin-top: 16px; }
 .permission-period .seat-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .permission-period input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #c8d5cd; border-radius: 8px; font: inherit; }
-.permission-period input:focus-visible { outline: 2px solid #98aba4; outline-offset: -2px; }
 .permission-row { margin: 8px 0; }
 .permission-mark { display: inline-block; font-size: 1.3rem; font-weight: 700; vertical-align: middle; line-height: 1; }
 .permission-mark-on { color: #24594c; }
@@ -1039,8 +1089,8 @@ p {
 /* 追加端末リンクは長い値でも画面幅を押し広げず、操作グループの余白を維持する。 */
 .owner-device-card { margin-top: 16px; overflow-wrap: anywhere; }
 .owner-device-link { display: block; width: 100%; min-height: 100px; padding: 10px; margin: 16px 0; resize: vertical; border: 1px solid #c8d5cd; border-radius: 8px; font: inherit; }
-.owner-device-link:focus-visible { outline: 2px solid #98aba4; outline-offset: -2px; }
 .owner-device-link[aria-invalid='true'] { margin-bottom: 6px; }
+.link-copy-status { margin-block: 0; }
 .form-error-field[aria-invalid='true'] { border-color: #a12622; box-shadow: inset 0 0 0 1px #a12622; }
 .form-error { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 8px; padding: 10px; border-radius: 8px; background: #fff1f0; color: #a12622; }
 .form-error:empty { display: none; }

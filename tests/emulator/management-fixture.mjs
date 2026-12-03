@@ -7,22 +7,24 @@ import { createPerformanceCalendar } from '../../src/domain/authorization/perfor
 const project = 'demo-concert-reception-product', performanceId = '00000000-0000-4000-8000-000000000002';
 const endpoint = 'http://127.0.0.1:9291/identitytoolkit.googleapis.com/v1/';
 
-/** 架空の確認済みパスワード本人をローカルAuthに作成する。 */
-async function person() {
+/** 架空のパスワード本人をローカルAuthに作成する。 */
+export async function person(emailVerified = true) {
   const email = `fictional-${randomUUID()}@example.invalid`, password = 'Fictional123';
   const response = await fetch(endpoint + 'accounts:signUp?key=demo-key', { method: 'POST',
     headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }) });
   expect(response.status).toBe(200);
   const account = await response.json();
-  const verified = await fetch(endpoint + `projects/${project}/accounts:update`, { method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
-    body: JSON.stringify({ localId: account.localId, emailVerified: true }) });
-  expect(verified.status).toBe(200);
+  if (emailVerified) {
+    const verified = await fetch(endpoint + `projects/${project}/accounts:update`, { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
+      body: JSON.stringify({ localId: account.localId, emailVerified: true }) });
+    expect(verified.status).toBe(200);
+  }
   return { uid: account.localId, email, password };
 }
 
 /** 同じ公演で、別々の本人・匿名端末のAuthを用意する。 */
-async function principals(page, settings, user, google) {
+export async function principals(page, settings, user, google) {
   await page.goto('http://127.0.0.1:4181/tests/emulator/device-management-fixture.html');
   await page.waitForFunction(() => window.deviceFixtureReady === true);
   return page.evaluate(async ({ settings, user, google }) => {

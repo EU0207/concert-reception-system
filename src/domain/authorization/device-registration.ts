@@ -30,7 +30,7 @@ export interface DeviceRegistrationProof extends Scope {
   storageEpoch: string;
   roleRevision: number;
   authProvider: HumanIdentity['provider'];
-  emailVerified: true;
+  emailVerified: boolean;
   humanAuthTime: number;
   issuedAt: number;
   revision: number;
@@ -134,7 +134,7 @@ export function bindRegisteredHuman(
       positive(role.revision) &&
       role.startsAt <= now &&
       now < role.endsAt &&
-      identity.emailVerified === true &&
+      (identity.provider === 'password' || identity.emailVerified === true) &&
       identity.provider === providerFor(role.role) &&
       nonnegative(identity.authenticatedAt) &&
       identity.authenticatedAt <= now,
@@ -180,7 +180,7 @@ export function bindRegisteredHuman(
     storageEpoch: request.storageEpoch,
     roleRevision: role.revision,
     authProvider: identity.provider,
-    emailVerified: true,
+    emailVerified: identity.emailVerified,
     humanAuthTime: identity.authenticatedAt,
     issuedAt: now,
     revision,

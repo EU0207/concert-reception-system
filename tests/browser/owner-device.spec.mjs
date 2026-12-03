@@ -1,5 +1,6 @@
 // 管理者の追加端末を、発行・新端末での確認と結果回収までPC・スマートフォン幅で確認する。
 import {test,expect} from '@playwright/test';
+import { expectInsetFieldFocus } from '../fixtures/form-focus.mjs';
 const route='/#/events/00000000-0000-4000-8000-000000000001/owner-devices';
 
 /** 見本で発行したリンクを取得し、平文の表示を閉じる。 */
@@ -129,7 +130,13 @@ test('OWNER317-B07 URLをコピーせず閉じても再発行でき、旧リン�
   const dialog = page.getByRole('dialog');
   const urlField = dialog.getByRole('textbox', { name: '追加端末リンク', exact: true });
   const previousUrl = await urlField.inputValue();
-  await expect(dialog.getByText('閉じると、このURLは再表示できません。')).toBeVisible();
+  await urlField.click();
+  await expectInsetFieldFocus(urlField);
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'リンクをコピー', exact: true })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expectInsetFieldFocus(urlField);
+  await expect(dialog.getByText('閉じると、このリンクは再表示できません。')).toBeVisible();
   await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
 
   const reissue = page.getByRole('button', { name: 'リンクを再発行', exact: true });
@@ -141,6 +148,22 @@ test('OWNER317-B07 URLをコピーせず閉じても再発行でき、旧リン�
   await dialog.getByRole('button', { name: '再発行する', exact: true }).click();
   const newUrl = await urlField.inputValue();
   expect(newUrl).not.toBe(previousUrl);
+  await page.evaluate(() => {
+    window.linkCopyCount = 0;
+    Object.defineProperty(navigator.clipboard, 'writeText', { value: async () => {
+      window.linkCopyCount++;
+      if (window.linkCopyCount === 3) throw Error('Fictional clipboard error');
+    } });
+  });
+  const copy = dialog.getByRole('button', { name: 'リンクをコピー', exact: true });
+  await copy.click();
+  await expect(dialog.getByRole('status')).toHaveText('コピーしました。');
+  await copy.click();
+  expect(await page.evaluate(() => window.linkCopyCount)).toBe(2);
+  await copy.click();
+  await expect(dialog.getByRole('status')).toHaveText('リンクを選択しました。手動でコピーしてください。');
+  await expect(urlField).toBeFocused();
+  await expect(copy).toBeEnabled();
   await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
   await expect(reissue).toHaveCount(1);
 

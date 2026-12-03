@@ -96,7 +96,7 @@ export function validateAuthorization(
   );
   requireValue(
     session.active === true &&
-      session.emailVerified === true &&
+      (session.authProvider === 'password' || session.emailVerified === true) &&
       positive(session.revision) &&
       positive(session.roleRevision) &&
       nonnegative(session.issuedAt) &&
@@ -287,7 +287,7 @@ export function createPersonSession(
     identity.uid === role.humanUid &&
       identity.uid === device.humanUid &&
       identity.uid !== device.deviceUid &&
-      identity.emailVerified === true &&
+      (identity.provider === 'password' || identity.emailVerified === true) &&
       identity.provider === providerFor(role.role),
     'HUMAN_IDENTITY_REQUIRED',
   );
@@ -321,7 +321,7 @@ export function createPersonSession(
     deviceUid: device.deviceUid,
     humanUid: identity.uid,
     active: true,
-    emailVerified: true,
+    emailVerified: identity.emailVerified,
     authProvider: identity.provider,
     roleRevision: role.revision,
     revision: (previous?.revision ?? 0) + 1,

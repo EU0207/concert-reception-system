@@ -4,7 +4,7 @@ import {
   linkWithCredential,
   reauthenticateWithCredential,
 } from 'firebase/auth';
-import { getDatabase, goOffline } from 'firebase/database';
+import { getDatabase, goOffline, goOnline, onValue, ref } from 'firebase/database';
 export { ref, get, set, onValue } from 'firebase/database';
 
 /** ローカルdemoに接続した端末DBだけを、直接要求の試験へ渡す。 */
@@ -19,6 +19,26 @@ export function getFictionalDeviceDatabase(principals) {
 export function disconnectFictionalDevice(principals) {
   if (principals.deviceAuth.emulatorConfig?.host !== '127.0.0.1') throw Error('EMULATOR_REQUIRED');
   goOffline(getDatabase(principals.deviceApp));
+}
+
+/** ローカル端末を再接続し、RTDBの接続が戻ってから確認を再開する。 */
+export async function reconnectFictionalDevice(principals) {
+  const database = getFictionalDeviceDatabase(principals);
+  goOffline(database);
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      unsubscribe();
+      reject(Error('EMULATOR_RECONNECT_TIMEOUT'));
+    }, 10_000);
+    const unsubscribe = onValue(ref(database, '.info/connected'), snapshot => {
+      if (snapshot.val() !== true) return;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    });
+    goOnline(database);
+  });
 }
 
 export async function reauthenticateFictionalGoogle(principals, identity) {

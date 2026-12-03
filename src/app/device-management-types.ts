@@ -7,6 +7,8 @@ export interface DeviceManagementView {
   snapshot: AuthorizationSnapshot;
   serverNow: number;
   inventory: DeviceInventory;
+  currentDisplayName?: string;
+  deviceModels?: Record<string, string>;
   pending: DeviceChangeInput[];
   obsolete: DeviceChangeInput[];
 }

@@ -187,8 +187,13 @@ test('IMG91-T06・REQ-NF-014 画像の下部操作・中央縮小と任意の区
   await addSection(page, '架空の第一区画');
   await addImage(page, await imageFile(page));
   const viewer = page.locator('.venue-images');
-  await expect(viewer.getByLabel('この区画で最初に表示する画像（任意）')).toHaveValue('');
-  await viewer.getByLabel('この区画で最初に表示する画像（任意）').selectOption('0');
+  const preferred = viewer.getByLabel('この区画で最初に表示する画像（任意）');
+  await expect(preferred).toHaveValue('');
+  await expect(preferred).toHaveCSS('appearance', 'base-select');
+  await preferred.press('Space');
+  await expect(viewer.locator('select:open')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await preferred.selectOption('0');
   await viewer.getByRole('button', { name: '会場画像を縮小' }).click();
   await viewer.getByRole('button', { name: '会場画像を縮小' }).click();
   await viewer.locator('img').evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
