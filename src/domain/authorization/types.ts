@@ -24,6 +24,9 @@ export interface RoleGrant extends Scope {
   /** 公演内のスタッフ表示に使う。本人の識別にはUIDを使う。 */
   displayName?: string;
   role: StaffRole;
+  /** 新規公演の初期管理権限を、環境の現在割当と照合する。 */
+  environmentRole?: 'representative' | 'manager';
+  environmentRoleRevision?: number;
   active: boolean;
   /** 役割と臨時権限に共通する版。変更前に読んだ版との照合に使う。 */
   revision: number;

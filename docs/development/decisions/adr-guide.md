@@ -44,6 +44,7 @@ ADRは、重要な判断について「なぜその方法を選んだか」を�
 
 | ADR | 判断対象 | 状態 | 関連Issue |
 |---|---|---|---|
+| [ADR-025](ADR-025-environment-role-and-performance-creation.md) | 代表者と管理者の公演作成・初期割当 | Approved | [#344](https://github.com/EU0207/concert-reception-system/issues/344) |
 | [ADR-024](ADR-024-deputy-password-authentication.md) | 代理管理者の既存メール・パスワード認証 | Approved | [#341](https://github.com/EU0207/concert-reception-system/issues/341) |
 | [ADR-021](ADR-021-deputy-request-handoff.md) | 代理への変更案を対象者本人へ渡す方式 | Approved | [#321](https://github.com/EU0207/concert-reception-system/issues/321) |
 | [ADR-019](ADR-019-administrator-role-name.md) | 公演内の最上位役割の表示名を管理者へ統一する | Accepted | #311・263・308 |

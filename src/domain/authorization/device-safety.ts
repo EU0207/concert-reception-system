@@ -9,15 +9,17 @@ export interface DeviceInventory {
   devices: DeviceGrant[];
 }
 
-/** 台帳を検証し、公演内の唯一の有効な管理者を取得する。 */
+/** 代表者を含む台帳から、公演の業務引継ぎを行う現在の管理者を取得する。 */
 function owner(inventory: DeviceInventory, snapshot: AuthorizationSnapshot): RoleGrant {
   for (const item of [...inventory.roles, ...inventory.devices]) checkScope(item, snapshot);
 
   const owners = inventory.roles.filter((role) => role.active && role.role === 'owner');
-  const currentOwner = owners[0];
+  const representatives = owners.filter(role => role.environmentRole === 'representative');
+  const managers = owners.filter(role => role.environmentRole !== 'representative');
+  const currentOwner = managers[0] ?? representatives[0];
 
   requireValue(
-    owners.length === 1 && currentOwner && validUid(currentOwner.humanUid),
+    managers.length <= 1 && representatives.length <= 1 && currentOwner && validUid(currentOwner.humanUid),
     'UNIQUE_OWNER_REQUIRED',
   );
 
@@ -48,7 +50,7 @@ export function requireReplacementDevice(
 ): DeviceGrant {
   authorizeOnline(actor, 'manageDevices', now);
 
-  const currentOwner = owner(inventory, actor);
+  owner(inventory, actor);
   const target = inventory.devices.find((device) => device.deviceUid === targetDeviceUid);
 
   requireValue(target, 'TARGET_DEVICE_MISSING');
@@ -69,7 +71,7 @@ export function requireReplacementDevice(
     if (!role || !prepared(device, role, now)) return false;
 
     return targetRole.role === 'owner'
-      ? role.role === 'owner' && role.humanUid === currentOwner.humanUid
+      ? role.role === 'owner' && role.humanUid === targetRole.humanUid
       : role.role === 'owner' || role.role === 'deputy';
   });
 
@@ -94,6 +96,7 @@ export function requireOwnerHandover(
   const currentOwner = owner(inventory, actor);
 
   requireValue(
+    !currentOwner.environmentRole &&
     currentOwner.humanUid === actor.role.humanUid && successorUid !== currentOwner.humanUid,
     'CURRENT_OWNER_REQUIRED',
   );

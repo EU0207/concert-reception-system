@@ -1,0 +1,25 @@
+// PC・スマートフォン幅で、架空の管理者が公演を作り、代表者が開けることを確認する。
+
+import { test, expect } from '@playwright/test';
+
+test('ENV344-B01 管理者の作成時に代表者も登録し、代理には割り当てない', async ({ page }) => {
+  await page.goto('http://127.0.0.1:4181/#/events');
+  await page.getByRole('button', { name: '新しい公演を作成' }).click();
+  await page.getByLabel('公演名', { exact: true }).fill('架空の新しい公演');
+  await page.getByLabel('公演日', { exact: true }).fill('2099-10-10');
+  await page.getByLabel('会場名', { exact: true }).fill('架空会場');
+  await page.getByRole('dialog').getByRole('button', { name: '公演を作成', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '架空の新しい公演' })).toBeVisible();
+  await page.getByRole('button', { name: 'この端末を登録' }).click();
+  await page.getByRole('link', { name: '代理管理者を任命' }).click();
+  await expect(page.getByRole('heading', { name: '代表者（見本）' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '管理者（見本）' })).toBeVisible();
+  await page.getByRole('link', { name: '← 公演の準備へ', exact: true }).click();
+  await page.getByRole('link', { name: '← 公演一覧へ', exact: true }).click();
+  await page.getByRole('button', { name: '代理管理者', exact: true }).click();
+  await expect(page.getByRole('button', { name: '新しい公演を作成' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /架空の新しい公演/ })).toHaveCount(0);
+  await page.getByRole('button', { name: '代表者', exact: true }).click();
+  await page.getByRole('link', { name: /架空の新しい公演/ }).click();
+  await expect(page.getByRole('button', { name: 'この端末を登録' })).toBeVisible();
+});

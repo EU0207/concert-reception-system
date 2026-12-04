@@ -11,6 +11,7 @@ export function temporaryTermEnded(role: RoleGrant, now: number, staffDeadline: 
 
 /** 臨時任期終了後は一般受付の表示へ戻し、保存役割を変更しない。 */
 export function staffRoleDisplayName(role: RoleGrant, now: number, staffDeadline: number): string {
+  if (role.role === 'owner' && role.environmentRole === 'representative') return '代表者';
   return names[temporaryTermEnded(role, now, staffDeadline) ? 'receptionist' : role.role];
 }
 

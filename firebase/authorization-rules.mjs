@@ -13,6 +13,7 @@ import { performanceVenueRules } from './performance-venue-rules.mjs';
 import { venueImageRules } from './venue-image-rules.mjs';
 import { sharedSeatRules } from './shared-seat-rules.mjs';
 import { invitationEnvironmentRules, invitationPerformanceRules } from './staff-invitation-rules.mjs';
+import { environmentManagementBound, environmentManagementRules, environmentPerformanceCreationRules, initialManagementDeviceRules } from './environment-management-rules.mjs';
 
 /** 指定した子キーの値を参照するRules式を作る。 */
 const field = (node, key) => `${node}.child('${key}').val()`;
@@ -41,7 +42,8 @@ function roleValid(node, performance = '$performanceId') {
     && (${['owner', 'deputy', 'temporary', 'receptionist'].map((role) => `${field(node, 'role')} === '${role}'`).join(' || ')})
     && ${child(node, 'revision')}.isNumber() && ${integer(field(node, 'revision'), 1)}
     && ${child(node, 'startsAt')}.isNumber() && ${child(node, 'endsAt')}.isNumber()
-    && ${field(node, 'startsAt')} <= now && now < ${field(node, 'endsAt')})`;
+    && ${field(node, 'startsAt')} <= now && now < ${field(node, 'endsAt')}
+    && ${environmentManagementBound(node)})`;
 }
 
 /** 役割に対応する本人の認証方式を検査するRules式を作る。 */
@@ -180,7 +182,9 @@ export function authorizationRules() {
   const roleRecord = managementRules.roles.$humanUid;
   // 役割変更で表示名を改変させず、招待で登録した名前をそのまま引き継ぐ。
   roleRecord['.write'] = `(((${roleRecord['.write']}) || (${roleWrite}))
-    && newData.child('displayName').val() === data.child('displayName').val()) || (${invitations.roleWrite})`;
+    && newData.child('displayName').val() === data.child('displayName').val() || (${invitations.roleWrite}))
+    && newData.child('environmentRole').val() === data.child('environmentRole').val()
+    && newData.child('environmentRoleRevision').val() === data.child('environmentRoleRevision').val()`;
   roleRecord.displayName = { '.validate': "newData.isString() && newData.val().length <= 80" };
   const profiles = managementRules.temporaryPermissionProfiles.$humanUid.$roleVersion;
   profiles['.write'] = `(${profiles['.write']}) || (${invitations.profileWrite})`;
@@ -191,6 +195,7 @@ export function authorizationRules() {
     roleValid,
     provider,
   });
+  const { firstDeviceWrite, ...initialDevices } = initialManagementDeviceRules({ root, roleValid });
   const deviceRules = deviceManagementRules({
     root,
     manager,
@@ -201,7 +206,7 @@ export function authorizationRules() {
   });
 
   deviceRules.devices.$deviceUid['.write'] =
-    `(${deviceRules.devices.$deviceUid['.write']}) || (${pendingDeviceWrite})`;
+    `(${deviceRules.devices.$deviceUid['.write']}) || (${pendingDeviceWrite}) || (${firstDeviceWrite})`;
 
   const { approveDeviceWrite, ...ownerLinkRules } = ownerDeviceLinkRules({
     root,
@@ -231,6 +236,7 @@ export function authorizationRules() {
     ...handoverRules,
     ...deviceRules,
     ...registrationRules,
+    ...initialDevices,
     ...ownerLinkRules,
     staffInvitations: invitations.rows,
     staffInvitationKeys: invitations.keys,
@@ -269,6 +275,8 @@ export function authorizationRules() {
 
 /** 環境・公演の名前空間へ、既定拒否の認可規則を配置する。 */
 export function generateDatabaseRules() {
+  const performance = authorizationRules();
+  Object.assign(performance, environmentPerformanceCreationRules(performance, integer));
   return {
     rules: {
       '.read': false,
@@ -276,7 +284,8 @@ export function generateDatabaseRules() {
       environments: {
         $environmentId: {
           ...invitationEnvironmentRules({ managerFor: invitationManager, integer }),
-          performances: { $performanceId: authorizationRules() },
+          ...environmentManagementRules(integer),
+          performances: { $performanceId: performance },
         },
       },
     },
