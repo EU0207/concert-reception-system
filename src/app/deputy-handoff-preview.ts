@@ -11,12 +11,21 @@ export function createDeputyHandoffPreview(scope: Scope, initialManagers?: RoleG
   const targets: RoleGrant[] = initialManagers ?? ['受付 花子', '受付 太郎'].map((displayName, index) => ({
     ...scope, humanUid: `preview-deputy-staff-${index + 1}`, displayName, role: 'receptionist',
     revision: 1, active: true, startsAt: now - 86_400_000, endsAt: staffDeadline, lastOperationId: '',
+    ...(index === 0 && { candidateInviteId: '00000000-0000-4000-8000-000000000010' }),
   }));
   const pending = new Map<string, DeputyStatus>();
   const results = new Map<string, { uid: string; outcome: DeputyOutcome }>();
   const listeners = new Map<string, (proposal: DeputyChange | null) => void>();
 
+  /** 同じ本人の有効な変更案だけを、確定または取消しで終了する。 */
+  function endAppointment(uid: string, id: string, outcome: DeputyOutcome) {
+    pending.delete(uid);
+    results.set(id, { uid, outcome });
+    listeners.get(uid)?.(null);
+  }
+
   const manager: DeputyManagerPort = {
+    activationByStaff: true,
     /** 選ばれたスタッフの見本状態を表示する。 */
     async status(uid) { return pending.get(uid) ?? null; },
 
@@ -36,21 +45,14 @@ export function createDeputyHandoffPreview(scope: Scope, initialManagers?: RoleG
       return result?.uid === uid ? result.outcome : null;
     },
 
-    /** 確認済みの変更案だけを任命し、終端結果と同時に見本通知を消す。 */
+    /** 管理側は送信済みの有効な案を取り消せる。 */
     async finish(uid, id, action) {
-      const status = pending.get(uid), target = targets.find(role => role.humanUid === uid);
-      if (!target || status?.request.operationId !== id || (action === 'commit' && !status.confirmed)) {
+      const status = pending.get(uid);
+      if (status?.request.operationId !== id || action !== 'cancel') {
         throw new Error('ROLE_REQUEST_MISSING');
       }
-      if (action === 'commit') {
-        target.role = 'deputy';
-        target.revision++;
-      }
-      const outcome = action === 'commit' ? 'committed' : 'cancelled';
-      pending.delete(uid);
-      results.set(id, { uid, outcome });
-      listeners.get(uid)?.(null);
-      return outcome;
+      endAppointment(uid, id, 'cancelled');
+      return 'cancelled';
     },
 
     /** 架空データでは認可失効の通知を発行しない。 */
@@ -58,7 +60,8 @@ export function createDeputyHandoffPreview(scope: Scope, initialManagers?: RoleG
   };
 
   /** 選ばれた架空スタッフ本人の参照と確認だけを扱う。 */
-  function staffPort(uid: string): DeputyStaffPort {
+  function staffPort(target: RoleGrant): DeputyStaffPort {
+    const uid = target.humanUid;
     return {
       /** このスタッフの見本通知だけを受け取る。 */
       watch(receive) {
@@ -73,8 +76,35 @@ export function createDeputyHandoffPreview(scope: Scope, initialManagers?: RoleG
       /** 見本の本人確認結果だけを反映する。 */
       async confirmPassword(proposal, password) {
         const current = pending.get(uid);
-        if (!password || current?.request.operationId !== proposal.operationId) throw new Error('ROLE_REQUEST_MISSING');
+        if (!password || current?.request.operationId !== proposal.operationId
+          || target.revision !== proposal.expectedRevision || Date.now() >= current.request.endsAt) {
+          throw new Error('ROLE_REQUEST_MISSING');
+        }
         current.confirmed = true;
+      },
+
+      preparation: {
+        /** 公演内で見本の利用者切替をしても、受理済みの案へ戻れるようにする。 */
+        accepted(id) {
+          const status = pending.get(uid);
+          return status?.request.operationId === id && status.confirmed;
+        },
+
+        /** 対象本人の見本の準備完了を、同じ操作IDの任命に反映する。 */
+        async complete(proposal) {
+          const status = pending.get(uid), current = Date.now();
+          if (!status?.confirmed || status.request.operationId !== proposal.operationId
+            || target.revision !== status.request.expectedRevision
+            || current < status.request.startsAt || current >= status.request.endsAt) {
+            throw new Error('ROLE_REQUEST_MISSING');
+          }
+          target.role = 'deputy';
+          target.revision++;
+          target.startsAt = status.request.startsAt;
+          target.endsAt = status.request.endsAt;
+          delete target.candidateInviteId;
+          endAppointment(uid, proposal.operationId, 'committed');
+        },
       },
     };
   }
@@ -83,6 +113,6 @@ export function createDeputyHandoffPreview(scope: Scope, initialManagers?: RoleG
     manager,
     staffRoles: createStaffRolePreview(scope, targets, !initialManagers),
     staff: targets.filter(target => target.role !== 'owner')
-      .map(target => ({ label: target.displayName ?? '', port: staffPort(target.humanUid) })),
+      .map(target => ({ label: target.displayName ?? '', target, port: staffPort(target) })),
   };
 }

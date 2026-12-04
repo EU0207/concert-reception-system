@@ -7,6 +7,7 @@ export type DeputyStatus = { request: DeputyChange; confirmed: boolean };
 export type DeputyOutcome = 'committed' | 'cancelled';
 
 export interface DeputyManagerPort {
+  activationByStaff?: true;
   status(uid: string): Promise<DeputyStatus | null>;
   publish(uid: string, proposal: DeputyChange): Promise<DeputyStatus>;
   result(uid: string, operationId: string): Promise<DeputyOutcome | null>;
@@ -17,4 +18,8 @@ export interface DeputyManagerPort {
 export interface DeputyStaffPort {
   watch(receive: (proposal: DeputyChange | null) => void, fail: () => void): () => void;
   confirmPassword(proposal: DeputyChange, password: string): Promise<void>;
+  preparation?: {
+    accepted(operationId: string): boolean;
+    complete(proposal: DeputyChange): Promise<void>;
+  };
 }

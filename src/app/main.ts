@@ -438,10 +438,18 @@ function renderPage() {
       headerActions.replaceChildren(statusButton);
       const staff = preview!.staff[index - 1];
       if (staff) {
-        const notification = createDeputyNotification(staff.port, event.name, true);
+        const roleStatus = el('p', 'pill');
+        roleStatus.setAttribute('role', 'status');
+        /** 見本の端末で現在使える役割を、任命の確定に合わせて表示する。 */
+        function showRole() {
+          roleStatus.textContent = staff?.target.role === 'deputy'
+            ? 'この端末で代理管理者として利用できます。' : '現在の役割は一般受付担当者です。';
+        }
+        const notification = createDeputyNotification(staff.port, event.name, true, showRole);
         deputyScreen = notification;
         headerActions.prepend(notification.element);
-        panel.replaceChildren(pageHeading('公演スタッフ', event.name, '右上の通知から、対応が必要な手続きを確認できます。'));
+        panel.replaceChildren(pageHeading('公演スタッフ', event.name, '右上の通知から、対応が必要な手続きを確認できます。'), roleStatus);
+        showRole();
       } else {
         staffRoleScreen = createStaffRoleScreen(preview!.staffRoles, true, { port: preview!.manager, performanceName: event.name });
         panel.replaceChildren(staffRoleScreen.element);

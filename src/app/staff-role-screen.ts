@@ -79,7 +79,11 @@ export function createStaffRoleScreen(
         void load();
       }, status => {
         state.hidden = !status;
-        state.textContent = status ? status.confirmed ? '本人確認済み' : '本人確認待ち' : '';
+        state.textContent = status
+          ? deputy.port.activationByStaff
+            ? status.confirmed ? '端末の追加準備待ち' : '本人の受理待ち'
+            : status.confirmed ? '本人確認済み' : '本人確認待ち'
+          : '';
       });
       disclosure.append(screen.element);
     });

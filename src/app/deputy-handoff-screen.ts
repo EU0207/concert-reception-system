@@ -1,4 +1,4 @@
-// 代理管理者への変更案を、管理者の作成・確定とスタッフの通知・本人確認から扱う。
+// 代理管理者への変更案の送信、本人通知と利用開始の画面を扱う。
 
 import { actionGroup, button, el, formError, showDialog } from './dom.ts';
 import type { RoleGrant } from '../domain/authorization/types.ts';
@@ -47,6 +47,7 @@ export function createDeputyManagerScreen(
   let lastAction: { uid: string; id: string } | undefined;
   let busy = false, disposed = false, generation = 0;
   let dialog: HTMLDialogElement | undefined;
+  const staffActivation = port.activationByStaff === true;
 
   /** 古い非同期操作の応答を採用せず、ボタン付近に操作エラーを出す。 */
   async function run(action: (current: () => boolean) => Promise<void>, errors = inputErrors) {
@@ -95,22 +96,22 @@ export function createDeputyManagerScreen(
   }
 
   /** 入力を確認して案を発行する。通信結果が不明な間は同じ操作IDを維持する。 */
-  function edit(target: RoleGrant) {
+  function edit(target: RoleGrant, reviewed?: DeputyChange) {
     const body = el('div', 'permission-edit-body');
     const errors = formError('入力を確認してください');
     const start = el('input'), end = el('input');
     start.type = end.type = 'datetime-local';
     const existing = draft?.uid === target.humanUid ? draft.proposal : undefined;
     const now = Math.max(Date.now(), defaults.now);
-    start.value = localDate(existing?.startsAt ?? now);
-    end.value = localDate(existing?.endsAt ?? Math.max(defaults.staffDeadline, now + 86_400_000));
+    start.value = localDate(existing?.startsAt ?? reviewed?.startsAt ?? now);
+    end.value = localDate(existing?.endsAt ?? reviewed?.endsAt ?? Math.max(defaults.staffDeadline, now + 86_400_000));
     const starts = el('label', 'seat-field', '有効開始'), ends = el('label', 'seat-field', '有効終了');
     starts.append(start);
     ends.append(end);
     const period = el('div', 'permission-period');
     period.append(starts, ends);
     body.append(el('p', '', `${target.displayName || target.humanUid.slice(-8)}さんへの変更案`), period, errors.element);
-    const submit = button('変更案を発行', () => {
+    const submit = button(staffActivation ? '任命内容を確認' : '変更案を発行', () => {
       const startsAt = new Date(start.value).getTime(), endsAt = new Date(end.value).getTime();
       if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) || endsAt <= Math.max(startsAt, Date.now())) {
         errors.show('開始と終了を入力し、終了を開始より後の日時にしてください。', [start, end]);
@@ -118,25 +119,56 @@ export function createDeputyManagerScreen(
       }
       const prior = draft?.uid === target.humanUid ? draft.proposal : undefined;
       const proposal = prior ?? { operationId: crypto.randomUUID(), expectedRevision: target.revision, startsAt, endsAt };
-      draft = { uid: target.humanUid, proposal };
-      start.disabled = end.disabled = submit.disabled = true;
-      void run(async current => {
+      if (staffActivation && !prior) {
+        dialog?.close();
+        reviewPublication(proposal);
+        return;
+      }
+      start.disabled = end.disabled = true;
+      void publish(proposal, submit, errors);
+    });
+    if (existing) {
+      start.disabled = end.disabled = true;
+      submit.textContent = staffActivation ? '同じ任命を送る' : '同じ変更案で再試行';
+    }
+    dialog = showDialog(staffActivation ? '代理管理者の任命内容を入力' : '代理管理者への変更案', body, [submit]);
+  }
+
+  /** 対象者と影響を確認した後の操作でだけ、任命を送る。 */
+  function reviewPublication(proposal: DeputyChange) {
+    const body = el('div', 'permission-edit-body');
+    const errors = formError('操作を確認してください');
+    body.append(el('p', '', target.displayName || target.humanUid.slice(-8)), summary(performanceName, proposal),
+      el('p', '', '代理管理者は公演準備や当日の管理操作を代行できます。本人の受理と端末の追加準備が完了すると、任命が確定します。'),
+      errors.element);
+    const send = button('任命を送る', () => { void publish(proposal, send, errors); });
+    const back = button('入力に戻る', () => {
+      dialog?.close();
+      edit(target, proposal);
+    }, 'button secondary');
+    dialog = showDialog('代理管理者の任命を確認', body, [send, back]);
+  }
+
+  /** 送信した内容を固定し、応答が不明なら同じ操作IDを使う。 */
+  async function publish(proposal: DeputyChange, submit: HTMLButtonElement, errors: ReturnType<typeof formError>) {
+    if (busy || disposed) return;
+    draft = { uid: target.humanUid, proposal };
+    submit.disabled = true;
+    try {
+      await run(async current => {
         const result = await port.publish(target.humanUid, proposal);
         if (!current()) return;
         draft = undefined;
         pending = result;
-        message.textContent = '変更案を保存しました。対象スタッフの通知に表示されます。';
+        message.textContent = staffActivation
+          ? '任命を送りました。本人が受理して追加準備を完了すると利用できます。'
+          : '変更案を保存しました。対象スタッフの通知に表示されます。';
         render();
         dialog?.close();
-      }, errors).finally(() => {
-        submit.disabled = false;
-      });
-    });
-    if (existing) {
-      start.disabled = end.disabled = true;
-      submit.textContent = '同じ変更案で再試行';
+      }, errors);
+    } finally {
+      submit.disabled = false;
     }
-    dialog = showDialog('代理管理者への変更案', body, [submit]);
   }
 
   /** 変更案の確定・取消しは、対象と期間を確認してから実行する。 */
@@ -185,7 +217,13 @@ export function createDeputyManagerScreen(
     onStatus(status);
     const latest = button('最新の状態を確認', refresh, 'button secondary');
     if (!statusLoaded) detail.append(latest);
-    else if (!status) detail.append(actionGroup(button('代理管理者への変更案を作成', () => edit(target)), latest));
+    else if (!status) {
+      detail.append(actionGroup(button(staffActivation ? '代理管理者の任命を作成' : '代理管理者への変更案を作成',
+        () => edit(target)), latest));
+    } else if (staffActivation) {
+      detail.append(summary(performanceName, status.request), actionGroup(latest,
+        button('任命を取り消す', () => finish(target, status.request, 'cancel'), 'button secondary')));
+    }
     else {
       const commit = button('確定に進む', () => reviewCommit(status.request));
       commit.dataset['requiresConfirmation'] = 'true';
@@ -218,7 +256,9 @@ export function createDeputyManagerScreen(
 }
 
 /** 通知ベルと、対象スタッフ本人が操作する変更案の画面を作る。 */
-export function createDeputyNotification(port: DeputyStaffPort, performanceName: string, preview = false) {
+export function createDeputyNotification(
+  port: DeputyStaffPort, performanceName: string, preview = false, onActivated?: () => void,
+) {
   const region = el('div', 'deputy-notification');
   const menu = el('section', 'panel deputy-notification-menu');
   const error = formError('操作を確認してください');
@@ -266,6 +306,7 @@ export function createDeputyNotification(port: DeputyStaffPort, performanceName:
     const period = el('div', 'permission-period');
     period.append(field);
     let busy = false;
+    const preparation = port.preparation;
     const action = button('本人確認する', () => {
       if (busy || active?.operationId !== proposal.operationId || disposed) return;
       const value = password.value;
@@ -290,29 +331,51 @@ export function createDeputyNotification(port: DeputyStaffPort, performanceName:
         errors.show('本人確認できませんでした。接続を確認し、解決しない場合は管理者に連絡してください。');
       }).finally(() => { busy = false; if (!disposed && dialog.open) update(); });
     });
+    const complete = preparation ? button('追加準備を完了（見本）', () => {
+      if (busy || disposed || active?.operationId !== proposal.operationId) return;
+      busy = true;
+      errors.show('');
+      update();
+      void preparation.complete(proposal).then(() => {
+        if (disposed) return;
+        dialog.close();
+        onActivated?.();
+      }).catch(() => {
+        if (!disposed && dialog.open) {
+          errors.show('追加準備を確定できませんでした。任命の有効期間と最新の通知を確認してください。');
+        }
+      }).finally(() => { busy = false; if (!disposed && dialog.open) update(); });
+    }) : undefined;
     password.addEventListener('keydown', event => {
       if (event.key === 'Enter') action.click();
     });
 
-    /** 本人確認の進み具合と、管理者の確定待ちを表示する。 */
+    /** 本人確認の進み具合と、この端末で次にできる操作を表示する。 */
     function update() {
       const expired = active?.operationId !== proposal.operationId;
-      const confirmed = confirmedId === proposal.operationId;
+      const confirmed = preparation ? preparation.accepted(proposal.operationId) : confirmedId === proposal.operationId;
       period.hidden = action.hidden = expired || confirmed;
       password.disabled = action.disabled = busy;
-      action.textContent = busy ? '確認中…' : '本人確認する';
+      action.textContent = busy ? '確認中…' : preparation ? '本人確認して受理する' : '本人確認する';
+      if (complete) {
+        complete.hidden = expired || !confirmed;
+        complete.disabled = busy;
+      }
       if (expired) {
         password.value = '';
         errors.show('この変更案は終了したか、最新の状態を確認できません。解決しない場合は管理者に連絡してください。');
         hint.textContent = '';
-      } else if (confirmed) hint.textContent = '本人確認が完了しました。管理者が変更を確定するまで、現在の役割で作業を続けられます。';
+      } else if (confirmed) hint.textContent = preparation
+        ? '任命を受理しました。この端末の追加準備が完了するまでは、一般受付として作業を続けられます。'
+        : '本人確認が完了しました。管理者が変更を確定するまで、現在の役割で作業を続けられます。';
       else hint.textContent = preview
         ? '見本用の文字を入力してください。実際のパスワードは使用しないでください。'
         : 'スタッフアカウントのパスワードで本人確認します。本人確認の後、管理者が変更を確定します。';
     }
 
     body.append(summary(performanceName, proposal), hint, period, errors.element);
-    const dialog = showDialog('代理管理者への変更案', body, [action]);
+    const dialog = showDialog(preparation ? '代理管理者への任命' : '代理管理者への変更案',
+      body, complete ? [action, complete] : [action]);
     review = { id: proposal.operationId, render: update, dialog };
     dialog.addEventListener('close', () => { if (review?.dialog === dialog) review = undefined; }, { once: true });
     update();
@@ -326,7 +389,8 @@ export function createDeputyNotification(port: DeputyStaffPort, performanceName:
     menu.replaceChildren(el('h2', '', '通知'));
     if (active && opened) {
       const proposal = active;
-      menu.append(el('h3', '', '対応が必要'), button('代理管理者への変更案を確認', () => open(proposal), 'button secondary'));
+      menu.append(el('h3', '', '対応が必要'), button(port.preparation ? '代理管理者への任命を確認' : '代理管理者への変更案を確認',
+        () => open(proposal), 'button secondary'));
     } else if (failed) {
       menu.append(error.element, button('通知を確認し直す', connect, 'button secondary'));
     } else menu.append(el('p', 'muted', '対応が必要な通知はありません。'));
