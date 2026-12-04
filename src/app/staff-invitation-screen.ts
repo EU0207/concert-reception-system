@@ -104,6 +104,9 @@ export function createStaffInvitationScreen(
       const until = new Date(link.expiresAt).toLocaleString('ja-JP');
       panel.append(el('h2', '', '公演スタッフとして参加'), el('p', '', `この公演での役割は「${role}」です。`),
         el('p', 'muted', `招待リンクの有効期限は ${until} です。`));
+      if (link.purpose === 'deputyCandidate') {
+        panel.append(el('p', '', '代理管理者候補としての招待です。任命の案内は、公演スタッフとして参加した後に届きます。'));
+      }
       if (!identity?.displayName && !invitation.hasProfile) {
         const label = el('label', 'seat-field', '表示名');
         const input = el('input');

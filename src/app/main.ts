@@ -24,6 +24,8 @@ import { takeOwnerDeviceToken } from '../domain/authorization/device-registratio
 import { isId } from '../domain/seats/validation.ts';
 import { planPerformanceCreation } from '../domain/authorization/performance-directory.ts';
 import { openPerformanceCreation } from './performance-creation-screen.ts';
+import { createStaffInvitationManagerScreen } from './staff-invitation-manager-screen.ts';
+import { createStaffInvitationPreview } from './staff-invitation-preview.ts';
 import type { EnvironmentManagement, NewPerformance } from '../domain/authorization/performance-directory.ts';
 
 // 設定・共有状態：起動処理で設定し、画面と操作の各関数から参照する。
@@ -69,6 +71,8 @@ let deviceManagementScreen: ReturnType<typeof createDeviceManagementScreen> | un
 let staffRoleScreen: ReturnType<typeof createStaffRoleScreen> | undefined;
 let deputyScreen: { dispose(): void } | undefined;
 const deputyPreviews = new Map<string, ReturnType<typeof createDeputyHandoffPreview>>();
+const invitationPreviews = new Map<string, ReturnType<typeof createStaffInvitationPreview>>();
+let staffInvitationManagerScreen: ReturnType<typeof createStaffInvitationManagerScreen> | undefined;
 let temporaryPermissionsScreen: ReturnType<typeof createTemporaryPermissionsScreen> | undefined;
 let ownerDeviceScreen: ReturnType<typeof createOwnerDeviceScreen> | undefined;
 let incomingOwnerLink: { token: string; environmentId: string; performanceId: string } | undefined;
@@ -316,6 +320,8 @@ function renderPage() {
   ownerDeviceScreen?.dispose(); ownerDeviceScreen = undefined;
   staffRoleScreen?.dispose();
   staffRoleScreen = undefined;
+  staffInvitationManagerScreen?.dispose();
+  staffInvitationManagerScreen = undefined;
   temporaryPermissionsScreen?.dispose();
   temporaryPermissionsScreen = undefined;
   deviceManagementScreen?.dispose();
@@ -391,6 +397,26 @@ function renderPage() {
       el('p', 'footnote', '公演と会場はすべて架空です。実際の公演情報は登録されていません。'),
     );
     document.title = '公演一覧 | コンサート受付';
+  } else if (startup.config.environmentType === 'evaluation-local'
+    && performanceId && currentRoute === `/events/${performanceId}/staff-invitations`
+    && events.some(event => event.id === performanceId)) {
+    const allowed = (previewUser === previewUsers[0] || previewUser === previewUsers[1])
+      && (!assignedPreview || previewDeviceRegistration.has(`${performanceId}:${previewUser.uid}`));
+    main.append(routeLink('← 公演の準備へ', `/events/${performanceId}`, 'back-link'));
+    if (allowed) {
+      let port = invitationPreviews.get(performanceId);
+      if (!port) {
+        port = createStaffInvitationPreview(performanceId);
+        invitationPreviews.set(performanceId, port);
+      }
+      staffInvitationManagerScreen = createStaffInvitationManagerScreen(port, location.href,
+        () => { void navigate(`/events/${performanceId}/devices`); });
+      main.append(el('p', 'notice', '架空の招待操作です。発行したリンクは実際の招待には使えません。'),
+        staffInvitationManagerScreen.element);
+    } else {
+      main.append(el('p', 'notice', '招待は、登録済みの端末から代表者または管理者が操作できます。'));
+    }
+    document.title = 'スタッフ招待 | コンサート受付';
   } else if (startup.config.environmentType === 'evaluation-local' && events.some(event =>
     [`/events/${event.id}/roles`, `/events/${event.id}/deputy-change`].includes(currentRoute))) {
     const event = events.find(item => [`/events/${item.id}/roles`, `/events/${item.id}/deputy-change`].includes(currentRoute))!;
@@ -553,6 +579,9 @@ function renderPage() {
 
       if (localEvaluation) {
         const staffing = actionGroup(routeLink('代理管理者を任命', `/events/${event.id}/roles`, 'button secondary'));
+        if (previewUser === previewUsers[0] || previewUser === previewUsers[1]) {
+          staffing.append(routeLink('代理管理者候補の招待へ', `/events/${event.id}/staff-invitations`, 'button secondary'));
+        }
         staffing.classList.add('management-toolbar');
         card.append(staffing);
       }
