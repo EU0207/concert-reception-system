@@ -13,6 +13,7 @@ import { staffInvitationRecipientKey } from '../../src/domain/authorization/staf
 import { createPerformanceCalendar } from '../../src/domain/authorization/performance-calendar.ts';
 import { createLayout, createSection } from '../../src/domain/seats/layout.ts';
 import { planSharedDraft } from '../../src/domain/seats/shared-draft.ts';
+import { planPerformanceCreation } from '../../src/domain/authorization/performance-directory.ts';
 
 const project = 'demo-concert-reception-product';
 const namespace = project + '-default-rtdb';
@@ -20,6 +21,40 @@ const environmentId = '00000000-0000-4000-8000-000000000001';
 const performanceId = '00000000-0000-4000-8000-000000000002';
 const root = `environments/${environmentId}/performances/${performanceId}`;
 const scope = { environmentId, performanceId };
+
+test('ENV344-R01 公演作成は環境の代表者・管理者に限り、初期割当と一覧を一括保存する', async () => {
+  const representative = await auth('google.com'), manager = await auth('google.com'), outsider = await auth('google.com');
+  const scoped = { environmentId: randomUUID(), performanceId: randomUUID() };
+  const base = `environments/${scoped.environmentId}`, staffPath = `administration/managers/${manager.uid}`;
+  const eventPath = `performances/${scoped.performanceId}`;
+  const repPath = `performanceByUser/${representative.uid}/1/${scoped.performanceId}`;
+  const managerPath = `performanceByUser/${manager.uid}/1/${scoped.performanceId}`;
+  await request(`${base}/administration/representativeUid`, 'PUT', representative.uid);
+  assert.equal((await request(`${base}/${staffPath}`, 'PUT', { active: true, revision: 1 }, manager.token)).status, 401);
+  assert.equal((await request(`${base}/${staffPath}`, 'PUT', { active: true, revision: 1 }, representative.token)).status, 200);
+  const input = { name: '架空公演', venueName: '架空会場', performanceDate: '2099-10-10', venueTimeZone: 'Asia/Tokyo' };
+  const plan = planPerformanceCreation(scoped, input, manager.uid, {
+    representativeUid: representative.uid, role: 'manager', revision: 1,
+  }, Date.now());
+  const summary = { ...plan.summary, createdAt: { '.sv': 'timestamp' } };
+  const atomic = { [eventPath]: { ...plan, summary }, [repPath]: summary, [managerPath]: summary };
+  assert.equal((await request(base, 'PATCH', atomic, outsider.token)).status, 401);
+  assert.equal((await request(base, 'PATCH', { [eventPath]: atomic[eventPath] }, manager.token)).status, 401);
+  assert.equal((await request(base, 'PATCH', { [repPath]: summary, [managerPath]: summary }, manager.token)).status, 401);
+  const extraRole = { ...plan.roles[manager.uid], humanUid: outsider.uid };
+  assert.equal((await request(base, 'PATCH', { ...atomic, [eventPath]: { ...atomic[eventPath], roles: { ...plan.roles, [outsider.uid]: extraRole } } }, manager.token)).status, 401);
+  assert.equal((await request(base, 'PATCH', { ...atomic, [eventPath]: { ...atomic[eventPath], devices: { unexpected: true } } }, manager.token)).status, 401);
+  assert.equal((await request(base, 'PATCH', atomic, manager.token)).status, 200);
+  assert.equal((await request(base, 'PATCH', atomic, manager.token)).status, 401);
+  assert.equal((await request(`${base}/${repPath}`, 'GET', undefined, representative.token)).body.name, '架空公演');
+  assert.equal((await request(`${base}/${managerPath}`, 'GET', undefined, manager.token)).body.name, '架空公演');
+  assert.equal((await request(`${base}/${repPath}`, 'GET', undefined, manager.token)).status, 401);
+  assert.equal((await request(`${base}/performanceByUser`, 'GET', undefined, representative.token)).status, 401);
+  assert.equal((await request(`${base}/${staffPath}`, 'PUT', { active: false, revision: 2 }, representative.token)).status, 200);
+  assert.equal((await request(`${base}/${managerPath}`, 'GET', undefined, manager.token)).status, 401);
+  assert.equal((await request(`${base}/${staffPath}`, 'PUT', { active: true, revision: 3 }, representative.token)).status, 200);
+  assert.equal((await request(`${base}/${managerPath}`, 'GET', undefined, manager.token)).status, 401);
+});
 
 test('SHARE104-R01 共有の予約・分割本文・編集進捗と結果の部分送信を拒否し、確定版を変えない', async () => {
   const owner = await fixture(), reader = await fixture('receptionist');

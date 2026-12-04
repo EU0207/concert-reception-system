@@ -6,9 +6,9 @@ import type { DeputyManagerPort, DeputyStaffPort, DeputyChange, DeputyOutcome, D
 import { createStaffRolePreview } from './staff-role-preview.ts';
 
 /** 公演単位の見本データへ、管理者とスタッフの操作を接続する。 */
-export function createDeputyHandoffPreview(scope: Scope) {
+export function createDeputyHandoffPreview(scope: Scope, initialManagers?: RoleGrant[]) {
   const now = Date.now(), staffDeadline = now + 14 * 86_400_000;
-  const targets: RoleGrant[] = ['受付 花子', '受付 太郎'].map((displayName, index) => ({
+  const targets: RoleGrant[] = initialManagers ?? ['受付 花子', '受付 太郎'].map((displayName, index) => ({
     ...scope, humanUid: `preview-deputy-staff-${index + 1}`, displayName, role: 'receptionist',
     revision: 1, active: true, startsAt: now - 86_400_000, endsAt: staffDeadline, lastOperationId: '',
   }));
@@ -81,7 +81,8 @@ export function createDeputyHandoffPreview(scope: Scope) {
 
   return {
     manager,
-    staffRoles: createStaffRolePreview(scope, targets),
-    staff: targets.map(target => ({ label: target.displayName ?? '', port: staffPort(target.humanUid) })),
+    staffRoles: createStaffRolePreview(scope, targets, !initialManagers),
+    staff: targets.filter(target => target.role !== 'owner')
+      .map(target => ({ label: target.displayName ?? '', port: staffPort(target.humanUid) })),
   };
 }

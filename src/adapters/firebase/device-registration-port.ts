@@ -13,6 +13,8 @@ import type {
   DeviceRegistrationProof,
 } from '../../domain/authorization/device-registration.ts';
 import { requireValue } from '../../domain/seats/validation.ts';
+import { ensureDeviceKey } from '../../storage/device-vault.ts';
+import { requireRecentAuthentication } from '../../domain/authorization/policy.ts';
 
 interface Context {
   root: string;
@@ -148,5 +150,34 @@ export function createDeviceRegistrationPort(context: Context) {
     return stored;
   }
 
-  return { request, bindHuman, status };
+  /** 新規公演で、環境割当済みの本人が最初の1台だけを利用できる状態にする。 */
+  async function approveInitialManagementDevice(): Promise<DeviceGrant> {
+    const human = await context.verify();
+    requireValue(human.provider === 'google.com' && human.emailVerified, 'ENVIRONMENT_MANAGER_REQUIRED');
+    requireRecentAuthentication(human.authenticatedAt, await context.serverNow());
+    const devicePath = `devices/${context.deviceUid}`;
+    const [device, role] = await Promise.all([
+      read(context.deviceDatabase, devicePath) as Promise<DeviceGrant | null>,
+      read(context.humanDatabase, `roles/${human.uid}`) as Promise<RoleGrant | null>,
+    ]);
+    requireValue(role?.role === 'owner' && role.environmentRole && role.active && device?.humanUid === human.uid
+      && device.retired === false, 'ENVIRONMENT_MANAGER_REQUIRED');
+    if (device.active && device.approved) return device;
+    requireValue(device.revision === 1 && !device.active && !device.approved, 'DEVICE_REGISTRATION_NOT_AVAILABLE');
+    await ensureDeviceKey({ ...context.scope, deviceUid: context.deviceUid, humanUid: human.uid, storageEpoch: device.storageEpoch }, true);
+    const approved: DeviceGrant = { ...device, active: true, approved: true, revision: 2,
+      preparedRole: 'owner', preparedRoleRevision: role.revision };
+    try {
+      await update(ref(context.humanDatabase, context.root), {
+        [devicePath]: approved, [`initialManagementDevices/${human.uid}`]: context.deviceUid,
+      });
+    } catch (cause) {
+      const saved = await read(context.deviceDatabase, devicePath) as DeviceGrant | null;
+      if (saved?.active && saved.approved && saved.humanUid === human.uid && saved.storageEpoch === device.storageEpoch) return saved;
+      throw cause;
+    }
+    return approved;
+  }
+
+  return { request, bindHuman, status, approveInitialManagementDevice };
 }

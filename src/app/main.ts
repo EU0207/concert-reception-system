@@ -22,6 +22,9 @@ import { createOwnerDeviceScreen } from './owner-device-screen.ts';
 import { createOwnerDevicePreview } from './owner-device-preview.ts';
 import { takeOwnerDeviceToken } from '../domain/authorization/device-registration.ts';
 import { isId } from '../domain/seats/validation.ts';
+import { planPerformanceCreation } from '../domain/authorization/performance-directory.ts';
+import { openPerformanceCreation } from './performance-creation-screen.ts';
+import type { EnvironmentManagement, NewPerformance } from '../domain/authorization/performance-directory.ts';
 
 // 設定・共有状態：起動処理で設定し、画面と操作の各関数から参照する。
 let root: HTMLElement;
@@ -46,6 +49,16 @@ const events = [
     seats: '座席の準備前',
   },
 ];
+const newPreviewEvents = new Map<string, Set<string>>();
+const previewUsers = [
+  { uid: 'preview-representative', label: '代表者' },
+  { uid: 'preview-manager', label: '管理者' },
+  { uid: 'preview-deputy', label: '代理管理者' },
+  { uid: 'preview-temporary', label: '臨時運営担当者' },
+];
+let previewUser = previewUsers[1]!;
+const previewDeviceRegistration = new Set<string>();
+let performanceCreationDialog: HTMLDialogElement | undefined;
 let startup: StartupResult;
 let currentRoute: string;
 let main: HTMLElement, statusButton: HTMLButtonElement, updateBanner: HTMLElement;
@@ -295,6 +308,8 @@ async function mountSeatEditor(panel: HTMLElement, performanceId: string) {
 
 /** 現在のURLに対応する本文を描画し、選択中のメニューとページ名を更新する。 */
 function renderPage() {
+  performanceCreationDialog?.close();
+  performanceCreationDialog = undefined;
   deputyScreen?.dispose();
   deputyScreen = undefined;
   headerActions.replaceChildren(statusButton);
@@ -311,10 +326,31 @@ function renderPage() {
   main.classList.remove('seat-editor-page');
   main.replaceChildren();
 
+  const performanceId = currentRoute.split('/')[2];
+  const assignedPreview = performanceId ? newPreviewEvents.get(performanceId) : undefined;
+  if (assignedPreview && !assignedPreview.has(previewUser.uid)) {
+    main.append(routeLink('← 公演一覧へ', '/events', 'back-link'), el('p', 'notice', '担当する公演を選んでください。'));
+    document.title = '公演一覧 | コンサート受付';
+    return;
+  }
+
   // 公演一覧・アプリ情報・公演準備の順で、URLに対応する本文を選ぶ。
   if (currentRoute === '/events') {
     main.append(pageHeading('CONCERT RECEPTION', '公演一覧', '確認する公演を選んでください。'));
 
+    if (startup.config.environmentType === 'evaluation-local') {
+      const session = el('div', 'panel stack');
+      const controls = actionGroup(...previewUsers.map(user => {
+        const control = button(user.label, () => { previewUser = user; renderPage(); }, 'button secondary');
+        control.setAttribute('aria-pressed', String(user === previewUser));
+        return control;
+      }));
+      controls.classList.add('management-toolbar');
+      session.append(el('p', 'muted', '操作する利用者を切り替え（架空データ）'), controls);
+      if (previewUser === previewUsers[0] || previewUser === previewUsers[1])
+        session.append(actionGroup(button('新しい公演を作成', openPreviewPerformanceCreation)));
+      main.append(session);
+    }
     const notice = el('div', 'notice');
 
     notice.append(
@@ -330,6 +366,8 @@ function renderPage() {
     const list = el('div', 'event-list');
 
     for (const event of events) {
+      const assigned = newPreviewEvents.get(event.id);
+      if (assigned && !assigned.has(previewUser.uid)) continue;
       const card = routeLink('', `/events/${event.id}`, 'event-card');
       const date = el('div', 'date-tile');
       const match = event.date.match(/(\d+)月(\d+)日/)!;
@@ -487,10 +525,23 @@ function renderPage() {
         ),
       );
     } else {
+      const assigned = newPreviewEvents.get(event.id);
       main.append(
         routeLink('← 公演一覧へ', '/events', 'back-link'),
         pageHeading('公演準備', event.name, `${event.date} ／ ${event.venue}`),
       );
+
+      if (assigned) {
+        const key = `${event.id}:${previewUser.uid}`;
+        if (!previewDeviceRegistration.has(key)) {
+          const firstDevice = el('section', 'panel stack');
+          firstDevice.append(el('h2', '', 'この公演で使う端末'), el('p', '', 'この端末を登録して公演準備を始めます。'),
+            actionGroup(button('この端末を登録', () => { previewDeviceRegistration.add(key); renderPage(); })));
+          main.append(firstDevice);
+          document.title = event.name + ' | コンサート受付';
+          return;
+        }
+      }
 
       const card = el('section', 'panel');
 
@@ -541,6 +592,31 @@ function renderPage() {
   });
   main.focus({ preventScroll: true });
   window.scrollTo(0, 0);
+}
+
+/** 架空の管理権限で公演を作成し、代表者と作成者を同時に役割一覧へ追加する。 */
+function openPreviewPerformanceCreation() {
+  const representative = previewUsers[0]!, creator = previewUser;
+  if (creator !== representative && creator !== previewUsers[1]) return;
+  const environmentId = startup.config.environmentId;
+  const grant: EnvironmentManagement = creator === representative
+    ? { role: 'representative', representativeUid: representative.uid, revision: 1 }
+    : { role: 'manager', representativeUid: representative.uid, revision: 1 };
+  const port = {
+    /** 表示中の見本でだけ、公演と作成時の役割割当を記録する。 */
+    async create(performanceId: string, input: NewPerformance) {
+      const scope = { environmentId, performanceId };
+      const { summary, roles } = planPerformanceCreation(scope, input, creator.uid, grant, Date.now());
+      const grants = Object.values(roles).map(role => ({ ...role, displayName: role.environmentRole === 'representative' ? '代表者（見本）' : '管理者（見本）' }));
+      deputyPreviews.set(performanceId, createDeputyHandoffPreview(scope, grants));
+      newPreviewEvents.set(performanceId, new Set(Object.keys(roles)));
+      const [, month, day] = summary.performanceDate.split('-');
+      events.push({ id: performanceId, name: summary.name, date: `${Number(month)}月${Number(day)}日`, venue: summary.venueName,
+        series: '新しく作成した公演', seats: '座席の準備前' });
+      return { performanceId, ...summary };
+    },
+  };
+  performanceCreationDialog = openPerformanceCreation(port, environmentId, result => { void navigate(`/events/${result.performanceId}`); });
 }
 
 /** 起動を止めた理由を表示する。端末に保存済みのデータは削除しない。 */

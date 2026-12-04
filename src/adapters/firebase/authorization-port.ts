@@ -41,6 +41,7 @@ import { createDeviceManagementPort } from './device-management-port.ts';
 import { createDeviceRegistrationPort } from './device-registration-port.ts';
 import { createOwnerDeviceLinkPort } from './owner-device-link-port.ts';
 import { createStaffInvitationAcceptancePort, createStaffInvitationManagerPort } from './staff-invitation-port.ts';
+import { createEnvironmentPerformancePort } from './environment-performance-port.ts';
 
 interface ConnectionOptions {
   appCheckSiteKey?: string;
@@ -174,6 +175,32 @@ export async function createFirebaseInvitationAcceptance(
   if (port !== undefined) connectLocalDatabase(database, port);
 
   return createStaffInvitationAcceptancePort({ environmentId, database, verify });
+}
+
+/** 公演を選ぶ前に、現在の環境で管理者本人の公演作成窓口を開く。 */
+export async function createFirebasePerformanceDirectory(
+  principals: FirebasePrincipals, environmentId: string, options: ConnectionOptions,
+) {
+  requireValue(isId(environmentId) && principals.humanApp.name === `concert:${environmentId}:human`, 'FIREBASE_ENVIRONMENT_MISMATCH');
+  let appCheck: AppCheck | undefined;
+  if (options.emulatorDatabasePort !== undefined) {
+    validateEmulator(principals, options.emulatorDatabasePort);
+  } else {
+    requireValue(!principals.humanAuth.emulatorConfig && options.appCheckSiteKey, 'APP_CHECK_REQUIRED');
+    appCheck = appCheckFor(principals.humanApp, options.appCheckSiteKey);
+  }
+  const database = getDatabase(principals.humanApp);
+  if (options.emulatorDatabasePort !== undefined) connectLocalDatabase(database, options.emulatorDatabasePort);
+  return createEnvironmentPerformancePort({
+    database, environmentId,
+
+    /** 本人の資格とApp Checkを、現在の環境で検査する。 */
+    async verify() {
+      const person = await readHumanIdentity(principals);
+      if (appCheck) await getToken(appCheck);
+      return person;
+    },
+  });
 }
 
 /** 本人・端末用の接続と、現在認可・本人証跡の操作窓口を作る。 */

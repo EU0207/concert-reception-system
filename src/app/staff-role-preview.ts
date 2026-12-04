@@ -8,7 +8,7 @@ import type { RoleChangeRequest } from '../domain/authorization/role-management.
 import type { StaffRoleUiPort, StaffRoleOutcome } from './staff-role-types.ts';
 
 /** 共通の役割計算を使い、見本の状態だけを一回ずつ変更する。 */
-export function createStaffRolePreview(scope: Scope, roster?: RoleGrant[]): StaffRoleUiPort {
+export function createStaffRolePreview(scope: Scope, roster?: RoleGrant[], includeViewer = true): StaffRoleUiPort {
   const source = createDeviceManagementPreview(scope), now = Date.now();
   const roles = roster ?? [{ ...scope, humanUid: 'preview-reception-staff', role: 'receptionist', active: true, revision: 1, startsAt: now - 1000, endsAt: now + 3 * 3600_000 }];
   const profiles = new Map<string, TemporaryProfile | null>();
@@ -21,7 +21,7 @@ export function createStaffRolePreview(scope: Scope, roster?: RoleGrant[]): Staf
       const changes = [...saved.values()].filter(item => !results.has(item.request.operationId)).map(({ request, initialPermissions }) => ({ targetUid: request.targetUid,
         input: { operationId: request.operationId, expectedRevision: request.expectedRevision, nextRole: request.nextRole, startsAt: request.startsAt, endsAt: request.endsAt, initialPermissions } }));
       const revisions = new Map(roles.map(role => [role.humanUid, role.revision]));
-      const targets = [...(roster ? [current.snapshot.role] : []), ...roles]
+      const targets = [...(roster && includeViewer ? [current.snapshot.role] : []), ...roles]
         .map(role => ({ role, profile: profiles.get(role.humanUid) ?? null }));
       return structuredClone({ snapshot: current.snapshot, serverNow: Date.now(), targets,
         pending: changes.filter(item => item.input.expectedRevision === revisions.get(item.targetUid)),

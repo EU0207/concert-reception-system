@@ -21,6 +21,6 @@
 2. RTDB Rulesは再認証トークンのUIDと認証時刻を、現在の案と役割版に照合する。15分を超えた証跡は確定に使えない。認証時刻はトークンの秒精度で案の発行時刻と比較する。再認証用のパスワードは保存しない。
 3. 管理者が本人確認済みの案を明示的に確定する。昇格後は同じスタッフアカウントで現在の役割版の本人セッションを作り、利用する端末ごとに追加準備を行う。
 
-既にGoogleを使う代理管理者がいる場合、その本人セッションは同じUIDで利用できる。新しい昇格手続きはパスワード再認証を使用する。環境所有者である管理者自身のGoogle認証と、管理者を引き継ぐ際のGoogle認証は従来の手順に従う。アプリの役割割当でFirebase側のプロジェクト権限は付与しない。
+既にGoogleを使う代理管理者がいる場合、その本人セッションは同じUIDで利用できる。新しい昇格手続きはパスワード再認証を使用する。代表者・管理者のGoogle認証は[ADR-025](ADR-025-environment-role-and-performance-creation.md)と既存の認証手順を参照する。アプリの役割割当にFirebase側のプロジェクト権限は含めない。
 
 [ADR-003](ADR-003-role-based-auth-providers.md)と[ADR-011](ADR-011-role-change-identity-binding.md)の代理管理者に関するGoogle必須条件を改訂し、[ADR-021](ADR-021-deputy-request-handoff.md)の通知方式に適用する。検証範囲は[変更案の確認記録](../technical-validation/deputy-handoff-results.md)で追跡する。

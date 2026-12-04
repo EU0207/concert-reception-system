@@ -3,9 +3,17 @@ import {
   GoogleAuthProvider,
   linkWithCredential,
   reauthenticateWithCredential,
+  signInWithCredential,
 } from 'firebase/auth';
 import { getDatabase, goOffline, goOnline, onValue, ref } from 'firebase/database';
 export { ref, get, set, onValue } from 'firebase/database';
+
+/** ローカルの既存Google資格で別ブラウザーの同じ架空本人にログインする。 */
+export async function signInFictionalGoogle(principals, identity) {
+  if (principals.humanAuth.emulatorConfig?.host !== '127.0.0.1' || !principals.humanApp.options.projectId.startsWith('demo-'))
+    throw Error('EMULATOR_REQUIRED');
+  return signInWithCredential(principals.humanAuth, GoogleAuthProvider.credential(JSON.stringify({ ...identity, email_verified: true })));
+}
 
 /** ローカルdemoに接続した端末DBだけを、直接要求の試験へ渡す。 */
 export function getFictionalDeviceDatabase(principals) {

@@ -213,7 +213,7 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
         ? '招待されたメールアドレスを入力してください。' : 'この公演に参加したメールアドレスを入力してください。'));
       else {
         const google = button('Googleでログイン', () => { void act(() => port.google()); });
-        root.append(el('p', '', '管理者・代理管理者はGoogle、公演限定スタッフはメールとパスワードでログインします。'), google);
+        root.append(el('p', '', '代表者・管理者はGoogleでログインします。スタッフ登録済みの方は、登録したメールアドレスとパスワードを使用できます。'), google);
       }
       renderEmailForm(actions, registration);
     } else {

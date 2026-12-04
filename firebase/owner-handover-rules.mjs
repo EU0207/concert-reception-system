@@ -58,6 +58,7 @@ export function ownerHandoverRules({ root, preparedAuthorization, manager }) {
   const ownRole = `${root}.child('roles').child(${f(ownDevice, 'humanUid')})`;
   const ownSession = `${root}.child('sessions').child(auth.uid)`;
   const currentOwner = `${preparedAuthorization()} && ${f(ownRole, 'role')} === 'owner'
+    && ${f(ownRole, 'environmentRole')} === null
     && ${f(`${root}.child('control')`, 'ownerUid')} === ${f(ownRole, 'humanUid')}
     && ${f(ownSession, 'humanAuthTime')} <= now && now - ${f(ownSession, 'humanAuthTime')} <= 900000`;
 
