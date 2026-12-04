@@ -28,7 +28,7 @@ test('DC343-T04・T07 通知を受けても一般受付を続け、本人が準�
   await page.getByRole('link', { name: '代理管理者を任命' }).click();
   const row = page.locator('.staff-role-card').filter({ hasText: '受付 花子' });
   await expect(row).toContainText('一般受付担当者');
-  await expect(row.getByText('代理管理者候補', { exact: true })).toBeVisible();
+  await expect(row.getByText('代理管理者候補', { exact: true })).toHaveCount(0);
   await sendAppointment(page, row);
 
   await page.getByRole('button', { name: '受付 太郎', exact: true }).click();
