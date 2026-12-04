@@ -23,9 +23,9 @@
 
 [公演限定スタッフの任命・解除画面の確認記録](development/technical-validation/staff-role-ui-results.md)はIn Review。#315の一般受付と臨時管理者の2方向、固定案の回収と追加準備の残条件を記録する。
 
-[代理管理者への変更案の画面・認可の確認](development/technical-validation/deputy-handoff-results.md)はIn Review。#339のアプリ内通知、本人確認、管理者による確定と通信量を記録する。
+[代理管理者への変更案の画面・認可の確認](development/technical-validation/deputy-handoff-results.md)はApproved。#339のアプリ内通知、本人確認、管理者による確定と通信量を記録する。
 
-[代表者・管理者の公演作成と初回端末の確認](development/technical-validation/environment-performance-results.md)はIn Review。#344の初期割当、本人別の一覧、役割失効とPCレビュー手順を記録する。
+[代表者・管理者の公演作成と初回端末の確認](development/technical-validation/environment-performance-results.md)はApproved。#344の初期割当、本人別の一覧、役割失効とPCレビュー手順を記録する。
 
 [臨時管理者の権限設定画面の確認記録](development/technical-validation/temporary-permissions-ui-results.md)はApproved。#313の固定9項目と期間、保存・再起動回収、対象実機と各業務の残条件を記録する。
 
@@ -219,6 +219,7 @@ PoCの試験用形式は製品の互換性要件にしない。最新の承認�
 | ADR-021 代理管理者への変更案の受渡し | [ADR-021-deputy-request-handoff.md](development/decisions/ADR-021-deputy-request-handoff.md) | 個別リンクとアプリ内の導線を比較し、本人確認前に必要な情報を定める | 開発者、実装担当者、試験担当者 | #321の方式レビュー | 方式の決定・変更時 | Approved（PR #322） |
 | ADR-024 代理管理者の既存メール・パスワード認証 | [ADR-024-deputy-password-authentication.md](development/decisions/ADR-024-deputy-password-authentication.md) | 依頼者の回答に基づき、昇格時と昇格後の認証条件を定める | 開発者、実装担当者、試験担当者 | #341の認証手順変更 | 認証方式変更時 | Approved（2026-12-04の依頼者回答） |
 | ADR-025 代表者と管理者の公演作成・初期割当 | [ADR-025-environment-role-and-performance-creation.md](development/decisions/ADR-025-environment-role-and-performance-creation.md) | 環境と公演の役割、作成直後の割当、最初の端末の条件を定める | 開発者、実装担当者、試験担当者 | #344の役割体系変更 | 役割・初期割当変更時 | Approved（2026-12-04の開発者決定） |
+| ADR-026 公演作成直後の代理管理者候補への招待 | [ADR-026-deputy-candidate-invitation.md](development/decisions/ADR-026-deputy-candidate-invitation.md) | 公演作成直後の案内、参加、端末承認、本人確認と最終確定をつなぐ候補方式を比較する | 開発者、実装担当者、試験担当者 | #343の設計レビュー | 招待・候補の扱い変更時 | In Review |
 | ADR-012 臨時管理者の固定権限一覧と共通役割版 | [ADR-012-temporary-admin-permission-profiles.md](development/decisions/ADR-012-temporary-admin-permission-profiles.md) | 固定一覧と自由な設定、共通版と独立版を比較する | 開発者、設計担当者、テスト担当者 | #98の設計 | 権限設定方式の判断時 | Accepted（PR #247） |
 | ADR-013 未削除公演を保護するバックアップ集合 | [ADR-013-backup-set-coverage.md](development/decisions/ADR-013-backup-set-coverage.md) | 公演別ファイルと独立目録、全公演一括出力と最新公演限定を比較する | 開発者、設計担当者、実装・試験担当者 | #250の設計是正 | 世代交代・復旧範囲の判断時 | Accepted（PR #254） |
 | ADR-014 出力監査の事前保存と中断復帰 | [ADR-014-export-audit-recovery.md](development/decisions/ADR-014-export-audit-recovery.md) | 端末での事前保存とサーバー事前記録、事後保存だけの案を比較する | 開発者、設計担当者、実装・試験担当者 | #252の設計是正 | 出力監査・再開方式の判断時 | Accepted（PR #255） |

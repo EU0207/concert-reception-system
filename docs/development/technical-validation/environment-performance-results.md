@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | In Review |
+| 状態 | Approved。2026-12-04に開発者レビューを受け、[PR #346](https://github.com/EU0207/concert-reception-system/pull/346) をmainへ統合 |
 | 関連 | [#344](https://github.com/EU0207/concert-reception-system/issues/344)、親[#263](https://github.com/EU0207/concert-reception-system/issues/263) |
 | 対象・読者 | 開発者・試験担当者。新しい公演の初期割当、初回端末と役割の失効を確認する |
 | 根拠 | [ADR-025](../decisions/ADR-025-environment-role-and-performance-creation.md)、[RTDBの保存契約](../detailed-design/rtdb-storage-contract.md) |

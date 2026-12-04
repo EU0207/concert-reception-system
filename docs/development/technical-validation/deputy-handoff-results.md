@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | In Review |
+| 状態 | Approved。2026-12-04に開発者レビューを受け、[PR #340](https://github.com/EU0207/concert-reception-system/pull/340) をmainへ統合 |
 | 関連 | [#339](https://github.com/EU0207/concert-reception-system/issues/339)、[#342](https://github.com/EU0207/concert-reception-system/issues/342)、親[#263](https://github.com/EU0207/concert-reception-system/issues/263) |
 | 対象・読者 | 開発者・試験担当者。管理者による案の発行、スタッフ本人の確認、管理者による確定を確認する |
 | 根拠 | [ADR-021の試験条件](../decisions/ADR-021-deputy-request-handoff.md#試験条件と実装への受渡し)、[DD-96-02](../detailed-design/staff-role-change-detail-design.md#dd-96-02-本人認証とuidの対応) |
