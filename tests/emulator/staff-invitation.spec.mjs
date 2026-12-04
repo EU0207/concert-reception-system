@@ -76,7 +76,7 @@ async function expectPanelGap(panels) {
   expect(next.y - (first.y + first.height)).toBeGreaterThanOrEqual(16);
 }
 
-test('INV330-S01 通常SDKで一度だけ割当を確定し、本人が同じ結果を回収して端末を申請する', async ({ page, browser }) => {
+test('INV330-S01 DC343-T02 候補の招待を一度だけ消費し、一般受付として端末を申請する', async ({ page, browser }) => {
   const fixture = await setup(page, browser), recipient = await person();
   const invitedContext = await browser.newContext(), invited = await invitedContext.newPage();
   const secondContext = await browser.newContext(), second = await secondContext.newPage();
@@ -85,16 +85,23 @@ test('INV330-S01 通常SDKで一度だけ割当を確定し、本人が同じ結
     const deviceUid = await principals(invited, fixture.settings, recipient, false);
     const secondDeviceUid = await principals(second, fixture.settings, recipient, false);
     expect(secondDeviceUid).not.toBe(deviceUid);
-    const invitation = await page.evaluate(async (email) => {
+    const { before, invitation } = await page.evaluate(async (email) => {
       const now = Date.now();
-      return window.managementPort.staffInvitations.issue({
-        email: email.toUpperCase(), role: 'receptionist',
+      const input = {
+        email: email.toUpperCase(), role: 'receptionist', purpose: 'deputyCandidate',
         startsAt: now - 1000, expiresAt: now + 120_000, endsAt: now + 180_000,
-      });
+      };
+      const port = window.managementPort.staffInvitations;
+      const before = await port.issue(input);
+      const [row] = await port.list();
+      const invitation = await port.issue(input, row);
+      return { before, invitation };
     }, recipient.email);
 
+    await expect(openInvitation(invited, fixture.scope, before.token)).rejects.toThrow(/permission.denied/i);
     const firstLink = await openInvitation(invited, fixture.scope, invitation.token);
     const secondLink = await openInvitation(second, fixture.scope, invitation.token);
+    expect(firstLink).toMatchObject({ purpose: 'deputyCandidate', role: 'receptionist', revision: 2 });
     const [applied, concurrent] = await Promise.all([
       invited.evaluate(({ token, link }) => window.invitationPort.accept(token, link, '確認スタッフ'), { token: invitation.token, link: firstLink }),
       second.evaluate(({ token, link }) => window.invitationPort.accept(token, link, '確認スタッフ'), { token: invitation.token, link: secondLink }),
@@ -117,7 +124,9 @@ test('INV330-S01 通常SDKで一度だけ割当を確定し、本人が同じ結
     expect(concurrent).toEqual(applied);
     expect(receipt).toEqual(applied);
     const stored = await readPerformance(fixture);
-    expect(stored.roles[recipient.uid]).toMatchObject({ role: 'receptionist', revision: 1 });
+    expect(stored.roles[recipient.uid]).toMatchObject({
+      role: 'receptionist', revision: 1, candidateInviteId: invitation.inviteId,
+    });
     expect(stored.devices[deviceUid]).toMatchObject({ humanUid: recipient.uid, approved: false, active: false, preparedRoleRevision: 0 });
     expect(stored.devices[secondDeviceUid]).toBeUndefined();
     const rows = await page.evaluate(() => window.managementPort.staffInvitations.list());
@@ -185,7 +194,8 @@ test('INV330-S02 確認メールなしで初回登録から受諾・端末承認
     const invitation = await page.evaluate(email => {
       const now = Date.now();
       return window.managementPort.staffInvitations.issue({
-        email, role: 'receptionist', startsAt: now - 1000, expiresAt: now + 120_000, endsAt: now + 180_000,
+        email, role: 'receptionist', purpose: 'deputyCandidate',
+        startsAt: now - 1000, expiresAt: now + 120_000, endsAt: now + 180_000,
       });
     }, email);
     const url = staffInvitationUrl('http://127.0.0.1:4181/tests/emulator/device-management-fixture.html', invitation.token);
@@ -216,6 +226,7 @@ test('INV330-S02 確認メールなしで初回登録から受諾・端末承認
     await incoming.getByLabel('表示名').fill('確認スタッフ');
     await incoming.getByRole('button', { name: '初回登録' }).click();
     await expect(incoming.getByRole('button', { name: '公演スタッフとして参加する' })).toBeVisible();
+    await expect(incoming.getByText('代理管理者候補としての招待です。', { exact: false })).toBeVisible();
     expect(registrationChecks).toHaveLength(1);
     await expect(incoming.getByRole('button', { name: /確認メール/ })).toHaveCount(0);
     const humanUid = await incoming.evaluate(() => {
@@ -230,6 +241,7 @@ test('INV330-S02 確認メールなしで初回登録から受諾・端末承認
     await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
     await expect(incoming.getByText('申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
     const before = await readPerformance(fixture);
+    expect(before.roles[humanUid]).toMatchObject({ role: 'receptionist', candidateInviteId: invitation.inviteId });
     const deviceUid = Object.keys(before.devices).find(uid => before.devices[uid].humanUid === humanUid);
     expect(before.devices[deviceUid]).toMatchObject({ active: false, approved: false, preparedRoleRevision: 0 });
 
@@ -464,7 +476,7 @@ test('INV330-S04 一覧をページ単位で取得し、同版再訪では本文
       const now = Date.now();
       for (let i = 1; i <= 31; i++) {
         await directory.issue({ email: `staff-${i}@example.invalid`, role: 'receptionist', startsAt: now - 1000,
-          expiresAt: now + 120_000, endsAt: now + 180_000 });
+          expiresAt: now + 120_000, endsAt: now + 180_000, ...(i % 2 && { purpose: 'deputyCandidate' }) });
         if ([1, 10, 30, 31].includes(i)) {
           measurements.length = 0;
           const data = await window.makeDirectory().directory();
@@ -484,7 +496,7 @@ test('INV330-S04 一覧をページ単位で取得し、同版再訪では本文
       await directory.directory(60);
       const reconnected = [...measurements];
       await directory.issue({ email: all.rows[0].email, role: 'receptionist', startsAt: now - 1000,
-        expiresAt: now + 120_000, endsAt: now + 180_000 }, all.rows[0]);
+        expiresAt: now + 120_000, endsAt: now + 180_000, purpose: all.rows[0].purpose }, all.rows[0]);
       measurements.length = 0;
       const updated = await directory.directory(60);
       const delta = [...measurements];

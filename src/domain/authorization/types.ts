@@ -23,6 +23,8 @@ export interface RoleGrant extends Scope {
   humanUid: string;
   /** 公演内のスタッフ表示に使う。本人の識別にはUIDを使う。 */
   displayName?: string;
+  /** 代理管理者候補として参加した招待。候補の表示にだけ使用する。 */
+  candidateInviteId?: string;
   role: StaffRole;
   /** 新規公演の初期管理権限を、環境の現在割当と照合する。 */
   environmentRole?: 'representative' | 'manager';

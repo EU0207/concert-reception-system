@@ -51,6 +51,20 @@ test('ENV344-S01 管理者が作成し、代表者と管理者がそれぞれ最
       }, { environmentId, performanceId });
       expect(result).toEqual({ prepared: 'owner', roles: ['manager', 'representative'] });
     }
+    for (const target of [page, managerPage]) {
+      const issued = await target.evaluate(async (email) => {
+        const invitations = window.performancePort.staffInvitations;
+        const now = Date.now();
+        await invitations.issue({
+          email, role: 'receptionist', purpose: 'deputyCandidate',
+          startsAt: now, expiresAt: now + 600_000, endsAt: now + 3_600_000,
+        });
+        const [row] = await invitations.list();
+        await invitations.cancel(row);
+        return { purpose: row.purpose, remaining: (await invitations.list()).length };
+      }, `candidate-${randomUUID()}@example.invalid`);
+      expect(issued).toEqual({ purpose: 'deputyCandidate', remaining: 0 });
+    }
     await managerPage.evaluate(async () => {
       await window.performancePort.initializePerformanceControl();
       await window.performancePort.initializePerformanceBusiness(1);

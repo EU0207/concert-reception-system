@@ -12,6 +12,7 @@ const recipients = 'staffInvitationRecipients';
 const head = 'staffInvitationHead';
 const staffProfiles = 'staffProfiles';
 const linkFields = ['performanceId', 'inviteId', 'revision', 'role', 'startsAt', 'endsAt', 'expiresAt'];
+const matchingLinkFields = [...linkFields, 'purpose'];
 const rowFields = [...linkFields, 'email', 'status', 'issuedAt', 'issuedBy', 'changedAt', 'acceptedUid'];
 const inviteIdPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
 const permissionKeys = [
@@ -20,11 +21,11 @@ const permissionKeys = [
 ];
 
 /** 既存の厳密なレコードと同じように、必須項目・削除・追加項目を制限する。 */
-function record(fields, read, write, remove = 'false') {
+function record(fields, read, write, remove = 'false', optional = []) {
   return {
     '.read': read,
     '.write': `(newData.exists() && newData.hasChildren(${JSON.stringify(fields)}) && (${write})) || (!newData.exists() && (${remove}))`,
-    ...Object.fromEntries(fields.map((key) => [key, { '.validate': true }])),
+    ...Object.fromEntries([...fields, ...optional].map((key) => [key, { '.validate': true }])),
     $other: { '.validate': false },
   };
 }
@@ -58,7 +59,7 @@ function open(link, performance, digest) {
   const id = value(link, 'inviteId');
   const row = rowAt(performance, id);
 
-  return `${link}.exists() && ${row}.exists() && ${equal(link, row, linkFields)}
+  return `${link}.exists() && ${row}.exists() && ${equal(link, row, matchingLinkFields)}
     && ${keyAt(performance, id)}.val() === ${digest} && ${value(row, 'status')} === 'pending'
     && ${value(row, 'issuedAt')} <= now && now < ${value(row, 'expiresAt')}
     && now < ${value(row, 'endsAt')} && now < ${value(`${performance}.child('control')`, 'staffDeadline')}
@@ -72,6 +73,16 @@ function recentManager(performance, manager) {
   const authTime = value(`${performance}.child('sessions').child(auth.uid)`, 'humanAuthTime');
 
   return `(${manager} && ${authTime} <= now && now - ${authTime} <= 900000)`;
+}
+
+/** 代理管理者候補を扱う操作では、現在の公演の代表者・管理者を要求する。 */
+function canManagePurpose(performance, row) {
+  const purpose = value(row, 'purpose');
+  const actor = value(`${performance}.child('devices').child(auth.uid)`, 'humanUid');
+  const actorRole = value(`${performance}.child('roles').child(${actor})`, 'role');
+
+  return `(${purpose} === null || (${purpose} === 'deputyCandidate'
+    && ${value(row, 'role')} === 'receptionist' && ${actorRole} === 'owner'))`;
 }
 
 /** 一覧の更新版は1だけ進め、同時に保存する1行と紐付ける。 */
@@ -100,6 +111,7 @@ function cancellation(change, manager) {
   const prior = recipientAt(before, row);
   const next = recipientAt(after, row);
   return `(${recentManager(before, manager)} && ${value(row, 'status')} === 'pending'
+    && ${canManagePurpose(before, row)}
     && (${value(prior, 'inviteId')} === ${id} && ${value(prior, 'acceptedUid')} === '' ? !${next}.exists()
       : (${equal(prior, next, ['inviteId', 'acceptedUid', 'expiresAt'])}))
     && ${consume(change)})`;
@@ -124,7 +136,8 @@ function issuance(performance, id, row, previous, manager, integer) {
   return `(${recentManager(performance, manager)} && ${value(row, 'inviteId')} === ${id}
     && ${id}.matches(/${inviteIdPattern}/) && ${value(row, 'status')} === 'pending' && ${value(row, 'acceptedUid')} === ''
     && (!${previous}.exists() || ${value(previous, 'status')} === 'pending' || ${value(previous, 'status')} === 'cancelled')
-    && (!${previous}.exists() || ${value(row, 'email')} === ${value(previous, 'email')})
+    && (!${previous}.exists() || (${equal(row, previous, ['email', 'purpose'])}))
+    && ${canManagePurpose(performance, row)}
     && ${value(row, 'revision')} === (${previous}.exists() ? ${value(previous, 'revision')} + 1 : 1)
     && ${value(row, 'issuedAt')} === now && ${value(row, 'issuedBy')} === ${value(actorDevice, 'humanUid')}
     && ${row}.child('email').isString() && ${value(row, 'email')}.length <= 254
@@ -159,6 +172,7 @@ function acceptance({ before, after, postEnvironment, id, digest, uid, performan
     && !${priorRole}.exists() && ${revision} === 1
     && ${value(role, 'environmentId')} === $environmentId && ${value(role, 'performanceId')} === ${performanceId}
     && ${value(role, 'humanUid')} === ${uid} && ${value(role, 'lastOperationId')} === ${id}
+    && ${value(role, 'candidateInviteId')} === (${value(previous, 'purpose')} === 'deputyCandidate' ? ${id} : null)
     && ${value(role, 'active')} === true && ${equal(role, previous, ['role', 'startsAt', 'endsAt'])}
     && ${role}.child('displayName').isString() && ${value(role, 'displayName')} === ${value(staff, 'displayName')}
     && (${priorStaff}.exists() || (${staff}.exists() && ${value(staff, 'firstInvitationId')} === ${id}
@@ -180,7 +194,7 @@ export function invitationPerformanceRules({ manager, integer }) {
   const priorDigest = `${keyAt(performanceRoot, '$inviteId')}.val()`;
   const issued = `${issuance(performanceRoot, '$inviteId', 'newData', 'data', manager, integer)}
     && ${reserveRecipient(performanceRoot, post, 'newData', '$inviteId')}
-    && !${oldLink}.exists() && ${newLink}.exists() && ${equal('newData', newLink, linkFields)}
+    && !${oldLink}.exists() && ${newLink}.exists() && ${equal('newData', newLink, matchingLinkFields)}
     && (!data.exists() || !${postEnvironment}.child('${links}').child(${priorDigest}).exists())
     && ${value('newData', 'performanceId')} === $performanceId`;
   const change = { before: performanceRoot, after: post, postEnvironment, id: '$inviteId', digest: priorDigest,
@@ -206,7 +220,7 @@ export function invitationPerformanceRules({ manager, integer }) {
     rows: {
       '.read': `${manager} && (query.orderByKey || query.orderByChild === 'changedAt') && query.limitToFirst > 0 && query.limitToFirst <= 30`,
       '.indexOn': ['changedAt'],
-      $inviteId: record(rowFields, manager, `(${nextHead(performanceRoot, post, '$inviteId', 'newData')}) && (${issued})`, remove),
+      $inviteId: record(rowFields, manager, `(${nextHead(performanceRoot, post, '$inviteId', 'newData')}) && (${issued})`, remove, ['purpose']),
     },
     head: record(['inviteId', 'revision', 'changedAt', 'count'], manager, `(${nextHead(performanceRoot, 'newData.parent()', value('newData', 'inviteId'), rowAt('newData.parent()', value('newData', 'inviteId')))})
       && (${value(rowAt(performanceRoot, value('newData', 'inviteId')), 'status')} !== ${value(rowAt('newData.parent()', value('newData', 'inviteId')), 'status')}
@@ -287,8 +301,8 @@ export function invitationEnvironmentRules({ managerFor, integer }) {
           && ${invitee(rowAt(lookupPerformance, value('data', 'inviteId')))}`,
         `!data.exists() && $digest.matches(/^[0-9a-f]{64}$/)
           && ${issuance(before, id, row, rowAt(before, id), managerFor(performanceId), integer)}
-          && ${equal('newData', row, linkFields)} && ${keyAt(after, id)}.val() === $digest`,
-        `data.exists() && ((${replace}) || (${cancellation(deletion, oldManager)}) || (${acceptance(deletion)}))`),
+          && ${equal('newData', row, matchingLinkFields)} && ${keyAt(after, id)}.val() === $digest`,
+        `data.exists() && ((${replace}) || (${cancellation(deletion, oldManager)}) || (${acceptance(deletion)}))`, ['purpose']),
         expiresAt: {
           '.validate': true,
           // 初回登録前は有効なリンクの期限だけを返し、公演や招待先は開示しない。

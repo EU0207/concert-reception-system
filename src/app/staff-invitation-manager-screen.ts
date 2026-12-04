@@ -9,7 +9,9 @@ const pageSize = 30;
 const defaultInvitationDuration = 30 * 60_000;
 
 export interface StaffInvitationManagerUiPort {
-  directory(limit: number): Promise<{ rows: StaffInvitationRow[]; hasMore: boolean; serverNow: number; staffDeadline: number }>;
+  directory(limit: number): Promise<{
+    rows: StaffInvitationRow[]; hasMore: boolean; serverNow: number; staffDeadline: number; canInviteCandidate: boolean;
+  }>;
   issue(input: StaffInvitationInput, previous?: StaffInvitationRow): Promise<{ token: string }>;
   cancel(row: StaffInvitationRow): Promise<void>;
   onInvalidate(listener: () => void): () => void;
@@ -36,6 +38,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
   const feedback = formError('スタッフ招待を確認してください');
   let rows: StaffInvitationRow[] = [], more = false, serverNow = 0, staffDeadline = 0, loadedAt = 0, count = pageSize;
   let busy = false, authorized = false, disposed = false, generation = 0;
+  let canInviteCandidate = false;
   let dialog: HTMLDialogElement | undefined;
   let renewingDialog: HTMLDialogElement | undefined;
 
@@ -51,6 +54,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       const page = await port.directory(limit);
       if (disposed || current !== generation) return;
       rows = page.rows; more = page.hasMore; serverNow = page.serverNow; staffDeadline = page.staffDeadline;
+      canInviteCandidate = page.canInviteCandidate;
       loadedAt = performance.now(); count = limit; authorized = true;
       status.textContent = `${rows.length}件を表示しています。`;
     } catch (cause) {
@@ -83,7 +87,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
   }
 
   /** 発行内容を入力し、同じダイアログで宛先と期限を確認してから送信する。 */
-  function showIssue(previous?: StaffInvitationRow) {
+  function showIssue(previous?: StaffInvitationRow, candidate = previous?.purpose === 'deputyCandidate') {
     const form = el('form', 'authentication-form');
     const email = el('input');
     email.type = 'email'; email.required = true; email.maxLength = 254; email.value = previous?.email ?? '';
@@ -93,6 +97,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       const option = el('option', '', label); option.value = value!; role.append(option);
     }
     role.value = previous?.role ?? 'receptionist';
+    role.disabled = candidate;
     const start = el('input'), end = el('input'), expiry = el('input');
     const openedAt = Math.floor(serverNow + (performance.now() - loadedAt));
     const fields = [
@@ -126,10 +131,15 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     deadlineHelp.id = `invitation-deadline-${crypto.randomUUID()}`;
     end.setAttribute('aria-describedby', deadlineHelp.id);
     form.noValidate = true;
-    form.append(label('招待先メールアドレス', email), label('割り当てる役割', role),
+    form.append(label('招待先メールアドレス', email));
+    form.append(candidate
+      ? el('p', 'muted', '参加時の役割は一般受付担当者です。')
+      : label('割り当てる役割', role));
+    form.append(
       label('役割の利用開始', start), label('役割の利用終了', end), deadlineHelp,
       label('招待リンクの有効期限', expiry), error.element, verificationError.element, verificationStatus);
-    dialog = showDialog(previous ? '招待リンクを再発行' : 'スタッフを招待', form, [submit, refresh], 'キャンセル');
+    dialog = showDialog(previous ? '招待リンクを再発行' : candidate ? '代理管理者候補として招待' : 'スタッフを招待',
+      form, [submit, refresh], 'キャンセル');
     const currentDialog = dialog;
 
     /** 同じ本人の確認を更新し、再送せずに入力中のフォームを操作できる状態へ戻す。 */
@@ -201,7 +211,10 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       verificationError.show('');
       verificationStatus.hidden = true;
       try {
-        const result = await port.issue({ email: email.value, role: role.value as StaffInvitationInput['role'], startsAt, endsAt, expiresAt }, previous);
+        const result = await port.issue({
+          email: email.value, role: role.value as StaffInvitationInput['role'], startsAt, endsAt, expiresAt,
+          ...(candidate && { purpose: 'deputyCandidate' }),
+        }, previous);
         if (disposed || !authorized || !currentDialog.open) return;
         currentDialog.close();
         showLink(result.token);
@@ -264,11 +277,18 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     const toolbar = actionGroup(button('最新の状態を確認', () => { void load(); }, 'button secondary'));
     if (authorized) toolbar.prepend(button('スタッフを招待', () => showIssue()),
       button('端末管理', openDevices, 'button secondary'));
+    if (authorized && canInviteCandidate) {
+      toolbar.prepend(button('代理管理者候補として招待', () => showIssue(undefined, true)));
+    }
     root.append(toolbar);
     for (const row of rows) {
       const card = el('article', 'panel stack');
       const display = row.expiresAt <= serverNow ? '期限切れ' : '発行済み';
       card.append(el('h2', '', row.email), el('p', 'pill', display));
+      if (row.purpose === 'deputyCandidate') {
+        card.append(el('p', 'pill pill--candidate', '代理管理者候補'));
+        if (!canInviteCandidate) { root.append(card); continue; }
+      }
       const actions = actionGroup();
       actions.append(button('リンクを再発行', () => showIssue(row), 'button secondary'),
         button('取消し', () => confirmCancel(row), 'button secondary'));

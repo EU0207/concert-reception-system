@@ -287,6 +287,7 @@ export function createStaffRoleScreen(
         const roleLabel = staffRoleDisplayName(role, now, view.snapshot.staffDeadline);
         card.append(el('h3', '', role.displayName || roleLabel + '（' + role.humanUid.slice(-8) + '）'));
         if (role.displayName) card.append(el('p', 'pill', roleLabel));
+        if (role.candidateInviteId) card.append(el('p', 'pill pill--candidate', '代理管理者候補'));
         card.append(
           el('p', 'muted', expired ? '臨時任期は終了しました。' : '有効期間：' + new Date(role.startsAt).toLocaleString('ja-JP') + ' ～ ' + new Date(role.endsAt).toLocaleString('ja-JP')));
         if (!role.active) card.append(el('p', 'notice', 'この本人の役割は無効です。任命で停止解除はできません。'));

@@ -15,6 +15,7 @@ export const STAFF_INVITATION_PAGE_SIZE = 30;
 export interface StaffInvitationInput {
   email: string;
   role: 'receptionist' | 'temporary';
+  purpose?: 'deputyCandidate';
   startsAt: number;
   endsAt: number;
   expiresAt: number;
@@ -169,14 +170,16 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
       cached = { actor, head: version, rows: current, through };
       const sorted = [...current.keys()].sort().slice(0, limit);
       const pending = sorted.map((id) => current.get(id)!).filter(row => row.status === 'pending');
-      const expired = pending.find(row => row.expiresAt <= serverNow);
+      const expired = pending.find(row => row.expiresAt <= serverNow
+        && (!row.purpose || snapshot.role.role === 'owner'));
       if (expired && !cleanupAttempted && serverNow - snapshot.session.humanAuthTime <= RECENT_AUTH_WINDOW) {
         // 管理者の一覧操作につき1件だけ整理し、期限切れを探す全件取得や定期処理は追加しない。
         cleanupAttempted = true;
         if (await removePending(expired).then(() => true, () => false)) continue;
       }
       return { rows: pending.filter(row => row.expiresAt > serverNow),
-        hasMore: version.count > sorted.length, serverNow, staffDeadline: snapshot.staffDeadline };
+        hasMore: version.count > sorted.length, serverNow, staffDeadline: snapshot.staffDeadline,
+        canInviteCandidate: snapshot.role.role === 'owner' };
     }
 
     throw new Error('INVITATION_LIST_CHANGED');
@@ -188,12 +191,15 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     const email = input.email.trim().toLowerCase();
     requireValue(email.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(email), 'INVALID_INVITATION_EMAIL');
     requireValue(input.role === 'receptionist' || input.role === 'temporary', 'INVALID_INVITATION_ROLE');
+    requireValue(input.purpose === undefined || (input.purpose === 'deputyCandidate'
+      && input.role === 'receptionist' && snapshot.role.role === 'owner'), 'INVALID_INVITATION_PURPOSE');
     requireValue([input.startsAt, input.endsAt, input.expiresAt].every(Number.isSafeInteger)
       && input.startsAt >= 0 && input.startsAt < input.endsAt
       && serverNow < input.expiresAt && input.expiresAt <= input.endsAt, 'INVALID_INVITATION_PERIOD');
     requireValue(input.endsAt <= snapshot.staffDeadline, 'INVITATION_STAFF_DEADLINE_EXCEEDED');
     requireValue(!previous || (isId(previous.inviteId) && previous.performanceId === context.scope.performanceId
-      && previous.status !== 'accepted' && email === previous.email), 'INVALID_INVITATION_REISSUE');
+      && previous.status !== 'accepted' && email === previous.email && input.purpose === previous.purpose),
+    'INVALID_INVITATION_REISSUE');
 
     // 追加端末リンクと同じ乱数長・SHA-256方式を使い、保存先とURLの入口で用途を区別する。
     const { token, digest } = await createOwnerDeviceToken();
@@ -202,6 +208,7 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
       inviteId: previous?.inviteId ?? crypto.randomUUID(),
       revision: (previous?.revision ?? 0) + 1,
       role: input.role, startsAt: input.startsAt, endsAt: input.endsAt, expiresAt: input.expiresAt,
+      ...(input.purpose && { purpose: input.purpose }),
     };
     const rowPath = `${rows}/${link.inviteId}`;
     const keyPath = `${performance}/staffInvitationKeys/${link.inviteId}`;
@@ -269,7 +276,8 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
 
   /** 管理者の明示操作で、現在発行中のリンクを取り消す。 */
   async function cancel(row: StaffInvitationRow) {
-    await manager(context);
+    const { snapshot } = await manager(context);
+    requireValue(!row.purpose || snapshot.role.role === 'owner', 'INVALID_INVITATION_PURPOSE');
     return removePending(row);
   }
 
@@ -323,6 +331,7 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
       environmentId: context.environmentId, performanceId: link.performanceId,
       humanUid: human.uid, role: link.role, active: true, revision: 1,
       startsAt: link.startsAt, endsAt: link.endsAt, lastOperationId: link.inviteId,
+      ...(link.purpose === 'deputyCandidate' && { candidateInviteId: link.inviteId }),
     };
     const writes: Record<string, unknown> = {
       [`${performance}/staffInvitations/${link.inviteId}`]: null,
