@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createRoleChangeRequest,
-  createGoogleAcceptance,
+  createPasswordAcceptance,
   commitRoleChange,
   changeTemporaryPermissions,
   TEMPORARY_PERMISSIONS,
@@ -77,27 +77,26 @@ test('DD96-T01・02 管理者の6方向と代理の2方向だけを許可する'
   assert.equal(allowed, 8);
 });
 
-test('DD96-T03～07 代理への昇格には同じUID・変更案・版のGoogle証跡を求める', () => {
+test('DD96-T03～07 代理への昇格には同じUID・変更案・版のパスワード再認証証跡を求める', () => {
   const actor = snapshot(),
     person = target('receptionist');
   const request = createRoleChangeRequest(actor, person, input('deputy'), now);
   const identity = {
     uid: person.humanUid,
-    emailVerified: true,
-    provider: 'google.com',
+    emailVerified: false,
+    provider: 'password',
     authenticatedAt: now - 900000,
   };
-  const acceptance = createGoogleAcceptance(request, identity, now);
+  const acceptance = createPasswordAcceptance(request, identity, now);
   assert.equal(commitRoleChange(actor, person, request, acceptance, now).role.revision, 2);
   assert.throws(() => commitRoleChange(actor, person, request, null, now));
   for (const patch of [
     { uid: 'other' },
-    { provider: 'password' },
-    { emailVerified: false },
+    { provider: 'google.com' },
     { authenticatedAt: now - 900001 },
     { authenticatedAt: now + 1 },
   ]) {
-    assert.throws(() => createGoogleAcceptance(request, { ...identity, ...patch }, now));
+    assert.throws(() => createPasswordAcceptance(request, { ...identity, ...patch }, now));
   }
   for (const patch of [
     { operationId: person.performanceId },

@@ -46,8 +46,8 @@ function roleValid(node, performance = '$performanceId') {
 
 /** 役割に対応する本人の認証方式を検査するRules式を作る。 */
 function provider(role, providerExpression) {
-  return `((${field(role, 'role')} === 'owner' || ${field(role, 'role')} === 'deputy')
-    ? ${providerExpression} === 'google.com' : ${providerExpression} === 'password')`;
+  return `((${providerExpression} === 'google.com' && (${field(role, 'role')} === 'owner' || ${field(role, 'role')} === 'deputy'))
+    || (${providerExpression} === 'password' && ${field(role, 'role')} !== 'owner'))`;
 }
 
 /** 本人と端末の結合・現在役割と期限を検査する共通Rules式を作る。 */

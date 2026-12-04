@@ -4,7 +4,7 @@ import { get, onValue, ref, set, update, serverTimestamp } from 'firebase/databa
 import type { Database } from 'firebase/database';
 import {
   createRoleChangeRequest,
-  createGoogleAcceptance,
+  createPasswordAcceptance,
   commitRoleChange,
   changeTemporaryPermissions,
   createAuthorizationAudit,
@@ -13,7 +13,7 @@ import {
 } from '../../domain/authorization/role-management.ts';
 import type {
   RoleChangeRequest,
-  GoogleAcceptance,
+  RoleChangeAcceptance,
   RoleManagementPlan,
 } from '../../domain/authorization/role-management.ts';
 import type {
@@ -39,6 +39,7 @@ interface Context {
   humanDatabase: Database;
   deviceDatabase: Database;
   root: string;
+  scope: Pick<RoleChangeRequest, 'environmentId' | 'performanceId'>;
   verify(): Promise<HumanIdentity>;
   serverNow(): Promise<number>;
   fetchCurrent(): Promise<{ snapshot: AuthorizationSnapshot; serverNow: number }>;
@@ -164,30 +165,23 @@ export function createRoleManagementPort(context: Context) {
     return publishRoleRequest(request, assertAuthorized, request.nextRole === 'deputy');
   }
 
-  /** 対象本人のGoogle認証で、役割変更の本人確認証跡を保存する。 */
-  async function acceptGoogle(id: string, expected?: DeputyChange): Promise<GoogleAcceptance> {
+  /** 対象本人のパスワード再認証を、案の本文を取得せずに記録する。 */
+  async function acceptPassword(targetUid: string, expected: DeputyChange): Promise<RoleChangeAcceptance> {
+    const id = expected.operationId;
     operationId(id);
 
     const human = await context.verify();
-    const request = (await read(
-      context.humanDatabase,
-      `roleChangeRequests/${id}`,
-    )) as RoleChangeRequest;
-
-    requireValue(request && (!expected || Object.entries(deputyChange(request)).every(
-      ([key, value]) => expected[key as keyof DeputyChange] === value,
-    )), 'ROLE_REQUEST_MISSING');
-
     const now = await context.serverNow();
-    requireValue(now < request.endsAt, 'ROLE_REQUEST_EXPIRED');
-    const acceptance = createGoogleAcceptance(request, human, now);
+    requireValue(now < expected.endsAt, 'ROLE_REQUEST_EXPIRED');
+    const acceptance = createPasswordAcceptance({ ...context.scope, ...expected, targetUid }, human, now);
     const path = `roleChangeAcceptances/${id}`;
     try {
       await set(ref(context.humanDatabase, `${context.root}/${path}`), acceptance);
     } catch (cause) {
       // 同じ本人確認が既に保存済みなら、重複して記録せずに結果を返す。
-      const stored = await read(context.humanDatabase, path) as GoogleAcceptance | null;
-      if (stored?.targetUid !== human.uid || stored.authenticatedAt !== acceptance.authenticatedAt) throw cause;
+      const stored = await read(context.humanDatabase, path) as RoleChangeAcceptance | null;
+      if (stored?.targetUid !== human.uid || stored.provider !== 'password'
+        || stored.authenticatedAt !== acceptance.authenticatedAt) throw cause;
     }
 
     return acceptance;
@@ -209,7 +203,7 @@ export function createRoleManagementPort(context: Context) {
     const [role, request, acceptance] = await Promise.all([
       target(uid),
       read(context.deviceDatabase, `roleChangeRequests/${pending.operationId}`) as Promise<RoleChangeRequest | null>,
-      read(context.deviceDatabase, `roleChangeAcceptances/${pending.operationId}`) as Promise<GoogleAcceptance | null>,
+      read(context.deviceDatabase, `roleChangeAcceptances/${pending.operationId}`) as Promise<RoleChangeAcceptance | null>,
     ]);
     const now = await context.serverNow();
     if (!request || !role.active || role.startsAt > now || role.endsAt <= now
@@ -286,7 +280,7 @@ export function createRoleManagementPort(context: Context) {
           ? ((await read(
               context.deviceDatabase,
               `roleChangeAcceptances/${id}`,
-            )) as GoogleAcceptance | null)
+            )) as RoleChangeAcceptance | null)
           : null;
 
       // 新しい初期設定は保全済み入力だけを使用し、欠損を全ONへ補わない。
@@ -454,7 +448,7 @@ export function createRoleManagementPort(context: Context) {
     return { ...current, targets };
   }
 
-  return { target, saveRoleRequest, saveRoleInput, acceptGoogle, watchDeputyChange, deputyStatus, savePermissionInput, commit, cancel, receipt,
+  return { target, saveRoleRequest, saveRoleInput, acceptPassword, watchDeputyChange, deputyStatus, savePermissionInput, commit, cancel, receipt,
     listTemporaryPermissions, readTemporaryPermissionProfile, listStaffRoles };
 }
 

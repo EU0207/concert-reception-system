@@ -263,15 +263,16 @@ export function roleManagementRules({ root, preparedAuthorization, currentAuthor
           ? ${f(c(newProfile, 'permissions'), key)} : false)`,
         )
         .join(' && ')}`;
-    const google = `(${f(request, 'nextRole')} !== 'deputy' || (${acceptance}.exists()
+    const confirmed = `(${f(request, 'nextRole')} !== 'deputy' || (${acceptance}.exists()
       && ${scope(acceptance)} && ${f(acceptance, 'schemaVersion')} === 1
       && ${f(acceptance, 'operationId')} === ${operationId} && ${f(acceptance, 'targetUid')} === ${uid}
       && ${f(acceptance, 'expectedRevision')} === ${f(before, 'revision')}
-      && ${f(acceptance, 'provider')} === 'google.com' && ${f(acceptance, 'authenticatedAt')} <= now
+      && (${f(acceptance, 'provider')} === 'password' || ${f(acceptance, 'provider')} === 'google.com')
+      && ${f(acceptance, 'authenticatedAt')} <= now
       && now - ${f(acceptance, 'authenticatedAt')} <= 900000))`;
     const changed =
       kind === 'roleChange'
-        ? `${requestValid(request, operationId, before)} && ${google}
+        ? `${requestValid(request, operationId, before)} && ${confirmed}
         && ${deputyTerminal(post, request, operationId)}
         && ${f(after, 'role')} === ${f(request, 'nextRole')}
         && ${equalFields(after, request, ['startsAt', 'endsAt'])}
@@ -402,10 +403,9 @@ export function roleManagementRules({ root, preparedAuthorization, currentAuthor
     ],
     `${manager} || (auth != null && auth.uid === data.child('targetUid').val())`,
     `auth != null && (!data.exists() || ${f('data', 'authenticatedAt')} < ${f('newData', 'authenticatedAt')})
-      && auth.token.email_verified === true
-      && auth.token.firebase.sign_in_provider === 'google.com' && ${scope('newData')}
+      && auth.token.firebase.sign_in_provider === 'password' && ${scope('newData')}
       && newData.child('schemaVersion').val() === 1 && newData.child('operationId').val() === $operationId
-      && newData.child('targetUid').val() === auth.uid && newData.child('provider').val() === 'google.com'
+      && newData.child('targetUid').val() === auth.uid && newData.child('provider').val() === 'password'
       && newData.child('expectedRevision').val() === ${f(acceptanceRequest, 'expectedRevision')}
       && ${f(acceptanceRequest, 'targetUid')} === auth.uid && ${f(acceptanceRequest, 'nextRole')} === 'deputy'
       && ${targetActive(role(root, 'auth.uid'))}
@@ -414,6 +414,7 @@ export function roleManagementRules({ root, preparedAuthorization, currentAuthor
       && now < ${f(acceptanceRequest, 'endsAt')}
       && !${root}.child('roleChangeResults').child($operationId).exists()
       && newData.child('authenticatedAt').val() === auth.token.auth_time * 1000
+      && auth.token.auth_time * 1000 + 999 >= ${f(acceptanceRequest, 'requestedAt')}
       && auth.token.auth_time * 1000 <= now && now - auth.token.auth_time * 1000 <= 900000`,
   );
   const newProfile = record(

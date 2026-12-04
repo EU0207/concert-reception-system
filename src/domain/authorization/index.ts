@@ -11,17 +11,17 @@ export {
   createPersonSession,
   validateAuthorization,
   validateTemporaryProfile,
-  providerFor,
+  allowsHumanProvider,
   requireRecentAuthentication,
   validUid,
   RECENT_AUTH_WINDOW,
   SESSION_LIFETIME,
 } from './policy.ts';
 export { offlineDeadline } from './deadline.ts';
-export type { RoleChangeRequest, GoogleAcceptance, RoleManagementPlan } from './role-management.ts';
+export type { RoleChangeRequest, RoleChangeAcceptance, RoleManagementPlan } from './role-management.ts';
 export {
   createRoleChangeRequest,
-  createGoogleAcceptance,
+  createPasswordAcceptance,
   commitRoleChange,
   changeTemporaryPermissions,
   createAuthorizationAudit,

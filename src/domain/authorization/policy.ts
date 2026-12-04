@@ -28,9 +28,10 @@ export function validUid(value: unknown): value is string {
   );
 }
 
-/** 現在役割に必要な本人の認証方式を返す。 */
-export function providerFor(role: StaffRole): HumanProvider {
-  return role === 'owner' || role === 'deputy' ? 'google.com' : 'password';
+/** 現在役割で、指定された本人の認証方式を使用できるか判定する。 */
+export function allowsHumanProvider(role: StaffRole, provider: HumanProvider): boolean {
+  return (provider === 'google.com' && (role === 'owner' || role === 'deputy'))
+    || (provider === 'password' && role !== 'owner');
 }
 
 /** 本人の再認証が、現在時刻から15分以内か検証する。 */
@@ -109,7 +110,7 @@ export function validateAuthorization(
       session.humanAuthTime <= session.issuedAt,
     'SESSION_EXPIRED_OR_INVALID',
   );
-  requireValue(session.authProvider === providerFor(role.role), 'AUTH_PROVIDER_MISMATCH');
+  requireValue(allowsHumanProvider(role.role, session.authProvider), 'AUTH_PROVIDER_MISMATCH');
   requireValue(states.includes(snapshot.state), 'INVALID_PERFORMANCE_STATE');
 
   if (role.role === 'temporary' || role.role === 'receptionist') {
@@ -288,7 +289,7 @@ export function createPersonSession(
       identity.uid === device.humanUid &&
       identity.uid !== device.deviceUid &&
       (identity.provider === 'password' || identity.emailVerified === true) &&
-      identity.provider === providerFor(role.role),
+      allowsHumanProvider(role.role, identity.provider),
     'HUMAN_IDENTITY_REQUIRED',
   );
   requireValue(

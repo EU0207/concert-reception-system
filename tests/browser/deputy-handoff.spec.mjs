@@ -31,8 +31,10 @@ test('DEPUTY339-UI01 本人だけに通知し、変更案を確認した本人�
   await page.getByRole('button', { name: '受付 花子', exact: true }).click();
   await page.getByRole('button', { name: '通知 対応が必要' }).click();
   await page.getByRole('button', { name: '代理管理者への変更案を確認' }).click();
-  await page.getByRole('button', { name: 'Googleアカウントを連携する' }).click();
-  await page.getByRole('button', { name: 'Googleで本人確認する' }).click();
+  await page.getByRole('button', { name: '本人確認する', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('現在のパスワードを入力してください。');
+  await page.getByLabel('現在のパスワード').fill('fictional-preview');
+  await page.getByRole('button', { name: '本人確認する', exact: true }).click();
   await expect(page.getByText('本人確認が完了しました。', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
 

@@ -1073,6 +1073,7 @@ select:not([multiple], [size]):enabled {
 .permission-edit-dialog > .form-error { flex-shrink: 0; margin-top: 12px; }
 .permission-edit-body { min-height: 0; overflow-y: auto; }
 .permission-period { display: grid; gap: 12px; margin-top: 16px; }
+.permission-period[hidden] { display: none; }
 .permission-period .seat-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .permission-period input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #c8d5cd; border-radius: 8px; font: inherit; }
 .permission-row { margin: 8px 0; }

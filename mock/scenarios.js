@@ -712,7 +712,7 @@ handle = function (action) {
     const nextRole = $('role-target')?.value;
     if (S.screen !== 'staff' || !d || !changeableRoles(d).includes(nextRole)) return toast('変更できる役割を選んでください');
     S.pendingRoleChange = { id: d.id, accountId: d.accountId, previousRole: d.role, nextRole };
-    return confirmAction('役割変更の確認', `${esc(d.name)}の利用者：${esc(d.role)} → ${esc(nextRole)}。同じ利用者の端末はすべて追加準備待ちになります。${nextRole === '臨時管理者' ? `有効期限：${roleChangeDeadline()}。` : ''}${nextRole === '代理管理者' ? '本番では本人のGoogle認証とアカウントの対応付けを確認します。' : ''}実際の権限・認証は変更しません。`, `roleCommit:${d.id}`);
+    return confirmAction('役割変更の確認', `${esc(d.name)}の利用者：${esc(d.role)} → ${esc(nextRole)}。同じ利用者の端末はすべて追加準備待ちになります。${nextRole === '臨時管理者' ? `有効期限：${roleChangeDeadline()}。` : ''}${nextRole === '代理管理者' ? '本人は現在のスタッフアカウントのパスワードで再認証します。' : ''}実際の権限・認証は変更しません。`, `roleCommit:${d.id}`);
   }
   if (action.startsWith('roleCommit:')) {
     const pending = S.pendingRoleChange;

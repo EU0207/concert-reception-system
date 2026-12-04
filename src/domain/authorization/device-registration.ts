@@ -4,7 +4,7 @@ import type { Scope } from '../seats/types.ts';
 import type { DeviceGrant, HumanIdentity, RoleGrant } from './types.ts';
 import { checkScope, isId, nonnegative, positive, requireValue } from '../seats/validation.ts';
 import {
-  providerFor,
+  allowsHumanProvider,
   requireRecentAuthentication,
   validUid,
   RECENT_AUTH_WINDOW,
@@ -135,7 +135,7 @@ export function bindRegisteredHuman(
       role.startsAt <= now &&
       now < role.endsAt &&
       (identity.provider === 'password' || identity.emailVerified === true) &&
-      identity.provider === providerFor(role.role) &&
+      allowsHumanProvider(role.role, identity.provider) &&
       nonnegative(identity.authenticatedAt) &&
       identity.authenticatedAt <= now,
     'REGISTRATION_HUMAN_REQUIRED',

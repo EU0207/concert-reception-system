@@ -377,7 +377,7 @@ function renderPage() {
       headerActions.replaceChildren(statusButton);
       const staff = preview!.staff[index - 1];
       if (staff) {
-        const notification = createDeputyNotification(staff.port, event.name);
+        const notification = createDeputyNotification(staff.port, event.name, true);
         deputyScreen = notification;
         headerActions.prepend(notification.element);
         panel.replaceChildren(pageHeading('公演スタッフ', event.name, '右上の通知から、対応が必要な手続きを確認できます。'));

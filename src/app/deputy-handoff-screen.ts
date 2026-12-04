@@ -250,7 +250,7 @@ export function createDeputyManagerScreen(port: DeputyManagerPort, performanceNa
 }
 
 /** 通知ベルと、対象スタッフ本人が操作する変更案の画面を作る。 */
-export function createDeputyNotification(port: DeputyStaffPort, performanceName: string) {
+export function createDeputyNotification(port: DeputyStaffPort, performanceName: string, preview = false) {
   const region = el('div', 'deputy-notification');
   const menu = el('section', 'panel deputy-notification-menu');
   const error = formError('操作を確認してください');
@@ -290,41 +290,60 @@ export function createDeputyNotification(port: DeputyStaffPort, performanceName:
     const body = el('div', 'permission-edit-body');
     const errors = formError('操作を確認してください');
     const hint = el('p');
+    const field = el('label', 'seat-field', '現在のパスワード');
+    const password = el('input');
+    password.type = 'password';
+    password.autocomplete = 'current-password';
+    field.append(password);
+    const period = el('div', 'permission-period');
+    period.append(field);
     let busy = false;
-    const action = button('', () => {
+    const action = button('本人確認する', () => {
       if (busy || active?.operationId !== proposal.operationId || disposed) return;
-      const linked = port.hasGoogle();
+      const value = password.value;
+      if (!value) {
+        errors.show('現在のパスワードを入力してください。', [password]);
+        password.focus();
+        return;
+      }
+      password.value = '';
       busy = true;
       errors.show('');
       update();
-      const operation = linked ? port.confirmGoogle(proposal) : port.linkGoogle();
-      void operation.then(() => {
-        if (linked && active?.operationId === proposal.operationId) confirmedId = proposal.operationId;
-      }).catch(() => {
-        if (active?.operationId === proposal.operationId) {
-          errors.show('Googleで本人確認できませんでした。同じスタッフアカウントで操作し、解決しない場合は管理者に連絡してください。');
+      void port.confirmPassword(proposal, value).then(() => {
+        if (active?.operationId === proposal.operationId) confirmedId = proposal.operationId;
+      }).catch(cause => {
+        if (active?.operationId !== proposal.operationId || !dialog.open) return;
+        const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : '';
+        if (['auth/wrong-password', 'auth/invalid-credential', 'auth/invalid-login-credentials'].includes(String(code))) {
+          errors.show('パスワードを確認して、もう一度入力してください。', [password]);
+          return;
         }
+        errors.show('本人確認できませんでした。接続を確認し、解決しない場合は管理者に連絡してください。');
       }).finally(() => { busy = false; if (!disposed && dialog.open) update(); });
+    });
+    password.addEventListener('keydown', event => {
+      if (event.key === 'Enter') action.click();
     });
 
     /** 本人確認の進み具合と、管理者の確定待ちを表示する。 */
     function update() {
       const expired = active?.operationId !== proposal.operationId;
       const confirmed = confirmedId === proposal.operationId;
-      const linked = port.hasGoogle();
-      action.hidden = expired || confirmed;
-      action.disabled = busy;
-      action.textContent = busy ? '確認中…' : linked ? 'Googleで本人確認する' : 'Googleアカウントを連携する';
+      period.hidden = action.hidden = expired || confirmed;
+      password.disabled = action.disabled = busy;
+      action.textContent = busy ? '確認中…' : '本人確認する';
       if (expired) {
+        password.value = '';
         errors.show('この変更案は終了したか、最新の状態を確認できません。解決しない場合は管理者に連絡してください。');
         hint.textContent = '';
       } else if (confirmed) hint.textContent = '本人確認が完了しました。管理者が変更を確定するまで、現在の役割で作業を続けられます。';
-      else hint.textContent = linked
-        ? '本人確認の後、管理者が変更を確定します。都合のよいときに進めてください。'
-        : '本人確認のため、現在のスタッフアカウントにGoogleアカウントを連携してください。';
+      else hint.textContent = preview
+        ? '見本用の文字を入力してください。実際のパスワードは使用しないでください。'
+        : 'スタッフアカウントのパスワードで本人確認します。本人確認の後、管理者が変更を確定します。';
     }
 
-    body.append(summary(performanceName, proposal), hint, errors.element);
+    body.append(summary(performanceName, proposal), hint, period, errors.element);
     const dialog = showDialog('代理管理者への変更案', body, [action]);
     review = { id: proposal.operationId, render: update, dialog };
     dialog.addEventListener('close', () => { if (review?.dialog === dialog) review = undefined; }, { once: true });

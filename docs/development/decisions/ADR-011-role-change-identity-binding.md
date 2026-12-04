@@ -7,6 +7,10 @@
 | 対象 | 設計#96、実装・担当試験#110。REQ-F-028、AC-014・030、CONF-065 |
 | 関連 | [DD-96](../detailed-design/staff-role-change-detail-design.md)、[ADR-003](ADR-003-role-based-auth-providers.md)、[ADR-005](ADR-005-device-principal-authorization.md) |
 
+## 2026-12-04の改訂
+
+昇格時の対象者の認証方式は[ADR-024](ADR-024-deputy-password-authentication.md)を適用する。変更案・役割版と本人UIDの照合、管理者による明示確定は引き続き本ADRに基づく。以下はPR #246の判断経緯である。
+
 ## 問題と候補
 
 2026-10-20、開発者がPR #246の先頭`8762c0855686def21b41ebd72d9cfce5bf76180f`をレビュー承認し、mainへ統合した（`95dfcee1a255437bf1e1df72f017dd3b70401986`）。DD-96とADR-011の案Aを承認済み。18ケースの製品試験は未実施。

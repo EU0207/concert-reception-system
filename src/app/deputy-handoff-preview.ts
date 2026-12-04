@@ -13,7 +13,6 @@ export function createDeputyHandoffPreview(scope: Scope) {
   }));
   const pending = new Map<string, DeputyStatus>();
   const results = new Map<string, { uid: string; outcome: DeputyOutcome }>();
-  const linked = new Set<string>();
   const listeners = new Map<string, (proposal: DeputyChange | null) => void>();
 
   const manager: DeputyManagerPort = {
@@ -73,16 +72,10 @@ export function createDeputyHandoffPreview(scope: Scope) {
         return () => { listeners.delete(uid); };
       },
 
-      /** 見本でGoogle連携を選択済みか答える。 */
-      hasGoogle: () => linked.has(uid),
-
-      /** 架空アカウントで連携した状態を再現する。 */
-      async linkGoogle() { linked.add(uid); },
-
       /** 見本の本人確認結果だけを反映する。 */
-      async confirmGoogle(proposal) {
+      async confirmPassword(proposal, password) {
         const current = pending.get(uid);
-        if (!linked.has(uid) || current?.request.operationId !== proposal.operationId) throw new Error('ROLE_REQUEST_MISSING');
+        if (!password || current?.request.operationId !== proposal.operationId) throw new Error('ROLE_REQUEST_MISSING');
         current.confirmed = true;
       },
     };

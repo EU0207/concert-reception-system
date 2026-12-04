@@ -1,7 +1,7 @@
-// 代理への変更案を、端末の現在認可と同一UIDのGoogle認証に接続する。
+// 代理への変更案を、端末の現在認可と同一UIDのパスワード再認証に接続する。
 
 import type { FirebasePrincipals } from './principals.ts';
-import { linkHumanGoogle, reauthenticateHumanGoogle, readHumanIdentity } from './principals.ts';
+import { reauthenticateHumanPassword } from './principals.ts';
 import type { createAuthorizationPort } from './authorization-port.ts';
 import type { DeviceKeyScope } from '../../storage/device-vault.ts';
 import { ensureDeviceKey } from '../../storage/device-vault.ts';
@@ -91,7 +91,7 @@ export function createDeputyManagerPort(authorization: AuthorizationPort, bindin
         if (result?.targetUid === uid) return result.status;
         const pending = await authorization.roles.deputyStatus(uid);
         requireValue(pending?.request.operationId === operationId, 'ROLE_REQUEST_MISSING');
-        requireValue(action === 'cancel' || pending.confirmed, 'GOOGLE_IDENTITY_REQUIRED');
+        requireValue(action === 'cancel' || pending.confirmed, 'PASSWORD_IDENTITY_REQUIRED');
         requireValue(pending.request.actorUid === binding.humanUid && pending.request.actorDeviceUid === binding.deviceUid,
           'DEPUTY_ISSUER_DEVICE_REQUIRED');
         await ensureDeviceKey(binding, false);
@@ -105,7 +105,7 @@ export function createDeputyManagerPort(authorization: AuthorizationPort, bindin
   };
 }
 
-/** 対象スタッフの現在の公演で、通知とGoogle本人確認を提供する。 */
+/** 対象スタッフの現在の公演で、通知とパスワード本人確認を提供する。 */
 export function createDeputyStaffPort(
   authorization: AuthorizationPort,
   principals: FirebasePrincipals,
@@ -128,7 +128,7 @@ export function createDeputyStaffPort(
       let timer: ReturnType<typeof setTimeout> | undefined;
       let unavailable = false;
       const unsubscribe = authorization.onInvalidate(reason => {
-        // Google認証でトークンが変わる場合もUIDを維持する。通信断とログアウト時は直ちに閉じる。
+        // 再認証でトークンが変わる場合もUIDを維持する。通信断とログアウト時は直ちに閉じる。
         if (reason !== 'identity' || principals.humanAuth.currentUser?.uid !== binding.humanUid
           || principals.deviceAuth.currentUser?.uid !== binding.deviceUid) {
           unavailable = true;
@@ -167,31 +167,14 @@ export function createDeputyStaffPort(
       };
     },
 
-    /** 現在のアカウントのGoogle連携状態を答える。 */
-    hasGoogle() {
-      return principals.humanAuth.currentUser?.uid === binding.humanUid
-        && principals.humanAuth.currentUser.providerData.some(item => item.providerId === 'google.com');
-    },
-
-    /** 現在のUIDにGoogleを連携する。 */
-    async linkGoogle() {
-      assertIdentity();
-      requireValue(watching && selected, 'ROLE_REQUEST_MISSING');
-      await linkHumanGoogle(principals);
-      assertIdentity();
-    },
-
-    /** 連携済みの本人を再認証し、現在の案と一致する証跡を作る。 */
-    async confirmGoogle(proposal) {
+    /** 現在の本人をパスワードで再認証し、同じUIDで案の証跡を作る。 */
+    async confirmPassword(proposal, password) {
       assertIdentity();
       requireValue(watching && selected?.operationId === proposal.operationId, 'ROLE_REQUEST_MISSING');
-      await reauthenticateHumanGoogle(principals);
+      await reauthenticateHumanPassword(principals, password);
       assertIdentity();
-      const identity = await readHumanIdentity(principals, true);
-      requireValue(identity.uid === binding.humanUid && identity.emailVerified && identity.provider === 'google.com',
-        'GOOGLE_IDENTITY_REQUIRED');
       requireValue(watching && selected?.operationId === proposal.operationId, 'ROLE_REQUEST_MISSING');
-      await authorization.roles.acceptGoogle(proposal.operationId, proposal);
+      await authorization.roles.acceptPassword(binding.humanUid, proposal);
     },
   };
 }

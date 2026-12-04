@@ -1,4 +1,4 @@
-// 架空本人とローカルAuth・RTDBで、代理変更の通知・Google連携・確定を一続きに試験する。
+// 架空本人とローカルAuth・RTDBで、代理変更の通知・パスワード再認証・確定を一続きに試験する。
 
 import { test, expect } from '@playwright/test';
 import { setup } from './management-fixture.mjs';
@@ -64,26 +64,12 @@ async function mount(page, f) {
   }, { scope: f.scope, uid: f.staff.uid });
 }
 
-/** アプリの実ポップアップ経路を使い、架空のローカルAuth画面だけで操作する。 */
-async function popup(target, button, email, create = false) {
-  const opened = target.waitForEvent('popup');
-  await target.getByRole('button', { name: button, exact: true }).click();
-  const dialog = await opened;
-  await dialog.waitForURL(url => url.origin === 'http://127.0.0.1:9291');
-  if (create) {
-    await dialog.locator('#add-account-button button').click();
-    await dialog.locator('#email-input').fill(email);
-    await dialog.locator('#display-name-input').fill('架空のスタッフ');
-    await dialog.locator('#sign-in').click();
-  } else await dialog.getByText(email, { exact: true }).click();
-}
-
 /** テスト公演の記録をローカルのエミュレーター管理経路で照合する。 */
 async function data(f) {
   return (await fetch(f.root, { headers: { authorization: 'Bearer owner' } })).json();
 }
 
-test('DEPUTY339-S01 メール未確認のスタッフが通知を開き、同一UIDのGoogle確認後に管理者が確定する', async ({ page, browser }) => {
+test('DEPUTY339-S01 メール未確認のスタッフが通知を開き、同一UIDのパスワード再認証後に管理者が確定する', async ({ page, browser }) => {
   test.setTimeout(60_000);
   const instrumentation = [];
   // 端末ページがSDKを起動する前から購読を測る。
@@ -120,16 +106,13 @@ test('DEPUTY339-S01 メール未確認のスタッフが通知を開き、同一
     expect(measurements.bytes).toEqual([Buffer.byteLength(JSON.stringify(proposed))]);
     console.info(`DEPUTY339 usage: 1 subscription, ${measurements.bytes[0]} JSON bytes, 0 get on reopen`);
 
-    const opened = target.waitForEvent('popup');
-    await target.getByRole('button', { name: 'Googleアカウントを連携する' }).click();
-    const cancelled = await opened;
-    await cancelled.waitForURL(url => url.origin === 'http://127.0.0.1:9291');
-    await cancelled.close();
-    await expect(target.getByText('Googleで本人確認できませんでした。', { exact: false })).toBeVisible({ timeout: 18_000 });
+    await target.getByLabel('現在のパスワード').fill('incorrect-fictional-password');
+    await target.getByRole('button', { name: '本人確認する', exact: true }).click();
+    await expect(target.getByRole('dialog').getByRole('alert')).toContainText('パスワードを確認して');
     expect((await data(f)).roleChangeAcceptances).toBeUndefined();
 
-    await popup(target, 'Googleアカウントを連携する', f.staff.email, true);
-    await popup(target, 'Googleで本人確認する', f.staff.email);
+    await target.getByLabel('現在のパスワード').fill(f.staff.password);
+    await target.getByRole('button', { name: '本人確認する', exact: true }).click();
     await expect(target.getByText('本人確認が完了しました。', { exact: false })).toBeVisible();
     expect(await target.evaluate(() => window.devicePrincipals.humanAuth.currentUser.uid)).toBe(f.staff.uid);
     expect((await data(f)).roles[f.staff.uid].role).toBe('receptionist');
@@ -146,6 +129,10 @@ test('DEPUTY339-S01 メール未確認のスタッフが通知を開き、同一
     expect(committed.roles[f.staff.uid]).toMatchObject({ role: 'deputy', revision: 2 });
     expect(committed.devices[f.staffDevice].preparedRoleRevision).not.toBe(2);
     expect(committed.deputyChangeByTarget).toBeUndefined();
+    expect(committed.roleChangeAcceptances[proposed.operationId]).toMatchObject({ provider: 'password', targetUid: f.staff.uid });
+    const session = await target.evaluate(async () => window.staffPort.issueSession(Date.now() + 300_000));
+    expect(session).toMatchObject({ authProvider: 'password', emailVerified: false, roleRevision: 2 });
+    await expect(target.evaluate(async () => window.staffPort.roles.listStaffRoles())).rejects.toThrow();
     expect(Object.keys(committed.authorizationAudit)).toEqual([proposed.operationId]);
     await target.evaluate(() => window.deputyNotification.dispose());
     await expect.poll(() => measurements.detached).toEqual([path]);

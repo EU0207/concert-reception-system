@@ -726,6 +726,7 @@ export async function createAuthorizationPort(
       humanDatabase,
       deviceDatabase,
       root,
+      scope,
       verify: verified,
       fetchCurrent,
       serverNow,

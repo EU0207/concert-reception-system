@@ -18,7 +18,5 @@ export interface DeputyManagerPort {
 
 export interface DeputyStaffPort {
   watch(receive: (proposal: DeputyChange | null) => void, fail: () => void): () => void;
-  hasGoogle(): boolean;
-  linkGoogle(): Promise<void>;
-  confirmGoogle(proposal: DeputyChange): Promise<void>;
+  confirmPassword(proposal: DeputyChange, password: string): Promise<void>;
 }
