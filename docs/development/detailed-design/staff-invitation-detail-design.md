@@ -9,7 +9,7 @@
 
 ## 招待から端末承認まで
 
-公演作成直後から未参加の人を代理管理者候補として案内する方式は、[ADR-026](../decisions/ADR-026-deputy-candidate-invitation.md)でレビューする。
+公演作成直後から未参加の人を代理管理者候補として案内する方式は、承認済みの[ADR-026](../decisions/ADR-026-deputy-candidate-invitation.md)に従う。
 
 | 段階 | 操作と画面 |
 |---|---|
