@@ -30,8 +30,7 @@ function measureDeputyNotification(page) {
 /** 承認済みの端末で、製品の管理画面とスタッフ通知を開く。 */
 async function mount(page, f) {
   await page.evaluate(async ({ binding, deviceUid }) => {
-    const { createDeputyManagerPort } = await import('/src/adapters/firebase/deputy-handoff-ui-port.ts');
-    const { createDeputyManagerScreen } = await import('/src/app/deputy-handoff-screen.ts');
+    const { createStaffRoleManagement } = await import('/src/app/staff-role-management.ts');
     const { createAuthorizationOperationJournal } = await import('/src/storage/authorization-operations.ts');
     const journal = createAuthorizationOperationJournal(binding);
     const id = crypto.randomUUID();
@@ -39,17 +38,17 @@ async function mount(page, f) {
       operationId: id, targetDeviceUid: deviceUid, expectedRevision: 1, kind: 'approve', replacementDeviceUid: '',
     }, journal, () => {});
     await window.managementPort.devices.commit(id, journal, () => {});
-    const port = createDeputyManagerPort(window.managementPort, binding);
-    const finish = port.finish;
-    port.finish = async (...input) => {
-      const result = await finish(...input);
+    const roles = window.managementPort.roles;
+    const commit = roles.commit;
+    roles.commit = async (...input) => {
+      const result = await commit(...input);
       if (window.loseDeputyCommitReply) {
         window.loseDeputyCommitReply = false;
         throw Error('FICTIONAL_REPLY_LOST');
       }
       return result;
     };
-    const screen = createDeputyManagerScreen(port, '架空公演');
+    const screen = createStaffRoleManagement(window.managementPort, binding, '架空公演');
     document.body.replaceChildren(screen.element);
   }, { binding: f.binding, deviceUid: f.staffDevice });
   await f.target.evaluate(async ({ scope, uid }) => {
@@ -72,6 +71,7 @@ async function data(f) {
 test('DEPUTY339-S01 メール未確認のスタッフが通知を開き、同一UIDのパスワード再認証後に管理者が確定する', async ({ page, browser }) => {
   test.setTimeout(60_000);
   const instrumentation = [];
+  const managerReads = measureDeputyNotification(page);
   // 端末ページがSDKを起動する前から購読を測る。
   const trackedBrowser = {
     async newContext() {
@@ -84,10 +84,22 @@ test('DEPUTY339-S01 メール未確認のスタッフが通知を開き、同一
   try {
     await mount(page, f);
     const { target } = f;
-    await page.getByLabel('対象スタッフ').selectOption(f.staff.uid);
+    const row = page.locator('.staff-role-card').filter({ hasText: f.staff.uid.slice(-8) });
+    await expect(page.locator('.staff-role-card')).toHaveCount(2);
+    expect(managerReads.reads).toEqual([]);
+    await row.locator('summary').click();
+    await expect(row.getByRole('button', { name: '代理管理者への変更案を作成' })).toBeVisible();
+    expect(managerReads.reads).toHaveLength(1);
+    await row.locator('summary').click();
+    await row.locator('summary').click();
+    await expect(row.getByRole('button', { name: '代理管理者への変更案を作成' })).toBeVisible();
+    expect(managerReads.reads).toHaveLength(1);
     await page.getByRole('button', { name: '代理管理者への変更案を作成' }).click();
     await page.getByRole('button', { name: '変更案を発行' }).click();
     await expect(page.getByText('本人確認待ち', { exact: true })).toBeVisible();
+    await row.locator('summary').click();
+    await expect(row.getByText('本人確認待ち', { exact: true })).toBeVisible();
+    await row.locator('summary').click();
     await expect(page.getByRole('button', { name: '確定に進む' })).toBeDisabled();
     await expect(target.getByRole('button', { name: '通知 対応が必要' })).toBeVisible();
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -119,6 +131,7 @@ test('DEPUTY339-S01 メール未確認のスタッフが通知を開き、同一
     await page.getByRole('button', { name: '最新の状態を確認' }).click();
     await expect(page.getByText('本人確認済み', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '確定に進む' }).click();
+    await page.getByRole('button', { name: '最終確認へ' }).click();
     await page.evaluate(() => { window.loseDeputyCommitReply = true; });
     await page.getByRole('button', { name: '変更を確定', exact: true }).click();
     await expect(page.getByRole('dialog').getByRole('alert')).toContainText('結果を確認できませんでした。');

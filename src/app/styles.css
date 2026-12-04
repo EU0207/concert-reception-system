@@ -1103,12 +1103,14 @@ select:not([multiple], [size]):enabled {
 /* 代理変更の案・通知を、隣接するパネルや操作と間隔を空けて示す。 */
 .header-actions { display: flex; align-items: center; gap: 8px; }
 .deputy-handoff { display: grid; gap: 16px; }
-.deputy-handoff h1, .deputy-panel h2 { margin: 0; }
 .deputy-panel { display: grid; gap: 12px; }
-.deputy-panel[hidden], .deputy-badge[hidden], .deputy-notification-menu[hidden] { display: none; }
-.deputy-panel .seat-field { display: grid; gap: 6px; }
-.deputy-panel select { width: min(100%, 26rem); min-height: 44px; padding: 8px 12px; border: 1px solid #c8d5cd; border-radius: 8px; font: inherit; }
-.deputy-panel select:focus-visible, .permission-period input:focus-visible { outline-offset: 2px; }
+.deputy-badge[hidden], .deputy-notification-menu[hidden] { display: none; }
+.permission-period input:focus-visible { outline-offset: 2px; }
+.staff-deputy-details { margin-top: 12px; }
+.staff-deputy-details summary { cursor: pointer; width: fit-content; padding: 10px 4px; font-weight: 700; }
+.staff-deputy-status { margin-inline-start: 8px; }
+.staff-deputy-status[hidden] { display: none; }
+.staff-deputy-details[open] > .deputy-handoff { padding-top: 12px; border-top: 1px solid #dce2d8; }
 .deputy-panel p { margin: 0; }
 .deputy-status:empty { display: none; }
 .deputy-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 12px 0; }

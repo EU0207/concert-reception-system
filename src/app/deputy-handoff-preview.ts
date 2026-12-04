@@ -3,6 +3,7 @@
 import type { RoleGrant } from '../domain/authorization/types.ts';
 import type { Scope } from '../domain/seats/types.ts';
 import type { DeputyManagerPort, DeputyStaffPort, DeputyChange, DeputyOutcome, DeputyStatus } from './deputy-handoff-types.ts';
+import { createStaffRolePreview } from './staff-role-preview.ts';
 
 /** 公演単位の見本データへ、管理者とスタッフの操作を接続する。 */
 export function createDeputyHandoffPreview(scope: Scope) {
@@ -16,9 +17,6 @@ export function createDeputyHandoffPreview(scope: Scope) {
   const listeners = new Map<string, (proposal: DeputyChange | null) => void>();
 
   const manager: DeputyManagerPort = {
-    /** 未任命の架空スタッフを一覧にする。 */
-    async load() { return { targets: targets.filter(target => target.role !== 'deputy'), now: Date.now(), staffDeadline }; },
-
     /** 選ばれたスタッフの見本状態を表示する。 */
     async status(uid) { return pending.get(uid) ?? null; },
 
@@ -81,5 +79,9 @@ export function createDeputyHandoffPreview(scope: Scope) {
     };
   }
 
-  return { manager, staff: targets.map(target => ({ label: target.displayName ?? '', port: staffPort(target.humanUid) })) };
+  return {
+    manager,
+    staffRoles: createStaffRolePreview(scope, targets),
+    staff: targets.map(target => ({ label: target.displayName ?? '', port: staffPort(target.humanUid) })),
+  };
 }

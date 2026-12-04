@@ -437,13 +437,14 @@ export function createRoleManagementPort(context: Context) {
     return profile;
   }
 
-  /** 管理者の現在認可で、任命・解除の対象となる公演限定スタッフだけを取得する。 */
-  async function listStaffRoles() {
+  /** 公演内の役割を一度取得し、全役割を表示する画面に限って管理者も返す。 */
+  async function listStaffRoles(includeManagement = false) {
     const current = await context.fetchCurrent();
     authorizeOnline(current.snapshot, 'manageRoles', current.serverNow);
     const roles = await read(context.deviceDatabase, 'roles') as Record<string, RoleGrant> | null;
     requireValue(roles, 'ROLE_INVENTORY_REQUIRED');
-    const targets = Object.values(roles).filter(role => role.role === 'temporary' || role.role === 'receptionist')
+    const targets = Object.values(roles)
+      .filter(role => includeManagement || role.role === 'temporary' || role.role === 'receptionist')
       .map(role => ({ role }));
     return { ...current, targets };
   }

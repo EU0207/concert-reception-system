@@ -44,19 +44,6 @@ export function createDeputyManagerPort(authorization: AuthorizationPort, bindin
   }
 
   return {
-    /** 同じ公演で現在割当済みのスタッフと、初期値に使う公演期限を取得する。 */
-    async load() {
-      const { snapshot, serverNow, targets } = await authorization.roles.listStaffRoles();
-      requireValue(snapshot.role.role === 'owner' && snapshot.role.humanUid === binding.humanUid
-        && snapshot.performanceId === binding.performanceId && snapshot.environmentId === binding.environmentId
-        && snapshot.deviceAuthUid === binding.deviceUid, 'ROLE_CHANGE_FORBIDDEN');
-      return {
-        targets: targets.map(item => item.role).filter(role => role.active && role.startsAt <= serverNow && serverNow < role.endsAt),
-        now: serverNow,
-        staffDeadline: snapshot.staffDeadline,
-      };
-    },
-
     /** 選択した人の現在の案を照会する。親パスの一覧読取りは行わない。 */
     async status(uid) {
       return authorization.roles.deputyStatus(uid);

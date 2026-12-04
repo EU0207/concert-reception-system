@@ -10,6 +10,8 @@ import { createRoleChangeRequest } from '../domain/authorization/role-management
 import { RECENT_AUTH_WINDOW } from '../domain/authorization/policy.ts';
 import { SeatDomainError } from '../domain/seats/validation.ts';
 import type { StaffRoleView, PendingStaffRole, StaffRoleOutcome, StaffRoleUiPort } from './staff-role-types.ts';
+import type { DeputyManagerPort } from './deputy-handoff-types.ts';
+import { createDeputyManagerScreen } from './deputy-handoff-screen.ts';
 
 /** 端末のタイムゾーンで、秒単位の日時入力値を作る。保存時は元のミリ秒を維持する。 */
 function localDate(value: number): string {
@@ -27,17 +29,62 @@ function message(cause: unknown): string {
 }
 
 /** 設定の一覧・編集確認と、応答不明時の同一ID回収を表示する。 */
-export function createStaffRoleScreen(port: StaffRoleUiPort, preview = false) {
+export function createStaffRoleScreen(
+  port: StaffRoleUiPort, preview = false, deputy?: { port: DeputyManagerPort; performanceName: string },
+) {
   const root = el('section', 'temporary-permissions-screen');
   let view: StaffRoleView | undefined, pending: PendingStaffRole[] = [], busy = false, locked = true, disposed = false, version = 0;
   let displayClock: ReturnType<typeof createRoleDisplayClock> | undefined;
   let error = '', notice = '', dialog: HTMLDialogElement | undefined;
+  const deputyDetails = new Map<string, { revision: number; disclosure: HTMLDetailsElement; dispose(): void }>();
+
+  /** 失効や離脱を受けた案の画面と購読を終了する。 */
+  function clearDeputyDetails() {
+    for (const details of deputyDetails.values()) details.dispose();
+    deputyDetails.clear();
+  }
 
   /** 現在の一覧を採用し、任期境界で表示だけを更新する。 */
   function applyView(result: StaffRoleView) {
     displayClock?.dispose(); view = result; pending = result.pending; locked = false;
+    for (const [uid, details] of deputyDetails) {
+      const role = result.targets.find(item => item.role.humanUid === uid)?.role;
+      if (role?.revision === details.revision && result.snapshot.role.role === 'owner') continue;
+      details.dispose();
+      deputyDetails.delete(uid);
+    }
     displayClock = createRoleDisplayClock(result.targets.map(item => item.role), result.snapshot.staffDeadline, result.serverNow,
       () => { if (!disposed && !locked && !busy) render(); });
+  }
+
+  /** 選択した行でだけ、代理への変更案の表示と照会を始める。 */
+  function deputyActions(role: RoleGrant) {
+    const existing = deputyDetails.get(role.humanUid);
+    if (existing) return existing.disclosure;
+    const disclosure = el('details', 'staff-deputy-details');
+    const heading = el('summary', '', '代理管理者への変更');
+    const state = el('span', 'pill staff-deputy-status');
+    state.hidden = true;
+    heading.append(state);
+    disclosure.append(heading);
+    let screen: ReturnType<typeof createDeputyManagerScreen> | undefined;
+
+    // 最初の展開でだけ案を照会し、開閉では取得済み表示を再利用する。
+    disclosure.addEventListener('toggle', () => {
+      if (!deputy || !view || !disclosure.open || screen || disposed || locked) return;
+      screen = createDeputyManagerScreen(deputy.port, deputy.performanceName, role, {
+        now: displayClock?.now() ?? view.serverNow, staffDeadline: view.snapshot.staffDeadline,
+      }, () => {
+        notice = '代理管理者への変更を確定しました。';
+        void load();
+      }, status => {
+        state.hidden = !status;
+        state.textContent = status ? status.confirmed ? '本人確認済み' : '本人確認待ち' : '';
+      });
+      disclosure.append(screen.element);
+    });
+    deputyDetails.set(role.humanUid, { revision: role.revision, disclosure, dispose: () => screen?.dispose() });
+    return disclosure;
   }
 
   /** 最新の認可・設定を取得し、失敗や古い応答では一覧を表示しない。 */
@@ -100,7 +147,7 @@ export function createStaffRoleScreen(port: StaffRoleUiPort, preview = false) {
     const operationId = crypto.randomUUID(), originalStart = basis.serverNow, originalEnd = basis.snapshot.staffDeadline;
     const values = Object.fromEntries(TEMPORARY_PERMISSIONS.map(key => [key, true])) as Record<TemporaryPermission, boolean>;
     const reappointment = role.role === 'temporary';
-    body.append(el('p', '', `対象：${role.humanUid.slice(-8)}`), el('p', '', reappointment ? '任期終了した臨時管理者を、権限を設定し直して再任命します。' : '一般受付 → 臨時管理者'));
+    body.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`), el('p', '', reappointment ? '任期終了した臨時管理者を、権限を設定し直して再任命します。' : '一般受付 → 臨時管理者'));
     const start = el('input'), end = el('input');
     for (const input of [start, end]) { input.type = 'datetime-local'; input.step = '1'; }
     start.value = localDate(originalStart); end.value = localDate(originalEnd);
@@ -158,7 +205,7 @@ export function createStaffRoleScreen(port: StaffRoleUiPort, preview = false) {
     function confirm() {
       if (locked || disposed || !refresh()) return;
       const pending = change(), summary = el('div');
-      summary.append(el('p', '', `対象：${role.humanUid.slice(-8)}`), el('p', '', reappointment ? '臨時管理者に再任命' : '一般受付 → 臨時管理者'),
+      summary.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`), el('p', '', reappointment ? '臨時管理者に再任命' : '一般受付 → 臨時管理者'),
         el('p', '', `有効期間：${new Date(pending.input.startsAt).toLocaleString('ja-JP')} ～ ${new Date(pending.input.endsAt).toLocaleString('ja-JP')}`));
       const permissions = el('ul', 'appointment-permission-summary'); permissions.setAttribute('aria-label', '任命する権限');
       for (const key of TEMPORARY_PERMISSIONS) {
@@ -184,7 +231,7 @@ export function createStaffRoleScreen(port: StaffRoleUiPort, preview = false) {
     if (busy || locked || !view || pending.length) return;
     const basis = structuredClone(view), basisAt = performance.now(), summary = el('div');
     basis.serverNow = displayClock?.now() ?? basis.serverNow;
-    summary.append(el('p', '', `対象：${role.humanUid.slice(-8)}`),
+    summary.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`),
       el('p', '', '臨時管理者を解除し、一般受付に戻します。'),
       el('p', '', `一般受付の利用期限：${new Date(basis.snapshot.staffDeadline).toLocaleString('ja-JP')}`),
       el('p', '', 'このスタッフの全ての端末に反映します。'));
@@ -232,14 +279,18 @@ export function createStaffRoleScreen(port: StaffRoleUiPort, preview = false) {
     if (view && !locked) {
       const now = displayClock?.now() ?? view.serverNow;
       if (view.obsolete.length) root.append(el('p', 'notice', `再確認が必要な未確定入力${view.obsolete.length}件は保持しています。再送せず、現在の役割を確認してください。`));
-      if (!view.targets.length) root.append(el('p', '', '変更できる一般受付・臨時管理者は登録されていません。'));
+      if (!view.targets.length) root.append(el('p', '', 'この公演のスタッフは登録されていません。'));
       for (const { role } of view.targets) {
         const card = el('section', 'panel staff-role-card');
         const actions = actionGroup();
         const expired = temporaryTermEnded(role, now, view.snapshot.staffDeadline);
-        card.append(el('h3', '', staffRoleDisplayName(role, now, view.snapshot.staffDeadline) + '（' + role.humanUid.slice(-8) + '）'),
+        const roleLabel = staffRoleDisplayName(role, now, view.snapshot.staffDeadline);
+        card.append(el('h3', '', role.displayName || roleLabel + '（' + role.humanUid.slice(-8) + '）'));
+        if (role.displayName) card.append(el('p', 'pill', roleLabel));
+        card.append(
           el('p', 'muted', expired ? '臨時任期は終了しました。' : '有効期間：' + new Date(role.startsAt).toLocaleString('ja-JP') + ' ～ ' + new Date(role.endsAt).toLocaleString('ja-JP')));
         if (!role.active) card.append(el('p', 'notice', 'この本人の役割は無効です。任命で停止解除はできません。'));
+        else if (role.role === 'owner' || role.role === 'deputy') { root.append(card); continue; }
         else if (now >= view.snapshot.staffDeadline) card.append(el('p', 'notice', '公演のスタッフ利用期限を過ぎています。この公演では任命できません。'));
         else if (role.startsAt > now) card.append(el('p', 'notice', '役割の有効開始前です。'));
         else if (role.endsAt <= now && !expired) card.append(el('p', 'notice', '一般受付の利用期限が過ぎています。再招待の手続きが必要です。'));
@@ -250,17 +301,22 @@ export function createStaffRoleScreen(port: StaffRoleUiPort, preview = false) {
           if (role.role === 'temporary' && !expired) actions.append(button('臨時管理者を解除', () => release(role), 'button secondary'));
         }
         card.append(actions);
+        if (deputy && !pending.length && view.snapshot.role.role === 'owner'
+          && (role.role === 'receptionist' || role.role === 'temporary') && role.active
+          && role.startsAt <= now && now < role.endsAt && now < view.snapshot.staffDeadline)
+          card.append(deputyActions(role));
         root.append(card);
       }
     }
-    for (const control of root.querySelectorAll<HTMLButtonElement>('button')) control.disabled = busy;
+    for (const control of root.querySelectorAll<HTMLButtonElement>('button'))
+      if (!control.closest('.deputy-handoff')) control.disabled = busy;
   }
 
   // 失効通知では編集中のダイアログも閉じ、保存済み入力と鍵は保持する。
-  const unsubscribe = port.onInvalidate(() => { displayClock?.dispose(); displayClock = undefined; version++; locked = true; busy = false; view = undefined; dialog?.close(); render(); });
+  const unsubscribe = port.onInvalidate(() => { clearDeputyDetails(); displayClock?.dispose(); displayClock = undefined; version++; locked = true; busy = false; view = undefined; dialog?.close(); render(); });
 
   /** 表示と購読を終了し、保存済みの固定入力・鍵を削除しない。 */
-  function dispose() { disposed = true; displayClock?.dispose(); version++; dialog?.close(); unsubscribe(); port.dispose(); view = undefined; pending = []; root.replaceChildren(); }
+  function dispose() { disposed = true; clearDeputyDetails(); displayClock?.dispose(); version++; dialog?.close(); unsubscribe(); port.dispose(); view = undefined; pending = []; root.replaceChildren(); }
 
   render(); void load();
   return { element: root, dispose };

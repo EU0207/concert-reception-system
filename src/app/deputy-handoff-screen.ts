@@ -1,7 +1,6 @@
 // 代理管理者への変更案を、管理者の作成・確定とスタッフの通知・本人確認から扱う。
 
 import { actionGroup, button, el, formError, showDialog } from './dom.ts';
-import { staffRoleDisplayName } from './staff-role-display.ts';
 import type { RoleGrant } from '../domain/authorization/types.ts';
 import type { DeputyManagerPort, DeputyStaffPort, DeputyChange, DeputyStatus } from './deputy-handoff-types.ts';
 
@@ -33,18 +32,17 @@ function managerError(cause: unknown) {
 }
 
 /** 管理者の案作成・結果照会・確定を、別々の明示操作として表示する。 */
-export function createDeputyManagerScreen(port: DeputyManagerPort, performanceName: string) {
+export function createDeputyManagerScreen(
+  port: DeputyManagerPort, performanceName: string, target: RoleGrant,
+  defaults: { now: number; staffDeadline: number }, onCommitted: () => void,
+  onStatus: (status: DeputyStatus | null) => void,
+) {
   const root = el('section', 'deputy-handoff');
-  const pickerPanel = el('section', 'panel deputy-panel');
-  const detail = el('section', 'panel deputy-panel');
-  const select = el('select');
-  const label = el('label', 'seat-field', '対象スタッフ');
+  const detail = el('div', 'deputy-panel');
   const inputErrors = formError('操作を確認してください');
   const message = el('p', 'deputy-status');
   message.setAttribute('role', 'status');
-  let targets: RoleGrant[] = [];
-  let selected: RoleGrant | undefined, pending: DeputyStatus | null = null;
-  let defaults: { now: number; staffDeadline: number } | undefined;
+  let pending: DeputyStatus | null = null, statusLoaded = false;
   let draft: { uid: string; proposal: DeputyChange } | undefined;
   let lastAction: { uid: string; id: string } | undefined;
   let busy = false, disposed = false, generation = 0;
@@ -58,7 +56,6 @@ export function createDeputyManagerScreen(port: DeputyManagerPort, performanceNa
     const current = () => !disposed && version === generation;
     errors.show('');
     root.setAttribute('aria-busy', 'true');
-    select.disabled = true;
     for (const control of detail.querySelectorAll('button')) control.disabled = true;
     try {
       await action(current);
@@ -68,7 +65,6 @@ export function createDeputyManagerScreen(port: DeputyManagerPort, performanceNa
       if (current()) {
         busy = false;
         root.setAttribute('aria-busy', 'false');
-        select.disabled = false;
         for (const control of detail.querySelectorAll('button')) {
           control.disabled = control.dataset['requiresConfirmation'] === 'true' && !pending?.confirmed;
         }
@@ -78,8 +74,6 @@ export function createDeputyManagerScreen(port: DeputyManagerPort, performanceNa
 
   /** 選択した人の案だけを照会し、結果不明の操作は同じIDから回復する。 */
   function refresh() {
-    const target = selected;
-    if (!target) return;
     void run(async current => {
       const retry = lastAction?.uid === target.humanUid ? lastAction : undefined;
       const result = retry ? await port.result(retry.uid, retry.id) : null;
@@ -89,13 +83,12 @@ export function createDeputyManagerScreen(port: DeputyManagerPort, performanceNa
         lastAction = undefined;
         message.textContent = result === 'committed' ? '代理管理者への変更を確定しました。' : '変更案を取り消しました。';
         if (result === 'committed') {
-          targets = targets.filter(item => item.humanUid !== target.humanUid);
-          select.selectedOptions[0]?.remove();
-          select.value = '';
-          selected = undefined;
+          onCommitted();
+          return;
         }
       }
       pending = latest;
+      statusLoaded = true;
       if (latest) draft = undefined;
       render();
     });
@@ -103,7 +96,6 @@ export function createDeputyManagerScreen(port: DeputyManagerPort, performanceNa
 
   /** 入力を確認して案を発行する。通信結果が不明な間は同じ操作IDを維持する。 */
   function edit(target: RoleGrant) {
-    if (!defaults) return;
     const body = el('div', 'permission-edit-body');
     const errors = formError('入力を確認してください');
     const start = el('input'), end = el('input');
@@ -162,84 +154,60 @@ export function createDeputyManagerScreen(port: DeputyManagerPort, performanceNa
         if (!current()) return;
         lastAction = undefined;
         pending = null;
-        if (outcome === 'committed') {
-          targets = targets.filter(item => item.humanUid !== target.humanUid);
-          select.selectedOptions[0]?.remove();
-          select.value = '';
-          selected = undefined;
-        }
         message.textContent = outcome === 'committed' ? '代理管理者への変更を確定しました。' : '変更案を取り消しました。';
         dialog?.close();
+        if (outcome === 'committed') {
+          onCommitted();
+          return;
+        }
         render();
       }, errors).finally(() => { submit.disabled = false; });
     });
-    dialog = showDialog(committing ? '代理管理者への変更を確定しますか？' : 'この変更案を取り消しますか？', body, [submit], '戻る');
+    dialog = showDialog(committing ? '最終確認：代理管理者に変更しますか？' : 'この変更案を取り消しますか？', body, [submit], '戻る');
+  }
+
+  /** 本人確認済みの対象と権限の影響を確認し、別の操作で最終確定に進む。 */
+  function reviewCommit(proposal: DeputyChange) {
+    const body = el('div', 'permission-edit-body');
+    body.append(el('p', '', target.displayName || target.humanUid.slice(-8)), summary(performanceName, proposal),
+      el('p', '', '代理管理者は公演準備や当日の管理操作を代行できます。このスタッフに任せる内容を確認してください。'));
+    const next = button('最終確認へ', () => {
+      dialog?.close();
+      finish(target, proposal, 'commit');
+    });
+    dialog = showDialog('代理管理者への変更内容を確認', body, [next], '戻る');
   }
 
   /** 選んだスタッフの現在の案を表示し、展開だけで再読取りしない。 */
   function render() {
-    const target = selected;
-    detail.hidden = !target;
     detail.replaceChildren();
-    if (!target) return;
     const status = pending;
-    detail.append(el('h2', '', target.displayName || target.humanUid.slice(-8)),
-      el('p', 'muted', staffRoleDisplayName(target, Date.now(), defaults?.staffDeadline ?? 0)));
+    onStatus(status);
     const latest = button('最新の状態を確認', refresh, 'button secondary');
-    if (!status) detail.append(actionGroup(button('代理管理者への変更案を作成', () => edit(target)), latest));
+    if (!statusLoaded) detail.append(latest);
+    else if (!status) detail.append(actionGroup(button('代理管理者への変更案を作成', () => edit(target)), latest));
     else {
-      const commit = button('確定に進む', () => finish(target, status.request, 'commit'));
+      const commit = button('確定に進む', () => reviewCommit(status.request));
       commit.dataset['requiresConfirmation'] = 'true';
       commit.disabled = !status.confirmed;
-      detail.append(el('p', 'pill', status.confirmed ? '本人確認済み' : '本人確認待ち'), summary(performanceName, status.request),
+      detail.append(summary(performanceName, status.request),
         actionGroup(commit, latest, button('変更案を取り消す', () => finish(target, status.request, 'cancel'), 'button secondary')));
     }
   }
 
-  /** スタッフ一覧を読み直し、表示中の対象と案を初期化する。 */
-  function load() {
-    void run(async current => {
-      const result = await port.load();
-      if (!current()) return;
-      defaults = result;
-      targets = result.targets;
-      select.replaceChildren(el('option', '', 'スタッフを選んでください'));
-      select.options[0]!.value = '';
-      for (const role of targets) {
-        const option = el('option', '', role.displayName || role.humanUid.slice(-8));
-        option.value = role.humanUid;
-        select.append(option);
-      }
-      selected = undefined;
-      pending = null;
-      render();
-    });
-  }
-
-  select.addEventListener('change', () => {
-    selected = targets.find(item => item.humanUid === select.value);
-    pending = null;
-    message.textContent = '';
-    render();
-    refresh();
-  });
-  label.append(select);
-  pickerPanel.append(label, actionGroup(button('スタッフ一覧を更新', load, 'button secondary')), inputErrors.element, message);
-  root.append(el('h1', '', '代理管理者への変更'), pickerPanel, detail);
-  detail.hidden = true;
+  root.append(inputErrors.element, message, detail);
   const unsubscribe = port.onInvalidate(() => {
     generation++;
     busy = false;
     root.setAttribute('aria-busy', 'false');
-    selected = undefined;
     pending = null;
-    select.replaceChildren();
-    select.disabled = true;
+    onStatus(null);
     dialog?.close();
     inputErrors.show('現在の本人・端末を確認し直してから、スタッフ一覧を更新してください。');
-    render();
+    detail.replaceChildren();
   });
-  load();
+  render();
+  refresh();
 
   return {
     element: root,

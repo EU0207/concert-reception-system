@@ -14,9 +14,8 @@ import { createAuthenticationPreview } from './authentication-preview.ts';
 import { createDeviceManagementScreen } from './device-management-screen.ts';
 import { createDeviceManagementPreview } from './device-management-preview.ts';
 import { createStaffRoleScreen } from './staff-role-screen.ts';
-import { createStaffRolePreview } from './staff-role-preview.ts';
 import { createDeputyHandoffPreview } from './deputy-handoff-preview.ts';
-import { createDeputyManagerScreen, createDeputyNotification } from './deputy-handoff-screen.ts';
+import { createDeputyNotification } from './deputy-handoff-screen.ts';
 import { createTemporaryPermissionsScreen } from './temporary-permissions-screen.ts';
 import { createTemporaryPermissionsPreview } from './temporary-permissions-preview.ts';
 import { createOwnerDeviceScreen } from './owner-device-screen.ts';
@@ -354,14 +353,9 @@ function renderPage() {
       el('p', 'footnote', '公演と会場はすべて架空です。実際の公演情報は登録されていません。'),
     );
     document.title = '公演一覧 | コンサート受付';
-  } else if (startup.config.environmentType === 'evaluation-local' && events.some(event => currentRoute === `/events/${event.id}/roles`)) {
-    const event = events.find(item => currentRoute === `/events/${item.id}/roles`)!;
-    staffRoleScreen = createStaffRoleScreen(createStaffRolePreview({ environmentId: startup.config.environmentId, performanceId: event.id }), true);
-    main.append(routeLink('← スタッフ・端末へ', `/events/${event.id}/devices`, 'back-link'), el('p', 'muted', event.name),
-      actionGroup(routeLink('代理管理者への変更', `/events/${event.id}/deputy-change`, 'button secondary')), staffRoleScreen.element);
-    document.title = 'スタッフの役割変更 | コンサート受付';
-  } else if (startup.config.environmentType === 'evaluation-local' && events.some(event => currentRoute === `/events/${event.id}/deputy-change`)) {
-    const event = events.find(item => currentRoute === `/events/${item.id}/deputy-change`)!;
+  } else if (startup.config.environmentType === 'evaluation-local' && events.some(event =>
+    [`/events/${event.id}/roles`, `/events/${event.id}/deputy-change`].includes(currentRoute))) {
+    const event = events.find(item => [`/events/${item.id}/roles`, `/events/${item.id}/deputy-change`].includes(currentRoute))!;
     let preview = deputyPreviews.get(event.id);
     if (!preview) {
       preview = createDeputyHandoffPreview({ environmentId: startup.config.environmentId, performanceId: event.id });
@@ -373,6 +367,9 @@ function renderPage() {
     /** 架空の利用者だけを切り替え、同じ公演の変更案で操作を確かめる。 */
     function show(index: number) {
       deputyScreen?.dispose();
+      deputyScreen = undefined;
+      staffRoleScreen?.dispose();
+      staffRoleScreen = undefined;
       [...controls.children].forEach((control, item) => control.setAttribute('aria-pressed', String(item === index)));
       headerActions.replaceChildren(statusButton);
       const staff = preview!.staff[index - 1];
@@ -382,17 +379,16 @@ function renderPage() {
         headerActions.prepend(notification.element);
         panel.replaceChildren(pageHeading('公演スタッフ', event.name, '右上の通知から、対応が必要な手続きを確認できます。'));
       } else {
-        const screen = createDeputyManagerScreen(preview!.manager, event.name);
-        deputyScreen = screen;
-        panel.replaceChildren(screen.element);
+        staffRoleScreen = createStaffRoleScreen(preview!.staffRoles, true, { port: preview!.manager, performanceName: event.name });
+        panel.replaceChildren(staffRoleScreen.element);
       }
     }
 
     controls.append(...names.map((name, index) => button(name, () => show(index), 'button secondary')));
-    main.append(routeLink('← スタッフの役割変更へ', `/events/${event.id}/roles`, 'back-link'),
+    main.append(routeLink('← 公演の準備へ', `/events/${event.id}`, 'back-link'),
       el('p', 'muted', '操作する利用者を切り替え（架空データ）'), controls, panel);
     show(0);
-    document.title = '代理管理者への変更 | コンサート受付';
+    document.title = 'スタッフの役割変更 | コンサート受付';
   } else if (startup.config.environmentType === 'evaluation-local' && events.some(event => currentRoute === `/events/${event.id}/permissions`)) {
     const event = events.find(item => currentRoute === `/events/${item.id}/permissions`)!;
     temporaryPermissionsScreen = createTemporaryPermissionsScreen(createTemporaryPermissionsPreview({ environmentId: startup.config.environmentId, performanceId: event.id }), true);
@@ -504,6 +500,11 @@ function renderPage() {
         el('p', '', '公演を選択しました。準備の各機能は、順次利用できるようになります。'),
       );
 
+      if (localEvaluation) {
+        const staffing = actionGroup(routeLink('代理管理者を任命', `/events/${event.id}/roles`, 'button secondary'));
+        staffing.classList.add('management-toolbar');
+        card.append(staffing);
+      }
       const grid = el('div', 'feature-grid');
 
       for (const label of [

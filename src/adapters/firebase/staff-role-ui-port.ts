@@ -12,7 +12,7 @@ import type { StaffRoleUiPort, StaffRoleView, PendingStaffRole } from '../../app
 
 /** 準備済み端末の鍵を使い、設定の一回確定・取消しと再起動後の回収を提供する。 */
 export function createStaffRoleUiPort(
-  authorization: Awaited<ReturnType<typeof createAuthorizationPort>>, binding: DeviceKeyScope,
+  authorization: Awaited<ReturnType<typeof createAuthorizationPort>>, binding: DeviceKeyScope, includeManagement = false,
 ): StaffRoleUiPort {
   const journal = createAuthorizationOperationJournal(binding), known = new Set<string>();
   const listeners = new Set<() => void>();
@@ -40,7 +40,7 @@ export function createStaffRoleUiPort(
     requireValue(!disposed, 'AUTHORIZATION_DISPOSED');
     clearTimeout(expiry); locked = true;
     const version = ++generation;
-    const result = await authorization.roles.listStaffRoles(), actor = result.snapshot;
+    const result = await authorization.roles.listStaffRoles(includeManagement), actor = result.snapshot;
     requireValue(version === generation && !disposed && actor.environmentId === binding.environmentId &&
       actor.performanceId === binding.performanceId && actor.role.humanUid === binding.humanUid &&
       actor.deviceAuthUid === binding.deviceUid && actor.device.storageEpoch === binding.storageEpoch, 'KEY_BINDING_MISMATCH');
