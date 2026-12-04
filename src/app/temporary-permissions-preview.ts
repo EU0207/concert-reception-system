@@ -1,4 +1,4 @@
-// 臨時管理者の設定を架空データで確認する。通信・実登録や業務権限の変更は行わない。
+// 臨時運営担当者の設定を架空データで確認する。通信・実登録や業務権限の変更は行わない。
 
 import { createDeviceManagementPreview } from './device-management-preview.ts';
 import type { Scope } from '../domain/seats/types.ts';
@@ -32,7 +32,7 @@ function previewPermissions(scope: Scope): PreviewPermissions {
   return result;
 }
 
-/** 検証用の管理者と臨時管理者を用意し、共通の業務計算で見本だけを変更する。 */
+/** 検証用の管理者と臨時運営担当者を用意し、共通の業務計算で見本だけを変更する。 */
 export function createTemporaryPermissionsPreview(scope: Scope): TemporaryPermissionsUiPort {
   const source = createDeviceManagementPreview(scope);
   const state = previewPermissions(scope), { saved, results } = state;

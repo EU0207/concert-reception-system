@@ -35,7 +35,7 @@ async function mount(page, binding, loss = '', targetUid = '') {
     document.body.replaceChildren(window.permissionScreen.element);
   }, { binding, loss });
   const target = targetUid ? page.locator('.permission-card').filter({
-    has: page.getByRole('heading', { name: `臨時管理者（${targetUid.slice(-8)}）`, exact: true }),
+    has: page.getByRole('heading', { name: `臨時運営担当者（${targetUid.slice(-8)}）`, exact: true }),
   }) : page;
   await target.getByRole('button', { name: '権限の詳細を表示', exact: true }).click();
 }

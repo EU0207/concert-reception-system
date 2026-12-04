@@ -375,14 +375,14 @@ function receiveDemoAppointment() {
 // 任命の内容と本人が開始する追加準備を表示する。
 function rolePreparation() {
   const appointment = pendingTemporaryAppointment();
-  const completed = S.role === '臨時管理者' && !appointment;
+  const completed = S.role === '臨時運営担当者' && !appointment;
   const detail = appointment
     ? `<p>公演：${esc(S.form.title)}</p><p>利用期限：${esc(appointment.deadline)}</p>
       <p>${S.online ? '開始すると、この端末に必要なデータを追加します。' : '通信が回復すると追加準備を開始できます。'}</p>
       ${btn('追加準備を開始', 'startRolePreparation', 'primary', S.online ? '' : 'disabled')}`
-    : `<p role="status">${completed ? '臨時管理者として利用できます' : 'この端末で対応する任命はありません。'}</p>`;
+    : `<p role="status">${completed ? '臨時運営担当者として利用できます' : 'この端末で対応する任命はありません。'}</p>`;
 
-  return page('臨時管理者の追加準備', `<section class="card stack">${detail}
+  return page('臨時運営担当者の追加準備', `<section class="card stack">${detail}
     <div class="row">${btn('受付に戻る', 'returnFromRolePreparation')}</div></section>`);
 }
 
@@ -391,7 +391,7 @@ function startRolePreparation() {
   if (S.screen !== 'rolePreparation' || !S.online || !pendingTemporaryAppointment()) return;
 
   const device = S.devices.find(entry => entry.current);
-  device.role = '臨時管理者';
+  device.role = '臨時運営担当者';
   S.role = device.role;
   S.temporaryAppointment = null;
   render();
@@ -406,7 +406,7 @@ messages = function () {
       `<span><small>${n.important ? '<span class="important-label">重要</span> · ' : ''}${n.date}</small>` +
       `<strong>${esc(n.title)}</strong></span></button>`)
     .join('');
-  const action = pendingTemporaryAppointment() ? `<section class="card stack"><h2>対応が必要</h2>${btn('臨時管理者に任命されました', 'openRolePreparation')}</section>` : '';
+  const action = pendingTemporaryAppointment() ? `<section class="card stack"><h2>対応が必要</h2>${btn('臨時運営担当者に任命されました', 'openRolePreparation')}</section>` : '';
   return page('スタッフ連絡', `${action}<p>未読 ${unreadCount()}件</p><div class="stack">${rows}</div>` +
     `<p>${btn('戻る', 'back')}</p>`,
   '左端の印は未読です。重要連絡は内容を確認してから「確認しました」を押します。');
@@ -426,7 +426,7 @@ function changeableRoles(device) {
   if (!S.online || device.current || device.retired || device.erased) return [];
   const sameUser = S.devices.filter(other => other.accountId === device.accountId);
   if (sameUser.some(other => other.current || other.role !== device.role)) return [];
-  const allowed = S.role === '管理者' ? ['代理管理者', '臨時管理者', '一般受付担当者'] : S.role === '代理管理者' ? ['臨時管理者', '一般受付担当者'] : [];
+  const allowed = S.role === '管理者' ? ['代理管理者', '臨時運営担当者', '一般受付担当者'] : S.role === '代理管理者' ? ['臨時運営担当者', '一般受付担当者'] : [];
   return allowed.includes(device.role) ? allowed.filter(role => role !== device.role) : [];
 }
 
@@ -492,7 +492,7 @@ staff = function () {
       `${d.approval === 'approved' ? btn(d.stopped ? '停止解除' : '停止', `device:${d.stopped ? 'resume' : 'stop'}:${d.id}`, d.stopped ? 'secondary' : 'cautionbtn') : ''}` +
       `${btn('廃止', `device:retire:${d.id}`, 'dangerbtn')}`;
     return `<section class="card"><h3>${esc(d.name)} ${d.current ? '<span class="pill">この端末</span>' : ''}</h3>${registration}` +
-      `<p>利用者の役割：${esc(d.role)}${d.role === '臨時管理者' && d.roleExpiresAt ? ` · 期限：${esc(d.roleExpiresAt)}` : ''}</p>` +
+      `<p>利用者の役割：${esc(d.role)}${d.role === '臨時運営担当者' && d.roleExpiresAt ? ` · 期限：${esc(d.roleExpiresAt)}` : ''}</p>` +
       `<p>承認：${d.approval === 'approved' ? '承認済み' : '承認待ち'} · 準備：${d.prepared ? '完了' : '未完了'} · 状態：${state}</p>` +
       `<p>端末内データ：${d.erased ? '削除済み' : d.retired ? '削除未確認' : 'あり'} · 未送信 ${d.unsent}件</p>` +
       `<div class="row">${switchButton}${controls}</div></section>`;
@@ -705,14 +705,14 @@ handle = function (action) {
     if (S.screen !== 'staff' || !d) return;
     const choices = changeableRoles(d);
     if (!choices.length) return toast('この利用者の役割は変更できません');
-    return openModal('利用者の役割を変更', `<p>${esc(d.name)}の利用者：現在の役割は${esc(d.role)}です。同じ利用者の端末にも反映します。</p><label class="field">変更後の役割<select id="role-target">${choices.map(role => `<option value="${role}">${role}</option>`).join('')}</select></label><p class="small muted">臨時管理者は公演翌日23:59まで。変更後は対象端末で追加準備が必要です。モックでは本人再認証と同期は行いません。</p>`, [{ label: '変更内容を確認', action: `rolePreview:${d.id}`, style: 'primary' }, { label: '戻る', action: 'modalClose' }]);
+    return openModal('利用者の役割を変更', `<p>${esc(d.name)}の利用者：現在の役割は${esc(d.role)}です。同じ利用者の端末にも反映します。</p><label class="field">変更後の役割<select id="role-target">${choices.map(role => `<option value="${role}">${role}</option>`).join('')}</select></label><p class="small muted">臨時運営担当者は公演翌日23:59まで。変更後は対象端末で追加準備が必要です。モックでは本人再認証と同期は行いません。</p>`, [{ label: '変更内容を確認', action: `rolePreview:${d.id}`, style: 'primary' }, { label: '戻る', action: 'modalClose' }]);
   }
   if (action.startsWith('rolePreview:')) {
     const d = S.devices.find(device => device.id === +action.split(':')[1]);
     const nextRole = $('role-target')?.value;
     if (S.screen !== 'staff' || !d || !changeableRoles(d).includes(nextRole)) return toast('変更できる役割を選んでください');
     S.pendingRoleChange = { id: d.id, accountId: d.accountId, previousRole: d.role, nextRole };
-    return confirmAction('役割変更の確認', `${esc(d.name)}の利用者：${esc(d.role)} → ${esc(nextRole)}。同じ利用者の端末はすべて追加準備待ちになります。${nextRole === '臨時管理者' ? `有効期限：${roleChangeDeadline()}。` : ''}${nextRole === '代理管理者' ? '本人は現在のスタッフアカウントのパスワードで再認証します。' : ''}実際の権限・認証は変更しません。`, `roleCommit:${d.id}`);
+    return confirmAction('役割変更の確認', `${esc(d.name)}の利用者：${esc(d.role)} → ${esc(nextRole)}。同じ利用者の端末はすべて追加準備待ちになります。${nextRole === '臨時運営担当者' ? `有効期限：${roleChangeDeadline()}。` : ''}${nextRole === '代理管理者' ? '本人は現在のスタッフアカウントのパスワードで再認証します。' : ''}実際の権限・認証は変更しません。`, `roleCommit:${d.id}`);
   }
   if (action.startsWith('roleCommit:')) {
     const pending = S.pendingRoleChange;
@@ -725,7 +725,7 @@ handle = function (action) {
       device.role = pending.nextRole;
       device.prepared = false;
       device.roleChangePending = true;
-      device.roleExpiresAt = pending.nextRole === '臨時管理者' ? roleChangeDeadline() : null;
+      device.roleExpiresAt = pending.nextRole === '臨時運営担当者' ? roleChangeDeadline() : null;
     }
     S.pendingRoleChange = null;
     S.modal = null;

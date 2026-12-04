@@ -9,6 +9,8 @@
 
 ## 画面接続の段階実装
 
+現在の画面では「臨時運営担当者」と表示する。本文の「臨時管理者」と同じ役割を指す。[表示名の決定](../decisions/ADR-019-administrator-role-name.md#2026-12-04-臨時運営担当者の表示名)
+
 #110の[役割変更基盤と確認範囲](../technical-validation/authorization-foundation-results.md#確認した範囲)はmain統合済み。一般受付と臨時管理者の2方向を#315で画面へ接続し、[任命・解除の確認記録](../technical-validation/staff-role-ui-results.md)をPR #316で承認・main統合済み。
 
 代理管理者への変更案は#339で管理画面・本人通知・既存パスワードでの本人確認へ接続し、[確認記録](../technical-validation/deputy-handoff-results.md)をIn Reviewとする。代理からの降格、実環境での認証と端末追加準備の画面結合は親#263で追跡する。設計全18ケースの受入は未完了。

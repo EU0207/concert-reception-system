@@ -1,4 +1,4 @@
-// 一般受付と臨時管理者の任命・解除画面と、保存・送信窓口の契約を定める。
+// 一般受付と臨時運営担当者の任命・解除画面と、保存・送信窓口の契約を定める。
 
 import type { AuthorizationSnapshot, RoleGrant, TemporaryPermission } from '../domain/authorization/types.ts';
 import type { createRoleChangeRequest } from '../domain/authorization/role-management.ts';

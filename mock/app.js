@@ -76,7 +76,7 @@ const initialPeople = [{
 const sampleDevices = [
   { id: 1, name: '見本端末 01', role: '管理者', current: true },
   { id: 2, name: '見本端末 02', role: '代理管理者', current: false },
-  { id: 3, name: '見本端末 03', role: '臨時管理者', current: false },
+  { id: 3, name: '見本端末 03', role: '臨時運営担当者', current: false },
   { id: 4, name: '見本端末 04', role: '一般受付担当者', current: false }
 ];
 
@@ -159,7 +159,7 @@ const screens = {
   result: '受付結果',
   venue: '会場席管理',
   messages: 'スタッフ連絡',
-  rolePreparation: '臨時管理者の追加準備',
+  rolePreparation: '臨時運営担当者の追加準備',
   management: '当日管理',
   close: '公演終了・締め'
 };
@@ -208,7 +208,7 @@ function nav() {
   const groups = admin
     ? [['公演準備', ['home', 'prep', 'people', 'tickets', 'seats', 'placement', 'output']],
       ['当日・端末', ['staff', 'device', 'day', 'venue', 'management']]]
-    : [['担当公演', ['home', 'device', 'day', 'venue', ...(S.role === '臨時管理者' ? ['management'] : [])]]];
+    : [['担当公演', ['home', 'device', 'day', 'venue', ...(S.role === '臨時運営担当者' ? ['management'] : [])]]];
   return `<aside class="side ${S.drawerOpen ? 'open' : ''}" id="app-menu" aria-label="画面メニュー">` +
     `<div class="side-heading"><div class="brand">受付システム <small>操作確認用 UIモック</small></div>` +
     `<button class="iconbtn menu-close" data-action="menuClose" aria-label="メニューを閉じる">×</button></div>` +

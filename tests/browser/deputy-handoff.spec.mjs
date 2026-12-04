@@ -10,7 +10,7 @@ test('DEPUTY339-UI01 本人だけに通知し、変更案を確認した本人�
   await page.getByRole('link', { name: '代理管理者を任命' }).click();
   const row = page.locator('.staff-role-card').filter({ hasText: '受付 花子' });
   await expect(row).toContainText('一般受付担当者');
-  await expect(row.getByRole('button', { name: '臨時管理者に任命', exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: '臨時運営担当者に任命', exact: true })).toBeVisible();
   await row.locator('summary').click();
   await page.getByRole('button', { name: '代理管理者への変更案を作成' }).click();
   await page.getByRole('button', { name: '変更案を発行' }).click();

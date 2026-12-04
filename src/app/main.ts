@@ -393,7 +393,7 @@ function renderPage() {
     const event = events.find(item => currentRoute === `/events/${item.id}/permissions`)!;
     temporaryPermissionsScreen = createTemporaryPermissionsScreen(createTemporaryPermissionsPreview({ environmentId: startup.config.environmentId, performanceId: event.id }), true);
     main.append(routeLink('← スタッフ・端末へ', `/events/${event.id}/devices`, 'back-link'), el('p', 'muted', event.name), temporaryPermissionsScreen.element);
-    document.title = '臨時管理者の権限設定 | コンサート受付';
+    document.title = '臨時運営担当者の権限設定 | コンサート受付';
   } else if (startup.config.environmentType === 'evaluation-local' && events.some(event => currentRoute === `/events/${event.id}/devices`)) {
     const event = events.find(item => currentRoute === `/events/${item.id}/devices`)!;
     deviceManagementScreen = createDeviceManagementScreen(createDeviceManagementPreview({
@@ -403,7 +403,7 @@ function renderPage() {
       el('p', 'muted', event.name), deviceManagementScreen.element);
     document.title = 'スタッフ・端末 | コンサート受付';
     const staffLinks = actionGroup(routeLink('スタッフの役割変更', `/events/${event.id}/roles`, 'button secondary'),
-      routeLink('臨時管理者の権限設定', `/events/${event.id}/permissions`, 'button secondary'),
+      routeLink('臨時運営担当者の権限設定', `/events/${event.id}/permissions`, 'button secondary'),
       routeLink('管理者の追加端末', `/events/${event.id}/owner-devices`, 'button secondary'));
     staffLinks.classList.add('management-links'); main.append(staffLinks);
   } else if (startup.config.environmentType === 'evaluation-local' && events.some(event => currentRoute === `/events/${event.id}/owner-devices`)) {

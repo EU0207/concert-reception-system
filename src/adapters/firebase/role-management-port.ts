@@ -73,7 +73,7 @@ export function createRoleManagementPort(context: Context) {
     return role;
   }
 
-  /** 臨時管理者の現在版の権限設定を取得する。 */
+  /** 臨時運営担当者の現在版の権限設定を取得する。 */
   async function previousProfile(role: RoleGrant): Promise<TemporaryProfile | null> {
     if (role.role !== 'temporary') return null;
 
@@ -418,7 +418,7 @@ export function createRoleManagementPort(context: Context) {
     return stored;
   }
 
-  /** 現在認可を確認し、臨時管理者を役割台帳から一覧取得する。 */
+  /** 現在認可を確認し、臨時運営担当者を役割台帳から一覧取得する。 */
   async function listTemporaryPermissions() {
     const current = await context.fetchCurrent();
     authorizeOnline(current.snapshot, 'manageTemporaryPermissions', current.serverNow);

@@ -1,4 +1,4 @@
-// 一般受付と臨時管理者の任命・解除を表示し、固定入力の保存と結果回収へ接続する。
+// 一般受付と臨時運営担当者の任命・解除を表示し、固定入力の保存と結果回収へ接続する。
 
 import { actionGroup, button, el, formError, showDialog } from './dom.ts';
 import { watchDialogValidity } from './dialog-validation.ts';
@@ -147,7 +147,7 @@ export function createStaffRoleScreen(
     const operationId = crypto.randomUUID(), originalStart = basis.serverNow, originalEnd = basis.snapshot.staffDeadline;
     const values = Object.fromEntries(TEMPORARY_PERMISSIONS.map(key => [key, true])) as Record<TemporaryPermission, boolean>;
     const reappointment = role.role === 'temporary';
-    body.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`), el('p', '', reappointment ? '任期終了した臨時管理者を、権限を設定し直して再任命します。' : '一般受付 → 臨時管理者'));
+    body.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`), el('p', '', reappointment ? '任期終了した臨時運営担当者を、権限を設定し直して再任命します。' : '一般受付 → 臨時運営担当者'));
     const start = el('input'), end = el('input');
     for (const input of [start, end]) { input.type = 'datetime-local'; input.step = '1'; }
     start.value = localDate(originalStart); end.value = localDate(originalEnd);
@@ -205,7 +205,7 @@ export function createStaffRoleScreen(
     function confirm() {
       if (locked || disposed || !refresh()) return;
       const pending = change(), summary = el('div');
-      summary.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`), el('p', '', reappointment ? '臨時管理者に再任命' : '一般受付 → 臨時管理者'),
+      summary.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`), el('p', '', reappointment ? '臨時運営担当者に再任命' : '一般受付 → 臨時運営担当者'),
         el('p', '', `有効期間：${new Date(pending.input.startsAt).toLocaleString('ja-JP')} ～ ${new Date(pending.input.endsAt).toLocaleString('ja-JP')}`));
       const permissions = el('ul', 'appointment-permission-summary'); permissions.setAttribute('aria-label', '任命する権限');
       for (const key of TEMPORARY_PERMISSIONS) {
@@ -221,7 +221,7 @@ export function createStaffRoleScreen(
     }
 
     const action = button('変更内容を確認', confirm);
-    dialog = showDialog(reappointment ? '臨時管理者に再任命' : '臨時管理者に任命', body, [action], 'キャンセル');
+    dialog = showDialog(reappointment ? '臨時運営担当者に再任命' : '臨時運営担当者に任命', body, [action], 'キャンセル');
     dialog.classList.add('permission-edit-dialog'); dialog.querySelector('.dialog-actions')!.before(validation.element);
     const refresh = watchDialogValidity(dialog, [start, end], action, validation, validate);
   }
@@ -232,7 +232,7 @@ export function createStaffRoleScreen(
     const basis = structuredClone(view), basisAt = performance.now(), summary = el('div');
     basis.serverNow = displayClock?.now() ?? basis.serverNow;
     summary.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`),
-      el('p', '', '臨時管理者を解除し、一般受付に戻します。'),
+      el('p', '', '臨時運営担当者を解除し、一般受付に戻します。'),
       el('p', '', `一般受付の利用期限：${new Date(basis.snapshot.staffDeadline).toLocaleString('ja-JP')}`),
       el('p', '', 'このスタッフの全ての端末に反映します。'));
     const id = crypto.randomUUID(), validation = formError('解除の状況を確認してください');
@@ -253,7 +253,7 @@ export function createStaffRoleScreen(
     }
 
     const action = button('解除して一般受付へ戻す', () => { if (!refresh()) return; const pending = change(); dialog?.close(); void act(pending, 'save'); });
-    dialog = showDialog('臨時管理者の解除', summary, [action], 'キャンセル');
+    dialog = showDialog('臨時運営担当者の解除', summary, [action], 'キャンセル');
     dialog.querySelector('.dialog-actions')!.before(validation.element);
     const refresh = watchDialogValidity(dialog, [], action, validation, validate);
   }
@@ -296,9 +296,9 @@ export function createStaffRoleScreen(
         else if (role.endsAt <= now && !expired) card.append(el('p', 'notice', '一般受付の利用期限が過ぎています。再招待の手続きが必要です。'));
         else if (!pending.length) {
           if (expired) {
-            actions.append(button('臨時管理者に再任命', () => edit(role)));
-          } else if (role.role === 'receptionist') actions.append(button('臨時管理者に任命', () => edit(role)));
-          if (role.role === 'temporary' && !expired) actions.append(button('臨時管理者を解除', () => release(role), 'button secondary'));
+            actions.append(button('臨時運営担当者に再任命', () => edit(role)));
+          } else if (role.role === 'receptionist') actions.append(button('臨時運営担当者に任命', () => edit(role)));
+          if (role.role === 'temporary' && !expired) actions.append(button('臨時運営担当者を解除', () => release(role), 'button secondary'));
         }
         card.append(actions);
         if (deputy && !pending.length && view.snapshot.role.role === 'owner'

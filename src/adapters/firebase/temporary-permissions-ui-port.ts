@@ -1,4 +1,4 @@
-// 現在認可と暗号化された固定入力を、臨時管理者の権限設定画面へ接続する。
+// 現在認可と暗号化された固定入力を、臨時運営担当者の権限設定画面へ接続する。
 
 import type { createAuthorizationPort } from './authorization-port.ts';
 import type { DeviceKeyScope } from '../../storage/device-vault.ts';

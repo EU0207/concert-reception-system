@@ -100,7 +100,7 @@ export function createStaffInvitationScreen(
     const actions = actionGroup();
     if (invitation?.kind === 'available') {
       const link = invitation.link;
-      const role = link.role === 'temporary' ? '臨時管理者' : '一般受付担当者';
+      const role = link.role === 'temporary' ? '臨時運営担当者' : '一般受付担当者';
       const until = new Date(link.expiresAt).toLocaleString('ja-JP');
       panel.append(el('h2', '', '公演スタッフとして参加'), el('p', '', `この公演での役割は「${role}」です。`),
         el('p', 'muted', `招待リンクの有効期限は ${until} です。`));

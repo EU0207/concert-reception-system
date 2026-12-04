@@ -1,4 +1,4 @@
-// 臨時管理者の固定9項目と有効期間を表示し、確認・暗号化保存・結果回収へ接続する。
+// 臨時運営担当者の固定9項目と有効期間を表示し、確認・暗号化保存・結果回収へ接続する。
 
 import { actionGroup, button, el, formError, showDialog } from './dom.ts';
 import { watchDialogValidity } from './dialog-validation.ts';
@@ -36,7 +36,7 @@ function localDate(value: number): string {
 function message(cause: unknown): string {
   const code = cause && typeof cause === 'object' && 'code' in cause ? String(cause.code) : '';
   if (code === 'RECENT_AUTH_REQUIRED') return '本人確認の更新が必要です。再認証してから開き直してください。';
-  if (code === 'INVALID_PROFILE_PERIOD') return '有効期間は、臨時管理者の役割の期間内で、終了を開始より後にしてください。期限切れの期間は保存できません。';
+  if (code === 'INVALID_PROFILE_PERIOD') return '有効期間は、臨時運営担当者の役割の期間内で、終了を開始より後にしてください。期限切れの期間は保存できません。';
   if (code === 'STALE_OR_INACTIVE_TARGET') return '設定や対象の役割が更新されています。最新の設定を確認してください。';
   return '設定を変更できませんでした。接続・権限と最新の設定を確認してください。';
 }
@@ -143,7 +143,7 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
       all.indeterminate = count > 0 && count < TEMPORARY_PERMISSIONS.length;
     }
 
-    body.append(el('p', '', `対象：臨時管理者（${role.humanUid.slice(-8)}）`),
+    body.append(el('p', '', `対象：臨時運営担当者（${role.humanUid.slice(-8)}）`),
       el('p', 'muted', '受付開始・停止、端末管理、役割変更などの禁止操作は、この設定では許可できません。'), allLabel);
     for (const key of TEMPORARY_PERMISSIONS) {
       const label = el('label', 'permission-option'), input = el('input'); input.type = 'checkbox'; input.checked = values[key];
@@ -189,7 +189,7 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
     function confirm() {
       if (locked || disposed || !refresh()) return;
       const change = changeInput(), from = change.input.validFrom, until = change.input.validUntil;
-      const summary = el('div'); summary.append(el('p', '', `対象：臨時管理者（${role.humanUid.slice(-8)}）`));
+      const summary = el('div'); summary.append(el('p', '', `対象：臨時運営担当者（${role.humanUid.slice(-8)}）`));
       for (const key of TEMPORARY_PERMISSIONS) {
         const row = el('p', 'permission-row');
         row.append(el('span', '', `${labels[key]}：`), permissionMark(profile.permissions[key]), el('span', '', ' → '), permissionMark(values[key]));
@@ -201,7 +201,7 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
     }
 
     const action = button('変更内容を確認', confirm);
-    dialog = showDialog('臨時管理者の権限設定', body, [action], 'キャンセル');
+    dialog = showDialog('臨時運営担当者の権限設定', body, [action], 'キャンセル');
     dialog.classList.add('permission-edit-dialog');
     // 9項目の下へエラーを隠さず、確認ボタンの直前へ固定する。
     dialog.querySelector('.dialog-actions')!.before(validation.element);
@@ -212,7 +212,7 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
   function render() {
     if (disposed) return;
     const focusedTarget = document.activeElement instanceof HTMLButtonElement ? document.activeElement.dataset.permissionDetails : undefined;
-    root.replaceChildren(el('h2', '', '臨時管理者の権限設定'));
+    root.replaceChildren(el('h2', '', '臨時運営担当者の権限設定'));
     if (preview) root.append(el('p', 'notice', '画面確認用の見本です。実際の権限やスタッフ登録は変更しません。'));
     const alert = el('p', 'device-error', error), status = el('p', 'muted', busy ? '確認しています…' : notice);
     alert.setAttribute('role', 'alert'); status.setAttribute('role', 'status');
@@ -221,16 +221,16 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
     if (locked) root.append(el('p', 'notice', '権限設定は最新の認可確認が必要です。'));
     for (const change of pending) {
       const box = el('div', 'notice'), actions = actionGroup(button('結果を確認', () => { void act(change, 'query'); }, 'button secondary'));
-      box.append(el('p', '', `結果未確認：臨時管理者（${change.targetUid.slice(-8)}）`), actions);
+      box.append(el('p', '', `結果未確認：臨時運営担当者（${change.targetUid.slice(-8)}）`), actions);
       if (!locked) actions.append(button('同じ操作を再試行', () => { void act(change, 'retry'); }, 'button secondary'), button('未確定案を取り消す', () => { void act(change, 'cancel'); }, 'button secondary'));
       root.append(box);
     }
     if (view && !locked) {
       if (view.obsolete.length) root.append(el('p', 'notice', `版が変わった未確定入力${view.obsolete.length}件は保持しています。再送せず、現在の設定を確認してください。`));
-      if (!view.targets.length) root.append(el('p', '', '臨時管理者は登録されていません。役割の任命は別の操作です。'));
+      if (!view.targets.length) root.append(el('p', '', '臨時運営担当者は登録されていません。役割の任命は別の操作です。'));
       for (const { role } of view.targets) {
         const selected = detail?.uid === role.humanUid ? detail : undefined;
-        const card = el('section', 'panel permission-card'); card.append(el('h3', '', `臨時管理者（${role.humanUid.slice(-8)}）`));
+        const card = el('section', 'panel permission-card'); card.append(el('h3', '', `臨時運営担当者（${role.humanUid.slice(-8)}）`));
         const toggle = button(selected ? '権限の詳細を閉じる' : '権限の詳細を表示', () => {
           if (!selected) { void openProfile(role.humanUid); return; }
           detail = undefined;

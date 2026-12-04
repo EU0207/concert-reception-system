@@ -2,7 +2,7 @@
 
 import type { RoleGrant, StaffRole } from '../domain/authorization/types.ts';
 
-const names: Record<StaffRole, string> = { owner: '管理者', deputy: '代理管理者', temporary: '臨時管理者', receptionist: '一般受付担当者' };
+const names: Record<StaffRole, string> = { owner: '管理者', deputy: '代理管理者', temporary: '臨時運営担当者', receptionist: '一般受付担当者' };
 
 /** 公演全体の期限前に、臨時任期だけが終了しているか判定する。 */
 export function temporaryTermEnded(role: RoleGrant, now: number, staffDeadline: number): boolean {

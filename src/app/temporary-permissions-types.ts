@@ -1,4 +1,4 @@
-// 臨時管理者の設定画面と、固定入力の保全・送信窓口の契約を定める。
+// 臨時運営担当者の設定画面と、固定入力の保全・送信窓口の契約を定める。
 
 import type { AuthorizationSnapshot, RoleGrant, TemporaryProfile } from '../domain/authorization/types.ts';
 import type { changeTemporaryPermissions } from '../domain/authorization/role-management.ts';

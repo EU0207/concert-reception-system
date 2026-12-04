@@ -1,4 +1,4 @@
-// 架空の一般受付・臨時管理者で任命と解除を確認する。実認証・実権限は変更しない。
+// 架空の一般受付・臨時運営担当者で任命と解除を確認する。実認証・実権限は変更しない。
 
 import { createDeviceManagementPreview } from './device-management-preview.ts';
 import type { Scope } from '../domain/seats/types.ts';

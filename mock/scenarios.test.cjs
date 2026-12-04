@@ -376,7 +376,7 @@ test('出力見本は交付方法と席を反映し、確認・中止で状態�
 
 test('公演一覧の役割・端末切替は4台のこの端末表示と一致する', () => {
   const h = harness(), r = h.run;
-  const roles = ['管理者', '代理管理者', '臨時管理者', '一般受付担当者'];
+  const roles = ['管理者', '代理管理者', '臨時運営担当者', '一般受付担当者'];
   assert.deepEqual(Array.from(r('S.devices.slice(0, 4).map(d => d.role)')), roles);
   for (let id = 1; id <= 4; id++) {
     h.listeners.change[0].fn({ target: { dataset: { role: '' }, value: String(id) } });
@@ -394,7 +394,7 @@ test('公演終了・締めは管理者と代理管理者だけが開き、確�
   const { run: r } = harness();
 
   // 表示と直接操作の両方を拒否し、許可役割へ切り替えた後の確認も試す。
-  for (const role of ['臨時管理者', '一般受付担当者']) {
+  for (const role of ['臨時運営担当者', '一般受付担当者']) {
     r(`S.role='${role}'; S.screen='management'`);
     assert.doesNotMatch(r('management()'), /data-action="close"/);
     r("go('close')");
@@ -412,7 +412,7 @@ test('公演終了・締めは管理者と代理管理者だけが開き、確�
     assert.equal(r('S.screen'), 'close');
     assert.match(r('S.modal.title'), /例外締め/);
   }
-  r("S.role='臨時管理者'; handle('closeDo')");
+  r("S.role='臨時運営担当者'; handle('closeDo')");
   assert.equal(r('S.modal'), null);
   assert.match(r('S.toast'), /管理者または代理管理者/);
 });
@@ -440,7 +440,7 @@ test('端末申請と本人追加を区別し、他端末の準備・データ�
   r("S.devices[0].prepared=false; S.screen='other'; deviceAction('prepare',1,true)");
   assert.equal(r('S.devices[0].prepared'), true);
   assert.equal(r('S.devices.filter(d=>d.current).length'), 1);
-  r("S.role='臨時管理者'");
+  r("S.role='臨時運営担当者'");
   assert.doesNotMatch(r('staff()'), /data-action="(registerDevice|linkDevice|switchMockDevice:|device:)/);
 });
 
@@ -448,7 +448,7 @@ test('一般受付は管理メニュー非表示・自身の端末だけ削除�
   const { run: r } = harness();
   assert.match(r('nav()'), /<span class="group">端末設定<\/span><button data-screen="staff"[\s\S]*?<button data-screen="other"/);
   assert.doesNotMatch(r('nav()'), /data-screen="device"/);
-  r("S.role='臨時管理者'");
+  r("S.role='臨時運営担当者'");
   assert.match(r('nav()'), /<span class="group">端末設定<\/span><button data-screen="staff"[\s\S]*?<button data-screen="other"/);
   r("S.role='一般受付担当者'");
   assert.doesNotMatch(r('nav()'), /data-screen="staff"|data-screen="device"/);
@@ -564,12 +564,12 @@ test('管理者は下位役割を変更し、同じ利用者の端末をまと�
   r("S.screen='staff'; S.devices.push({...S.devices[1], id:5, name:'見本端末 05', prepared:true, unsent:0})");
   assert.doesNotMatch(r('staff()'), /data-action="roleChange:1"/);
   r("handle('roleChange:2')"); assert.match(r('S.modal.title'), /役割を変更/);
-  inputs['role-target'] = { value: '臨時管理者' };
-  r("handle('rolePreview:2')"); assert.match(r('S.modal.body'), /代理管理者 → 臨時管理者/);
+  inputs['role-target'] = { value: '臨時運営担当者' };
+  r("handle('rolePreview:2')"); assert.match(r('S.modal.body'), /代理管理者 → 臨時運営担当者/);
   r("handle('modalClose')"); assert.equal(r('S.devices[1].role'), '代理管理者');
   r("handle('roleChange:2'); handle('rolePreview:2'); handle('roleCommit:2')");
-  assert.equal(r('S.devices[1].role'), '臨時管理者');
-  assert.equal(r('S.devices[4].role'), '臨時管理者');
+  assert.equal(r('S.devices[1].role'), '臨時運営担当者');
+  assert.equal(r('S.devices[4].role'), '臨時運営担当者');
   assert.equal(r('S.devices[4].prepared'), false);
   assert.equal(r('S.devices[1].roleChangePending'), true);
   assert.match(r('staff()'), /追加準備待ち/);
@@ -589,11 +589,11 @@ test('代理管理者は下位2役割だけ変更でき、権限喪失・オフ�
   r("handle('rolePreview:3')"); assert.equal(r('S.pendingRoleChange'), null);
   inputs['role-target'] = { value: '一般受付担当者' };
   r("handle('rolePreview:3'); S.role='一般受付担当者'; handle('roleCommit:3')");
-  assert.equal(r('S.devices[2].role'), '臨時管理者');
+  assert.equal(r('S.devices[2].role'), '臨時運営担当者');
   r("S.role='代理管理者'; S.online=false; handle('roleChange:3')");
-  assert.equal(r('S.devices[2].role'), '臨時管理者');
+  assert.equal(r('S.devices[2].role'), '臨時運営担当者');
   r("S.online=true; handle('roleChange:3'); handle('rolePreview:3'); S.online=false; handle('roleCommit:3')");
-  assert.equal(r('S.devices[2].role'), '臨時管理者');
+  assert.equal(r('S.devices[2].role'), '臨時運営担当者');
 });
 
 test('結果の初回表示だけアニメーション・理由と例外の確認後も結果を維持', () => {
@@ -647,7 +647,7 @@ test('任命通知は受付を中断せず、この端末の追加準備まで�
   r("S.cameraResult = true; handle('openRolePreparation')");
   assert.equal(r('S.screen'), 'camera');
   r("S.cameraResult = false; handle('messages')");
-  assert.match(r('messages()'), /対応が必要.*臨時管理者に任命されました/);
+  assert.match(r('messages()'), /対応が必要.*臨時運営担当者に任命されました/);
   r("handle('openRolePreparation'); handle('returnFromRolePreparation')");
   assert.equal(r('S.screen'), 'camera');
   assert.match(r('header()'), /未読0件、対応が必要/);
@@ -655,7 +655,7 @@ test('任命通知は受付を中断せず、この端末の追加準備まで�
   assert.equal(r('S.role'), '一般受付担当者');
   assert.match(r('rolePreparation()'), /data-action="startRolePreparation" disabled/);
   r("S.online = true; handle('startRolePreparation'); handle('returnFromRolePreparation')");
-  assert.equal(r('S.role'), '臨時管理者');
+  assert.equal(r('S.role'), '臨時運営担当者');
   assert.equal(r('S.unsent'), 2);
   assert.doesNotMatch(r('header()'), /対応が必要/);
 });
