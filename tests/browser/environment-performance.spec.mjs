@@ -19,7 +19,12 @@ test('ENV344-B01 管理者の作成時に代表者も登録し、代理には割
   await invitation.getByLabel('招待先メールアドレス').fill('candidate@example.invalid');
   await invitation.getByRole('button', { name: 'リンクを発行' }).click();
   await page.getByRole('dialog', { name: '招待リンクを発行しました' }).getByRole('button', { name: '閉じる' }).click();
-  await expect(page.locator('article').filter({ hasText: 'candidate@example.invalid' }).getByText('代理管理者候補')).toBeVisible();
+  const candidateRow = page.locator('article').filter({ hasText: 'candidate@example.invalid' });
+  const candidateBadge = candidateRow.getByText('代理管理者候補', { exact: true });
+  await expect(candidateBadge).toBeVisible();
+  const issuedBackground = await candidateRow.getByText('発行済み', { exact: true })
+    .evaluate(badge => getComputedStyle(badge).backgroundColor);
+  await expect(candidateBadge).not.toHaveCSS('background-color', issuedBackground);
   await page.getByRole('link', { name: '← 公演の準備へ', exact: true }).click();
   await page.getByRole('link', { name: '代理管理者を任命' }).click();
   await expect(page.getByRole('heading', { name: '代表者（見本）' })).toBeVisible();

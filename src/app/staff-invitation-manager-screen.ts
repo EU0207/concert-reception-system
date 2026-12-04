@@ -286,7 +286,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       const display = row.expiresAt <= serverNow ? '期限切れ' : '発行済み';
       card.append(el('h2', '', row.email), el('p', 'pill', display));
       if (row.purpose === 'deputyCandidate') {
-        card.append(el('p', 'pill', '代理管理者候補'));
+        card.append(el('p', 'pill pill--candidate', '代理管理者候補'));
         if (!canInviteCandidate) { root.append(card); continue; }
       }
       const actions = actionGroup();

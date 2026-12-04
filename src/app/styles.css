@@ -341,6 +341,12 @@ p {
   line-height: 1.5;
 }
 
+/* 招待と役割一覧で、候補の印に共通の色を使う。 */
+.pill--candidate {
+  color: #503477;
+  background: #efe8f9;
+}
+
 .event-details h2 {
   margin: 8px 0 7px;
   font-size: 1.2rem;
