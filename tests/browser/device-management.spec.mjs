@@ -286,7 +286,7 @@ test('DEVICE308-B10 臨時任期の終了で端末一覧の役割名が自動で
   });
   await page.getByRole('button', { name: '最新の状態を確認', exact: true }).click();
   const card = page.locator('.device-card').filter({ has: page.getByRole('heading', { name: /pending/ }) });
-  await expect(card.locator('.device-card-meta')).toContainText('臨時管理者');
+  await expect(card.locator('.device-card-meta')).toContainText('臨時運営担当者');
   await page.clock.fastForward(5100);
   await expect(card.locator('.device-card-meta')).toContainText('一般受付担当者');
   expect(await page.evaluate(() => window.deviceTrial.getCalls())).toBe(0);

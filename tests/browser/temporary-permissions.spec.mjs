@@ -1,4 +1,4 @@
-// 臨時管理者の設定画面で、固定9項目・期限・取消しと応答不明の回収を確認する。
+// 臨時運営担当者の設定画面で、固定9項目・期限・取消しと応答不明の回収を確認する。
 
 import { test, expect } from '@playwright/test';
 
@@ -43,7 +43,7 @@ test('TEMP313-B01 固定9項目を確認・取消し後に変更し、最新設�
   await expect(page.locator('.permission-card .permission-mark-off')).toHaveCount(1);
   await expect(page.locator('.permission-card').getByRole('img', { name: 'OFF', exact: true })).toHaveCount(1);
   await page.getByRole('link', { name: /スタッフ・端末へ/ }).click();
-  await page.getByRole('link', { name: '臨時管理者の権限設定', exact: true }).click();
+  await page.getByRole('link', { name: '臨時運営担当者の権限設定', exact: true }).click();
   await openProfile(page);
   await expect(page.locator('.permission-card')).toContainText('手動受付：×');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

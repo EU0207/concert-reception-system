@@ -125,7 +125,7 @@ test('ROLE315-S01 任命・解除を一体確定し、保存失敗時は送信�
   try {
     const before = await data(f), uid = before.devices[f.staffDevice].humanUid;
     await mount(page, f.binding);
-    await page.getByRole('button', { name: '臨時管理者に任命', exact: true }).click();
+    await page.getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click();
     await page.evaluate(() => {
       window.originalRoleAdd = IDBObjectStore.prototype.add;
       IDBObjectStore.prototype.add = function (...args) {
@@ -137,7 +137,7 @@ test('ROLE315-S01 任命・解除を一体確定し、保存失敗時は送信�
     await save(page); await expect(page.getByRole('alert')).toContainText('設定を変更できません');
     expect((await data(f)).roleChangeRequests).toBeUndefined();
     await page.evaluate(() => { IDBObjectStore.prototype.add = window.originalRoleAdd; });
-    await page.getByRole('button', { name: '臨時管理者に任命', exact: true }).click();
+    await page.getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click();
     await page.getByRole('checkbox', { name: '手動受付', exact: true }).uncheck(); await save(page); await closeResult(page);
     let current = await data(f);
     expect(current.roles[uid]).toMatchObject({ role: 'temporary', revision: 2, humanUid: uid });
@@ -151,7 +151,7 @@ test('ROLE315-S01 任命・解除を一体確定し、保存失敗時は送信�
       try { await set(ref(getFictionalDeviceDatabase(window.devicePrincipals), `environments/${scope.environmentId}/performances/${scope.performanceId}/roles/${uid}`), { ...role, role: 'deputy', revision: 3 }); return false; }
       catch { return true; }
     }, { scope: f.scope, uid, role: current.roles[uid] })).toBe(true);
-    await page.getByRole('button', { name: '臨時管理者を解除', exact: true }).click(); await save(page); await closeResult(page);
+    await page.getByRole('button', { name: '臨時運営担当者を解除', exact: true }).click(); await save(page); await closeResult(page);
     current = await data(f);
     expect(current.roles[uid]).toMatchObject({ role: 'receptionist', revision: 3, humanUid: uid });
     expect(current.temporaryPermissionProfiles[uid]['3']).toBeUndefined();
@@ -165,18 +165,18 @@ test('ROLE315-S02 応答喪失・未送信を実際の再起動後に照会し�
   try {
     const before = await data(f), uid = before.devices[f.staffDevice].humanUid;
     await mount(page, f.binding, 'after');
-    await page.getByRole('button', { name: '臨時管理者に任命', exact: true }).click(); await save(page);
+    await page.getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click(); await save(page);
     await expect(page.getByRole('alert')).toContainText('結果を確認'); await reopen(page, f);
-    await expect(page.getByRole('button', { name: '臨時管理者を解除', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '臨時運営担当者を解除', exact: true })).toBeVisible();
     expect(Object.keys((await data(f)).roleChangeResults)).toHaveLength(1);
     await page.evaluate(() => window.roleScreen.dispose()); await mount(page, f.binding, 'before');
-    await page.getByRole('button', { name: '臨時管理者を解除', exact: true }).click(); await save(page);
+    await page.getByRole('button', { name: '臨時運営担当者を解除', exact: true }).click(); await save(page);
     await expect(page.getByRole('alert')).toContainText('結果を確認'); await reopen(page, f);
     // 開き直しただけでは、サーバーへの変更案登録さえ増えない。
     expect(Object.keys((await data(f)).roleChangeRequests)).toHaveLength(1);
     await page.getByRole('button', { name: '同じ操作を再試行', exact: true }).click(); await closeResult(page);
     await page.evaluate(() => window.roleScreen.dispose()); await mount(page, f.binding, 'before');
-    await page.getByRole('button', { name: '臨時管理者に任命', exact: true }).click(); await save(page);
+    await page.getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click(); await save(page);
     await expect(page.getByRole('alert')).toContainText('結果を確認'); await reopen(page, f);
     await page.getByRole('button', { name: '未確定案を取り消す', exact: true }).click(); await closeResult(page);
     const current = await data(f);
@@ -206,7 +206,7 @@ test('ROLE315-S03 準備済み一般受付の一覧取得を拒否し、代理�
     // 架空投入で役割を切り替えた後は、現在役割に一致する本人セッションを取得する。
     await page.evaluate(async expires => { await window.managementPort.issueSession(expires); }, actor.endsAt);
     await page.getByRole('button', { name: '最新の役割を確認', exact: true }).click();
-    await page.getByRole('button', { name: '臨時管理者に任命', exact: true }).click(); await save(page); await closeResult(page);
+    await page.getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click(); await save(page); await closeResult(page);
     const preparation = await f.target.evaluate(async () => {
       const { authorizeOnline } = await import('/src/domain/authorization/policy.ts');
       const { snapshot, serverNow } = await window.staffPort.fetchCurrent();
@@ -214,7 +214,7 @@ test('ROLE315-S03 準備済み一般受付の一覧取得を拒否し、代理�
       catch (cause) { return cause.code; }
     });
     expect(preparation).toBe('ROLE_PREPARATION_REQUIRED');
-    await page.getByRole('button', { name: '臨時管理者を解除', exact: true }).click(); await save(page); await closeResult(page);
+    await page.getByRole('button', { name: '臨時運営担当者を解除', exact: true }).click(); await save(page); await closeResult(page);
     expect((await data(f)).roles[uid]).toMatchObject({ role: 'receptionist', revision: 3 });
   } finally { await f.other.close(); }
 });
@@ -224,14 +224,14 @@ test('ROLE315-S04 登録済み変更案を再起動後に同じIDで確定し、
   try {
     const before = await data(f), uid = before.devices[f.staffDevice].humanUid;
     await mount(page, f.binding, 'published');
-    await page.getByRole('button', { name: '臨時管理者に任命', exact: true }).click(); await save(page);
+    await page.getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click(); await save(page);
     await expect(page.getByRole('alert')).toContainText('結果を確認');
     const published = await data(f), id = Object.keys(published.roleChangeRequests)[0];
     expect(published.roleChangeResults).toBeUndefined(); await reopen(page, f);
     await page.getByRole('button', { name: '同じ操作を再試行', exact: true }).click(); await closeResult(page);
     expect(Object.keys((await data(f)).roleChangeResults)).toEqual([id]);
     await page.evaluate(() => window.roleScreen.dispose()); await mount(page, f.binding, 'before');
-    await page.getByRole('button', { name: '臨時管理者を解除', exact: true }).click(); await save(page);
+    await page.getByRole('button', { name: '臨時運営担当者を解除', exact: true }).click(); await save(page);
     await expect(page.getByRole('alert')).toContainText('結果を確認');
     const current = await data(f);
     const profile = { ...current.temporaryPermissionProfiles[uid]['2'], roleVersion: 3 };
@@ -269,7 +269,7 @@ test('ROLE315-S05 終了した臨時任期を選択した権限で再任命し�
     expect((await fetch(f.root, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
       body: JSON.stringify({ [`roles/${uid}`]: role, [`temporaryPermissionProfiles/${uid}/1`]: profile, [`devices/${f.staffDevice}`]: stopped }) })).status).toBe(200);
     await mount(page, f.binding, 'before');
-    await page.getByRole('button', { name: '臨時管理者に再任命', exact: true }).click();
+    await page.getByRole('button', { name: '臨時運営担当者に再任命', exact: true }).click();
     await page.getByRole('checkbox', { name: 'すべて選択／解除', exact: true }).uncheck();
     await page.getByRole('checkbox', { name: '手動受付', exact: true }).check();
     await save(page); await expect(page.getByRole('alert')).toContainText('結果を確認');
@@ -319,10 +319,10 @@ test('ROLE315-S07 対象の任期終了では操作者を失効させず、表�
     expect((await fetch(f.root, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
       body: JSON.stringify({ [`roles/${uid}`]: role, [`temporaryPermissionProfiles/${uid}/1`]: profile }) })).status).toBe(200);
     await mount(page, f.binding);
-    await expect(page.locator('.staff-role-card').getByRole('heading')).toContainText('臨時管理者');
+    await expect(page.locator('.staff-role-card').getByRole('heading')).toContainText('臨時運営担当者');
     await expect(page.locator('.staff-role-card').getByRole('heading')).toContainText('一般受付担当者');
-    await expect(page.getByRole('button', { name: '臨時管理者を解除', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '臨時管理者に再任命', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '臨時運営担当者を解除', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '臨時運営担当者に再任命', exact: true })).toBeVisible();
     const current = await data(f);
     expect(current.roles[uid]).toEqual(role); expect(current.temporaryPermissionProfiles[uid]['1']).toEqual(profile);
     expect(current.roleChangeResults).toBeUndefined(); expect(current.authorizationAudit).toBeUndefined();

@@ -1,10 +1,10 @@
 // 役割変更と臨時権限を扱う。固定入力の暗号化保全、結果照会と一体保存をまとめる。
 
-import { get, ref, set, update, serverTimestamp } from 'firebase/database';
+import { get, onValue, ref, set, update, serverTimestamp } from 'firebase/database';
 import type { Database } from 'firebase/database';
 import {
   createRoleChangeRequest,
-  createGoogleAcceptance,
+  createPasswordAcceptance,
   commitRoleChange,
   changeTemporaryPermissions,
   createAuthorizationAudit,
@@ -13,7 +13,7 @@ import {
 } from '../../domain/authorization/role-management.ts';
 import type {
   RoleChangeRequest,
-  GoogleAcceptance,
+  RoleChangeAcceptance,
   RoleManagementPlan,
 } from '../../domain/authorization/role-management.ts';
 import type {
@@ -26,12 +26,20 @@ import type {
 import { TEMPORARY_PERMISSIONS } from '../../domain/authorization/types.ts';
 import type { AuthorizationOperationJournal } from '../../storage/authorization-operations.ts';
 import { isId, requireValue } from '../../domain/seats/validation.ts';
-import { authorizeOnline, validUid } from '../../domain/authorization/policy.ts';
+import { authorizeOnline, RECENT_AUTH_WINDOW, validUid } from '../../domain/authorization/policy.ts';
+import type { DeputyChange } from '../../app/deputy-handoff-types.ts';
+
+/** 公演内の本人向け案に必要な項目だけを取り出す。 */
+function deputyChange(request: RoleChangeRequest): DeputyChange {
+  const { operationId, expectedRevision, startsAt, endsAt } = request;
+  return { operationId, expectedRevision, startsAt, endsAt };
+}
 
 interface Context {
   humanDatabase: Database;
   deviceDatabase: Database;
   root: string;
+  scope: Pick<RoleChangeRequest, 'environmentId' | 'performanceId'>;
   verify(): Promise<HumanIdentity>;
   serverNow(): Promise<number>;
   fetchCurrent(): Promise<{ snapshot: AuthorizationSnapshot; serverNow: number }>;
@@ -65,7 +73,7 @@ export function createRoleManagementPort(context: Context) {
     return role;
   }
 
-  /** 臨時管理者の現在版の権限設定を取得する。 */
+  /** 臨時運営担当者の現在版の権限設定を取得する。 */
   async function previousProfile(role: RoleGrant): Promise<TemporaryProfile | null> {
     if (role.role !== 'temporary') return null;
 
@@ -102,45 +110,108 @@ export function createRoleManagementPort(context: Context) {
     return request;
   }
 
-  /** 保全済みの同じ案だけを登録する。通信前の失敗も新しいIDへ置き換えない。 */
-  async function publishRoleRequest(request: RoleChangeRequest, assertAuthorized: () => void) {
-    const { snapshot, serverNow } = await context.fetchCurrent();
-    createRoleChangeRequest(snapshot, await target(request.targetUid), request, serverNow);
+  /** DBの案と固定入力を照合する。発行時刻だけはサーバーの値を採用する。 */
+  function matchingRequest(request: RoleChangeRequest, stored: RoleChangeRequest | null) {
+    requireValue(stored && Object.entries(request).every(([key, value]) =>
+      key === 'requestedAt' || stored[key as keyof RoleChangeRequest] === value), 'ROLE_REQUEST_MISMATCH');
+    return stored;
+  }
+
+  /** 保全済みの同じ案だけを登録する。保存直後の案はRulesで現在版を再検査する。 */
+  async function publishRoleRequest(request: RoleChangeRequest, assertAuthorized: () => void, justSaved = false) {
+    if (!justSaved) {
+      const { snapshot, serverNow } = await context.fetchCurrent();
+      createRoleChangeRequest(snapshot, await target(request.targetUid), request, serverNow);
+    }
     assertAuthorized();
     const path = 'roleChangeRequests/' + request.operationId;
-    const prior = await read(context.deviceDatabase, path);
-    if (!prior) await set(ref(context.deviceDatabase, context.root + '/' + path), { ...request, requestedAt: serverTimestamp() });
-    const stored = await read(context.deviceDatabase, path) as RoleChangeRequest;
-    requireValue(stored && Object.entries(request).every(([key, value]) => key === 'requestedAt' || stored[key as keyof RoleChangeRequest] === value), 'ROLE_REQUEST_MISMATCH');
+    let stored = justSaved ? null : await read(context.deviceDatabase, path) as RoleChangeRequest | null;
+    if (!stored) {
+      const updates: Record<string, unknown> = { [path]: { ...request, requestedAt: serverTimestamp() } };
+      if (request.nextRole === 'deputy') updates[`deputyChangeByTarget/${request.targetUid}`] = deputyChange(request);
+      try {
+        await update(ref(context.deviceDatabase, context.root), updates);
+      } catch (cause) {
+        // 同じ操作IDで先に保存された場合だけ、応答を回復する。
+        stored = await read(context.deviceDatabase, path) as RoleChangeRequest | null;
+        if (!stored) throw cause;
+      }
+      stored ??= await read(context.deviceDatabase, path) as RoleChangeRequest | null;
+    }
     assertAuthorized();
-    return stored;
+    return matchingRequest(request, stored);
+  }
+
+  /** 代理への案は既に発行済みの正本だけを使用し、確定操作から自動で発行しない。 */
+  async function requestForResolution(request: RoleChangeRequest, assertAuthorized: () => void) {
+    if (request.nextRole !== 'deputy') return publishRoleRequest(request, assertAuthorized);
+    const stored = await read(context.deviceDatabase, `roleChangeRequests/${request.operationId}`) as RoleChangeRequest | null;
+    assertAuthorized();
+    return matchingRequest(request, stored);
   }
 
   /** 既存利用者向けに、案の保全とサーバー登録を順に行う。 */
   async function saveRoleRequest(uid: string, input: RoleInput, journal: AuthorizationOperationJournal, assertAuthorized: () => void): Promise<RoleChangeRequest> {
-    return publishRoleRequest(await saveRoleInput(uid, input, journal, assertAuthorized), assertAuthorized);
+    if (input.nextRole === 'deputy') {
+      const saved = await journal.read(input.operationId, assertAuthorized) as SavedOperation | null;
+      if (saved) {
+        requireValue(saved.kind === 'roleChange' && saved.request.targetUid === uid && saved.request.nextRole === 'deputy'
+          && saved.request.expectedRevision === input.expectedRevision && saved.request.startsAt === input.startsAt
+          && saved.request.endsAt === input.endsAt, 'OPERATION_ID_REUSED');
+        return publishRoleRequest(saved.request, assertAuthorized);
+      }
+    }
+    const request = await saveRoleInput(uid, input, journal, assertAuthorized);
+    return publishRoleRequest(request, assertAuthorized, request.nextRole === 'deputy');
   }
 
-  /** 対象本人のGoogle認証で、役割変更の本人確認証跡を保存する。 */
-  async function acceptGoogle(id: string): Promise<GoogleAcceptance> {
+  /** 対象本人のパスワード再認証を、案の本文を取得せずに記録する。 */
+  async function acceptPassword(targetUid: string, expected: DeputyChange): Promise<RoleChangeAcceptance> {
+    const id = expected.operationId;
     operationId(id);
 
     const human = await context.verify();
-    const request = (await read(
-      context.humanDatabase,
-      `roleChangeRequests/${id}`,
-    )) as RoleChangeRequest;
-
-    requireValue(request, 'ROLE_REQUEST_MISSING');
-
-    const acceptance = createGoogleAcceptance(request, human, await context.serverNow());
-
-    await set(
-      ref(context.humanDatabase, `${context.root}/roleChangeAcceptances/${id}`),
-      acceptance,
-    );
+    const now = await context.serverNow();
+    requireValue(now < expected.endsAt, 'ROLE_REQUEST_EXPIRED');
+    const acceptance = createPasswordAcceptance({ ...context.scope, ...expected, targetUid }, human, now);
+    const path = `roleChangeAcceptances/${id}`;
+    try {
+      await set(ref(context.humanDatabase, `${context.root}/${path}`), acceptance);
+    } catch (cause) {
+      // 同じ本人確認が既に保存済みなら、重複して記録せずに結果を返す。
+      const stored = await read(context.humanDatabase, path) as RoleChangeAcceptance | null;
+      if (stored?.targetUid !== human.uid || stored.provider !== 'password'
+        || stored.authenticatedAt !== acceptance.authenticatedAt) throw cause;
+    }
 
     return acceptance;
+  }
+
+  /** 現在の公演・本人の参照だけを購読し、発行者や監査の情報は取得しない。 */
+  function watchDeputyChange(uid: string, receive: (value: DeputyChange | null) => void, fail: () => void) {
+    requireValue(validUid(uid), 'INVALID_TARGET_UID');
+    return onValue(ref(context.deviceDatabase, `${context.root}/deputyChangeByTarget/${uid}`),
+      value => receive(value.val() as DeputyChange | null), fail);
+  }
+
+  /** 選択したスタッフの有効な案と、現在使える本人確認だけを照会する。 */
+  async function deputyStatus(uid: string) {
+    requireValue(validUid(uid), 'INVALID_TARGET_UID');
+    const before = await context.serverNow();
+    const pending = await read(context.deviceDatabase, `deputyChangeByTarget/${uid}`) as DeputyChange | null;
+    if (!pending || pending.endsAt <= before) return null;
+    const [role, request, acceptance] = await Promise.all([
+      target(uid),
+      read(context.deviceDatabase, `roleChangeRequests/${pending.operationId}`) as Promise<RoleChangeRequest | null>,
+      read(context.deviceDatabase, `roleChangeAcceptances/${pending.operationId}`) as Promise<RoleChangeAcceptance | null>,
+    ]);
+    const now = await context.serverNow();
+    if (!request || !role.active || role.startsAt > now || role.endsAt <= now
+      || role.revision !== pending.expectedRevision || pending.endsAt <= now) return null;
+    return {
+      request,
+      confirmed: !!acceptance && acceptance.authenticatedAt <= now && now - acceptance.authenticatedAt <= RECENT_AUTH_WINDOW,
+    };
   }
 
   /** 臨時権限の変更入力を、操作IDへ結んで暗号化保存する。 */
@@ -195,7 +266,7 @@ export function createRoleManagementPort(context: Context) {
       validateTemporaryPermissions(saved.initialPermissions);
     }
     // 初回送信では案のサーバー時刻が新しくなるため、確定判定の現在時刻は登録後に取得する。
-    const published = saved.kind === 'roleChange' ? await publishRoleRequest(saved.request, assertAuthorized) : null;
+    const published = saved.kind === 'roleChange' ? await requestForResolution(saved.request, assertAuthorized) : null;
     const { snapshot, serverNow } = await context.fetchCurrent();
     const uid = saved.kind === 'roleChange' ? saved.request.targetUid : saved.targetUid;
     const before = await target(uid),
@@ -209,7 +280,7 @@ export function createRoleManagementPort(context: Context) {
           ? ((await read(
               context.deviceDatabase,
               `roleChangeAcceptances/${id}`,
-            )) as GoogleAcceptance | null)
+            )) as RoleChangeAcceptance | null)
           : null;
 
       // 新しい初期設定は保全済み入力だけを使用し、欠損を全ONへ補わない。
@@ -227,7 +298,10 @@ export function createRoleManagementPort(context: Context) {
 
     if (plan.profile)
       updates[`temporaryPermissionProfiles/${uid}/${plan.role.revision}`] = plan.profile;
-    if (saved.kind === 'roleChange') updates[`roleChangeResults/${id}`] = result;
+    if (saved.kind === 'roleChange') {
+      updates[`roleChangeResults/${id}`] = result;
+      if (saved.request.nextRole === 'deputy') updates[`deputyChangeByTarget/${uid}`] = null;
+    }
     else
       updates[`temporaryPermissionOperations/${id}`] = {
         request: {
@@ -290,7 +364,7 @@ export function createRoleManagementPort(context: Context) {
       oldProfile = await previousProfile(before);
     const expectedRevision =
       saved.kind === 'roleChange' ? saved.request.expectedRevision : saved.input.expectedRevision;
-    if (saved.kind === 'roleChange') await publishRoleRequest(saved.request, assertAuthorized);
+    if (saved.kind === 'roleChange') await requestForResolution(saved.request, assertAuthorized);
 
     const plan = cancelAuthorizationChange(
       snapshot,
@@ -307,7 +381,10 @@ export function createRoleManagementPort(context: Context) {
       [`authorizationAudit/${id}`]: { ...audit, committedAt: serverTimestamp() },
     };
 
-    if (saved.kind === 'roleChange') updates[`roleChangeResults/${id}`] = result;
+    if (saved.kind === 'roleChange') {
+      updates[`roleChangeResults/${id}`] = result;
+      if (saved.request.nextRole === 'deputy') updates[`deputyChangeByTarget/${uid}`] = null;
+    }
     else
       updates[`temporaryPermissionOperations/${id}`] = {
         request: {
@@ -341,7 +418,7 @@ export function createRoleManagementPort(context: Context) {
     return stored;
   }
 
-  /** 現在認可を確認し、臨時管理者を役割台帳から一覧取得する。 */
+  /** 現在認可を確認し、臨時運営担当者を役割台帳から一覧取得する。 */
   async function listTemporaryPermissions() {
     const current = await context.fetchCurrent();
     authorizeOnline(current.snapshot, 'manageTemporaryPermissions', current.serverNow);
@@ -360,18 +437,19 @@ export function createRoleManagementPort(context: Context) {
     return profile;
   }
 
-  /** 管理者の現在認可で、任命・解除の対象となる公演限定スタッフだけを取得する。 */
-  async function listStaffRoles() {
+  /** 公演内の役割を一度取得し、全役割を表示する画面に限って管理者も返す。 */
+  async function listStaffRoles(includeManagement = false) {
     const current = await context.fetchCurrent();
     authorizeOnline(current.snapshot, 'manageRoles', current.serverNow);
     const roles = await read(context.deviceDatabase, 'roles') as Record<string, RoleGrant> | null;
     requireValue(roles, 'ROLE_INVENTORY_REQUIRED');
-    const targets = Object.values(roles).filter(role => role.role === 'temporary' || role.role === 'receptionist')
+    const targets = Object.values(roles)
+      .filter(role => includeManagement || role.role === 'temporary' || role.role === 'receptionist')
       .map(role => ({ role }));
     return { ...current, targets };
   }
 
-  return { target, saveRoleRequest, saveRoleInput, acceptGoogle, savePermissionInput, commit, cancel, receipt,
+  return { target, saveRoleRequest, saveRoleInput, acceptPassword, watchDeputyChange, deputyStatus, savePermissionInput, commit, cancel, receipt,
     listTemporaryPermissions, readTemporaryPermissionProfile, listStaffRoles };
 }
 

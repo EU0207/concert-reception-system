@@ -1073,6 +1073,7 @@ select:not([multiple], [size]):enabled {
 .permission-edit-dialog > .form-error { flex-shrink: 0; margin-top: 12px; }
 .permission-edit-body { min-height: 0; overflow-y: auto; }
 .permission-period { display: grid; gap: 12px; margin-top: 16px; }
+.permission-period[hidden] { display: none; }
 .permission-period .seat-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .permission-period input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #c8d5cd; border-radius: 8px; font: inherit; }
 .permission-row { margin: 8px 0; }
@@ -1098,3 +1099,32 @@ select:not([multiple], [size]):enabled {
 .form-error-icon { display: grid; flex: 0 0 1.25em; height: 1.25em; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-weight: 700; line-height: 1; }
 .form-error strong, .form-error div > span { display: block; }
 .owner-device-screen [role='alert']:empty, .owner-device-screen [role='status']:empty { display: none; }
+
+/* 代理変更の案・通知を、隣接するパネルや操作と間隔を空けて示す。 */
+.header-actions { display: flex; align-items: center; gap: 8px; }
+.deputy-handoff { display: grid; gap: 16px; }
+.deputy-panel { display: grid; gap: 12px; }
+.deputy-badge[hidden], .deputy-notification-menu[hidden] { display: none; }
+.permission-period input:focus-visible { outline-offset: 2px; }
+.staff-deputy-details { margin-top: 12px; }
+.staff-deputy-details summary { cursor: pointer; width: fit-content; padding: 10px 4px; font-weight: 700; }
+.staff-deputy-status { margin-inline-start: 8px; }
+.staff-deputy-status[hidden] { display: none; }
+.staff-deputy-details[open] > .deputy-handoff { padding-top: 12px; border-top: 1px solid #dce2d8; }
+.deputy-panel p { margin: 0; }
+.deputy-status:empty { display: none; }
+.deputy-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 12px 0; }
+.deputy-details dt { color: #52625f; }
+.deputy-details dd { margin: 0; overflow-wrap: anywhere; }
+.deputy-notification { position: relative; }
+.deputy-bell { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.deputy-badge { background: #fff1d6; color: #754b00; }
+.deputy-notification-menu { position: absolute; z-index: 10; top: calc(100% + 8px); right: 0; width: min(19rem, calc(100vw - 32px)); box-shadow: 0 12px 24px #102e2633; }
+.deputy-notification-menu :is(h2, h3) { margin: 0 0 8px; }
+.deputy-notification-menu h3 { font-size: .95rem; }
+.management-toolbar button[aria-pressed='true'] { background: #e2eee8; border-color: #326560; }
+@media (max-width: 480px) {
+  .deputy-bell { padding-inline: 8px; }
+  .deputy-bell .deputy-badge { font-size: .7rem; }
+  .deputy-notification-menu { position: fixed; top: 112px; right: 16px; }
+}

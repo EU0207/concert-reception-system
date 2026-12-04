@@ -328,14 +328,29 @@ async function auth(provider = 'password', verified = true) {
     token: result.idToken,
     authTime: claims.auth_time * 1000,
     email,
+    password,
   };
+}
+
+/** 架空の既存スタッフを再認証し、同じUIDのトークンと認証時刻を取得する。 */
+async function reauthenticateStaff(person) {
+  const response = await fetch('http://127.0.0.1:9291/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-key', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: person.email, password: person.password, returnSecureToken: true }),
+  });
+  assert.equal(response.status, 200);
+  const { idToken, localId } = await response.json();
+  assert.equal(localId, person.uid);
+  const claims = JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString());
+  return { token: idToken, authTime: claims.auth_time * 1000 };
 }
 
 async function fixture(
   role = 'owner',
   humanProvider = role === 'owner' || role === 'deputy' ? 'google.com' : 'password',
+  emailVerified = true,
 ) {
-  const human = await auth(humanProvider),
+  const human = await auth(humanProvider, emailVerified),
     device = await auth('anonymous'),
     now = Date.now();
   const grant = {
@@ -378,7 +393,7 @@ async function fixture(
     humanUid: human.uid,
     deviceUid: device.uid,
     active: true,
-    emailVerified: true,
+    emailVerified,
     authProvider: humanProvider,
     roleRevision: 1,
     revision: 1,
@@ -734,7 +749,7 @@ test('AUTH110-R05 本人による失効を許可し、他の項目の便乗更�
 });
 
 test('AUTH110-R06 現在の役割失効と、役割に合わない本人プロバイダーを拒否する', async () => {
-  const mismatch = await fixture('deputy', 'password');
+  const mismatch = await fixture('owner', 'password');
   assert.equal(
     (
       await request(
@@ -763,12 +778,14 @@ async function roleChangeFixture(
   nextRole = 'temporary',
   actorRole = 'owner',
   previousRole = 'receptionist',
+  targetProvider = 'password',
+  emailVerified = true,
 ) {
   const actor = await fixture(
       actorRole,
       ['owner', 'deputy'].includes(actorRole) ? 'google.com' : 'password',
     ),
-    target = await fixture(previousRole, 'google.com');
+    target = await fixture(previousRole, targetProvider, emailVerified);
   const previousProfile =
     previousRole === 'temporary'
       ? {
@@ -831,6 +848,7 @@ async function roleChangeFixture(
     [`roles/${target.human.uid}`]: after,
     [`roleChangeResults/${operationId}`]: result,
   };
+  if (nextRole === 'deputy') updates[`deputyChangeByTarget/${target.human.uid}`] = null;
   if (nextRole === 'temporary')
     updates[`temporaryPermissionProfiles/${target.human.uid}/2`] = {
       schemaVersion: 1,
@@ -853,6 +871,22 @@ async function roleChangeFixture(
   return { actor, target, operationId, change, after, result, updates };
 }
 
+/** 代理への変更案と本人向け参照を同じ要求に含める。 */
+function deputyWrites(change) {
+  const { targetUid, operationId, expectedRevision, startsAt, endsAt } = change;
+  return {
+    [`roleChangeRequests/${operationId}`]: change,
+    [`deputyChangeByTarget/${targetUid}`]: { operationId, expectedRevision, startsAt, endsAt },
+  };
+}
+
+/** 代理への変更を一括発行し、ほかの役割変更は単件で登録する。 */
+function publishRoleChange(f) {
+  return f.change.nextRole === 'deputy'
+    ? request(root, 'PATCH', deputyWrites(f.change), f.actor.device.token)
+    : request(`${root}/roleChangeRequests/${f.operationId}`, 'PUT', f.change, f.actor.device.token);
+}
+
 test('DD96-R00 許可表64通りを直接要求し、許可された8方向だけを確定する', async () => {
   const roles = ['owner', 'deputy', 'temporary', 'receptionist'];
   let allowed = 0;
@@ -867,16 +901,12 @@ test('DD96-R00 許可表64通りを直接要求し、許可された8方向だ�
           (actor === 'owner' ||
             (actor === 'deputy' &&
               [from, to].every((role) => role === 'temporary' || role === 'receptionist')));
-        const created = await request(
-          `${root}/roleChangeRequests/${f.operationId}`,
-          'PUT',
-          f.change,
-          f.actor.device.token,
-        );
+        const created = await publishRoleChange(f);
         assert.equal(created.status, permitted ? 200 : 401, `${actor}:${from}->${to}`);
         if (!permitted) continue;
-        if (to === 'deputy')
-          await request(
+        if (to === 'deputy') {
+          const verified = await reauthenticateStaff(f.target.human);
+          const proof = await request(
             `${root}/roleChangeAcceptances/${f.operationId}`,
             'PUT',
             {
@@ -885,11 +915,13 @@ test('DD96-R00 許可表64通りを直接要求し、許可された8方向だ�
               operationId: f.operationId,
               targetUid: f.target.human.uid,
               expectedRevision: 1,
-              provider: 'google.com',
-              authenticatedAt: f.target.human.authTime,
+              provider: 'password',
+              authenticatedAt: verified.authTime,
             },
-            f.target.human.token,
+            verified.token,
           );
+          assert.equal(proof.status, 200);
+        }
         assert.equal(
           (await request(root, 'PATCH', f.updates, f.actor.device.token)).status,
           200,
@@ -969,29 +1001,25 @@ test('DD96-R01・DD98-R01 役割・初回設定・結果・監査を一体確定
     );
 });
 
-test('DD96-R02 Google証跡は対象本人のAuthだけが作り、管理端末の自己申告を拒否する', async () => {
-  const f = await roleChangeFixture('deputy');
-  assert.equal(
-    (
-      await request(
-        `${root}/roleChangeRequests/${f.operationId}`,
-        'PUT',
-        f.change,
-        f.actor.device.token,
-      )
-    ).status,
-    200,
-  );
+test('DD96-R02 パスワード再認証証跡は対象本人だけが作り、管理端末の自己申告を拒否する', async () => {
+  const f = await roleChangeFixture('deputy', 'owner', 'receptionist', 'password', false);
+  // トークンの秒単位の認証時刻を越えて発行し、発行前のトークンを区別する。
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, f.target.human.authTime + 1100 - Date.now())));
+  assert.equal((await publishRoleChange(f)).status, 200);
   assert.equal((await request(root, 'PATCH', f.updates, f.actor.device.token)).status, 401);
+  const reauthenticated = await reauthenticateStaff(f.target.human);
   const acceptance = {
     ...scope,
     schemaVersion: 1,
     operationId: f.operationId,
     targetUid: f.target.human.uid,
     expectedRevision: 1,
-    provider: 'google.com',
-    authenticatedAt: f.target.human.authTime,
+    provider: 'password',
+    authenticatedAt: reauthenticated.authTime,
   };
+  const existingLogin = { ...acceptance, authenticatedAt: f.target.human.authTime };
+  assert.equal((await request(`${root}/roleChangeAcceptances/${f.operationId}`, 'PUT',
+    existingLogin, f.target.human.token)).status, 401);
   for (const token of [f.actor.device.token, f.actor.human.token, f.target.device.token]) {
     assert.equal(
       (await request(`${root}/roleChangeAcceptances/${f.operationId}`, 'PUT', acceptance, token))
@@ -1005,7 +1033,7 @@ test('DD96-R02 Google証跡は対象本人のAuthだけが作り、管理端末�
         `${root}/roleChangeAcceptances/${f.operationId}`,
         'PUT',
         acceptance,
-        f.target.human.token,
+        reauthenticated.token,
       )
     ).status,
     200,
@@ -1016,12 +1044,70 @@ test('DD96-R02 Google証跡は対象本人のAuthだけが作り、管理端末�
         `${root}/roleChangeAcceptances/${f.operationId}`,
         'PUT',
         acceptance,
-        f.target.human.token,
+        reauthenticated.token,
       )
     ).status,
     401,
   );
+  const incomplete = { ...f.updates };
+  delete incomplete[`deputyChangeByTarget/${f.target.human.uid}`];
+  assert.equal((await request(root, 'PATCH', incomplete, f.actor.device.token)).status, 401);
   assert.equal((await request(root, 'PATCH', f.updates, f.actor.device.token)).status, 200);
+  assert.equal((await request(`${root}/deputyChangeByTarget/${f.target.human.uid}`)).body, null);
+});
+
+test('DEPUTY339-R01 本人の承認済み端末だけが一件を読み、同時発行と差替えを制御する', async () => {
+  const f = await roleChangeFixture('deputy', 'owner', 'receptionist', 'password', false);
+  const uid = f.target.human.uid, token = f.actor.device.token, device = f.target.device;
+  const pointer = `deputyChangeByTarget/${uid}`, path = `${root}/${pointer}`;
+  const writes = deputyWrites(f.change);
+  assert.equal((await request(`${root}/roleChangeRequests/${f.operationId}`, 'PUT', f.change, token)).status, 401);
+  assert.equal((await request(path, 'PUT', writes[pointer], token)).status, 401);
+  const rival = deputyWrites({ ...f.change, operationId: randomUUID() });
+  const responses = await Promise.all([writes, rival].map(input => request(root, 'PATCH', input, token)));
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 401]);
+  const winning = responses[0].status === 200 ? writes[pointer] : rival[pointer];
+  assert.equal((await request(`${root}/sessions/${device.uid}`, 'PUT', f.target.session, f.target.human.token)).status, 200);
+  assert.deepEqual((await request(path, 'GET', undefined, device.token)).body, winning);
+  const other = await fixture('receptionist');
+  assert.equal((await request(`${root}/sessions/${other.device.uid}`, 'PUT', other.session, other.human.token)).status, 200);
+  for (const [deniedPath, credential] of [
+    [`${root}/deputyChangeByTarget`, device.token],
+    [path, f.target.human.token],
+    [path, other.device.token],
+    [path.replace(`/performances/${performanceId}`, `/performances/${randomUUID()}`), device.token],
+    [`${root}/roleChangeRequests/${winning.operationId}`, f.target.human.token],
+  ]) assert.equal((await request(deniedPath, 'GET', undefined, credential)).status, 401);
+  assert.equal((await request(path, 'DELETE', undefined, token)).status, 401);
+  for (const fields of [{ active: true, approved: false }, { active: false, approved: true }]) {
+    await request(`${root}/devices/${device.uid}`, 'PATCH', fields);
+    assert.equal((await request(path, 'GET', undefined, device.token)).status, 401);
+  }
+  // 架空データを期限後に置いて差替えを検証する。
+  const ended = Date.now() - 1000;
+  await request(root, 'PATCH', {
+    [`${pointer}/endsAt`]: ended,
+    [`roleChangeRequests/${winning.operationId}/endsAt`]: ended,
+  });
+  const replacement = deputyWrites({ ...f.change, operationId: randomUUID() });
+  assert.equal((await request(root, 'PATCH', replacement, token)).status, 200);
+  assert.deepEqual((await request(path)).body, replacement[pointer]);
+});
+
+test('DEPUTY339-R02 取消しと本人向け参照を一体更新し、終了後の本人確認を拒む', async () => {
+  const f = await roleChangeFixture('deputy');
+  assert.equal((await publishRoleChange(f)).status, 200);
+  const pointer = `deputyChangeByTarget/${f.target.human.uid}`;
+  const result = { ...f.result, status: 'cancelled', nextRole: f.change.previousRole, resultingRevision: 1 };
+  const audit = createAuthorizationAudit({ role: f.target.grant, profile: null, result }, f.target.grant, null);
+  const updates = { [`roleChangeResults/${f.operationId}`]: result, [`authorizationAudit/${f.operationId}`]: audit };
+  assert.equal((await request(root, 'PATCH', updates, f.actor.device.token)).status, 401);
+  assert.equal((await request(root, 'PATCH', { ...updates, [pointer]: null }, f.actor.device.token)).status, 200);
+  assert.equal((await request(`${root}/${pointer}`)).body, null);
+  assert.equal((await request(`${root}/roleChangeAcceptances/${f.operationId}`, 'PUT', {
+    ...scope, schemaVersion: 1, operationId: f.operationId, targetUid: f.target.human.uid, expectedRevision: 1,
+    provider: 'password', authenticatedAt: f.target.human.authTime,
+  }, f.target.human.token)).status, 401);
 });
 
 test('DD96-R03 代理の代理任命・停止後の確定・古い対象版と便乗更新を拒否する', async () => {

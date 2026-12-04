@@ -89,7 +89,7 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     email.type = 'email'; email.required = true; email.maxLength = 254; email.value = previous?.email ?? '';
     email.readOnly = Boolean(previous);
     const role = el('select');
-    for (const [value, label] of [['receptionist', '一般受付担当者'], ['temporary', '臨時管理者']]) {
+    for (const [value, label] of [['receptionist', '一般受付担当者'], ['temporary', '臨時運営担当者']]) {
       const option = el('option', '', label); option.value = value!; role.append(option);
     }
     role.value = previous?.role ?? 'receptionist';

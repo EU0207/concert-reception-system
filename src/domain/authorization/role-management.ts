@@ -28,14 +28,14 @@ export interface RoleChangeRequest {
   requestedAt: number;
 }
 
-export interface GoogleAcceptance {
+export interface RoleChangeAcceptance {
   schemaVersion: 1;
   environmentId: string;
   performanceId: string;
   operationId: string;
   targetUid: string;
   expectedRevision: number;
-  provider: 'google.com';
+  provider: HumanIdentity['provider'];
   authenticatedAt: number;
 }
 
@@ -183,18 +183,15 @@ export function createRoleChangeRequest(
   };
 }
 
-/** 対象本人のGoogle確認値から、役割変更への本人確認証跡を作る。 */
-export function createGoogleAcceptance(
-  request: RoleChangeRequest,
+/** 対象本人のパスワード再認証から、役割変更への本人確認証跡を作る。 */
+export function createPasswordAcceptance(
+  request: Pick<RoleChangeRequest, 'environmentId' | 'performanceId' | 'operationId' | 'targetUid' | 'expectedRevision'>,
   identity: HumanIdentity,
   now: number,
-): GoogleAcceptance {
+): RoleChangeAcceptance {
   requireValue(
-    request.nextRole === 'deputy' &&
-      identity.uid === request.targetUid &&
-      identity.emailVerified === true &&
-      identity.provider === 'google.com',
-    'GOOGLE_IDENTITY_REQUIRED',
+    identity.uid === request.targetUid && identity.provider === 'password',
+    'PASSWORD_IDENTITY_REQUIRED',
   );
   requireRecentAuthentication(identity.authenticatedAt, now);
 
@@ -205,7 +202,7 @@ export function createGoogleAcceptance(
     operationId: request.operationId,
     targetUid: request.targetUid,
     expectedRevision: request.expectedRevision,
-    provider: 'google.com',
+    provider: 'password',
     authenticatedAt: identity.authenticatedAt,
   };
 }
@@ -260,7 +257,7 @@ export function commitRoleChange(
   actor: AuthorizationSnapshot,
   target: RoleGrant,
   request: RoleChangeRequest,
-  acceptance: GoogleAcceptance | null,
+  acceptance: RoleChangeAcceptance | null,
   now: number,
   initialPermissions: Record<TemporaryPermission, boolean> = Object.fromEntries(
     TEMPORARY_PERMISSIONS.map((key) => [key, true]),
@@ -296,7 +293,7 @@ export function commitRoleChange(
   );
 
   if (request.nextRole === 'deputy') {
-    requireValue(acceptance, 'GOOGLE_ACCEPTANCE_REQUIRED');
+    requireValue(acceptance, 'ROLE_CHANGE_ACCEPTANCE_REQUIRED');
     checkScope(acceptance, actor);
     requireValue(
       acceptance.schemaVersion === 1 &&
@@ -304,8 +301,8 @@ export function commitRoleChange(
         acceptance.operationId === request.operationId &&
         acceptance.targetUid === request.targetUid &&
         acceptance.expectedRevision === request.expectedRevision &&
-        acceptance.provider === 'google.com',
-      'GOOGLE_ACCEPTANCE_MISMATCH',
+        (acceptance.provider === 'password' || acceptance.provider === 'google.com'),
+      'ROLE_CHANGE_ACCEPTANCE_MISMATCH',
     );
     requireRecentAuthentication(acceptance.authenticatedAt, now);
   }
