@@ -1,8 +1,11 @@
 // 代理管理者への変更案を、本人と管理者の画面から扱うための窓口を定義する。
 
 import type { RoleChangeRequest } from '../domain/authorization/role-management.ts';
+import type { TemporaryPermission } from '../domain/authorization/types.ts';
 
-export type DeputyChange = Pick<RoleChangeRequest, 'operationId' | 'expectedRevision' | 'startsAt' | 'endsAt'>;
+export type DeputyChange = Pick<RoleChangeRequest, 'operationId' | 'expectedRevision' | 'startsAt' | 'endsAt'> & {
+  temporaryPermissions?: Record<TemporaryPermission, boolean>;
+};
 export type DeputyStatus = { request: DeputyChange; confirmed: boolean };
 export type DeputyOutcome = 'committed' | 'cancelled';
 
@@ -19,6 +22,7 @@ export interface DeputyStaffPort {
   watch(receive: (proposal: DeputyChange | null) => void, fail: () => void): () => void;
   confirmPassword(proposal: DeputyChange, password: string): Promise<void>;
   preparation?: {
+    acceptTemporary(proposal: DeputyChange): Promise<void>;
     accepted(operationId: string): boolean;
     complete(proposal: DeputyChange): Promise<void>;
   };

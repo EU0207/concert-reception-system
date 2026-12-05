@@ -15,7 +15,17 @@ function staffExample(page) {
 async function save(page) {
   const confirm = page.getByRole('button', { name: '変更内容を確認', exact: true });
   if (await confirm.count()) await confirm.click();
-  await page.getByRole('dialog').getByRole('button', { name: /^(任命する|再任命する|解除して一般受付へ戻す)$/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^(任命する|任命を送る|再任命する|解除して一般受付へ戻す)$/ }).click();
+}
+
+/** 操作見本で本人が臨時任命を受け、準備を完了する。 */
+async function completeTemporaryAppointment(page) {
+  await page.getByRole('button', { name: '受付 花子', exact: true }).click();
+  await page.getByRole('button', { name: '通知 対応が必要', exact: true }).click();
+  await page.getByRole('button', { name: '臨時運営担当者への任命を確認', exact: true }).click();
+  await page.getByRole('button', { name: '任命を受理する', exact: true }).click();
+  await page.getByRole('button', { name: '追加準備を完了（見本）', exact: true }).click();
+  await page.getByRole('button', { name: '管理者', exact: true }).click();
 }
 
 /** 結果案内を閉じ、自動取得された一覧へ戻る。 */
@@ -58,11 +68,12 @@ test('ROLE315-B01 任命と解除の確認・キャンセル・確定後の自�
   await page.getByRole('checkbox', { name: '手動受付', exact: true }).uncheck();
   await expect(page.getByRole('dialog').getByRole('button')).toHaveText(['変更内容を確認', 'キャンセル']);
   await page.getByRole('button', { name: '変更内容を確認', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('このスタッフの全ての端末に反映します。');
+  await expect(page.getByRole('dialog')).toContainText('本人が任命を受け、使う端末の追加準備を完了すると切り替わります。');
   await expect(page.getByRole('list', { name: '任命する権限' }).getByRole('listitem').filter({ hasText: '手動受付' }).getByRole('img', { name: 'OFF', exact: true })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(staffExample(page)).toContainText('一般受付');
-  await staffExample(page).getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click(); await save(page); await closeResult(page);
+  await staffExample(page).getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click();
+  await save(page); await completeTemporaryAppointment(page);
   await expect(staffExample(page)).toContainText('臨時運営担当者');
   await page.getByRole('button', { name: '臨時運営担当者を解除', exact: true }).click();
   await expect(page.getByRole('dialog').locator('input')).toHaveCount(0);
@@ -210,7 +221,7 @@ test('ROLE315-B09 今日の日時を期限内で変更すると確認・保存�
   await page.goto(route); await staffExample(page).getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click();
   await page.getByLabel('有効開始', { exact: true }).fill('2026-11-27T08:59');
   await page.getByLabel('有効終了', { exact: true }).fill('2026-11-27T12:30');
-  await save(page); await closeResult(page);
-  await expect(staffExample(page)).toContainText('臨時運営担当者');
+  await save(page);
+  await expect(staffExample(page)).toContainText('本人の受理待ち');
   await expect(staffExample(page)).toContainText('12:30');
 });

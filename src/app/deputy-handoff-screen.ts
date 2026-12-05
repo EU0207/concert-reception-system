@@ -3,6 +3,8 @@
 import { actionGroup, button, el, formError, showDialog } from './dom.ts';
 import type { RoleGrant } from '../domain/authorization/types.ts';
 import type { DeputyManagerPort, DeputyStaffPort, DeputyChange, DeputyStatus } from './deputy-handoff-types.ts';
+import { temporaryPermissionLabels } from './temporary-permission-labels.ts';
+import { TEMPORARY_PERMISSIONS } from '../domain/authorization/types.ts';
 
 /** 案に含まれる日時を、この端末のタイムゾーンで表示する。 */
 const displayTime = (value: number) => new Date(value).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
@@ -17,14 +19,33 @@ function localDate(value: number) {
 function summary(performance: string, proposal: DeputyChange) {
   const details = el('dl', 'deputy-details');
   for (const [label, value] of [
-    ['公演', performance], ['変更後の役割', '代理管理者'],
+    ['公演', performance], ['変更後の役割', proposal.temporaryPermissions ? '臨時運営担当者' : '代理管理者'],
     ['有効開始', displayTime(proposal.startsAt)], ['有効終了', displayTime(proposal.endsAt)],
   ]) details.append(el('dt', '', label), el('dd', '', value));
   return details;
 }
 
+/** 任命で付与される臨時運営の権限を本人に表示する。 */
+function temporaryAccess(proposal: DeputyChange) {
+  const permissions = proposal.temporaryPermissions;
+  const body = el('div', 'stack');
+  if (!permissions) return body;
+  body.append(el('h3', '', '付与される権限'));
+  const selected = TEMPORARY_PERMISSIONS.filter(key => permissions[key]);
+  if (selected.length === 0) body.append(el('p', '', '追加の権限はありません。'));
+  else {
+    const list = el('ul');
+    for (const key of selected) list.append(el('li', '', temporaryPermissionLabels[key]));
+    body.append(list);
+  }
+  return body;
+}
+
 /** 状態に応じて、管理者が次に行う操作を案内する。 */
 function managerError(cause: unknown) {
+  if (cause instanceof Error && cause.message === 'ROLE_APPOINTMENT_ALREADY_PENDING') {
+    return 'このスタッフには未確定の任命があります。最新の状態を確認し、必要に応じて先の任命を取り消してください。';
+  }
   const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : '';
   if (code === 'RECENT_AUTH_REQUIRED') return '管理者の本人確認の有効時間が過ぎました。再認証してから開き直してください。';
   if (code === 'DEPUTY_ISSUER_DEVICE_REQUIRED') return 'この変更案を発行した端末で操作してください。';
@@ -214,12 +235,16 @@ export function createDeputyManagerScreen(
   function render() {
     detail.replaceChildren();
     const status = pending;
-    onStatus(status);
+    if (statusLoaded || status) onStatus(status);
     const latest = button('最新の状態を確認', refresh, 'button secondary');
     if (!statusLoaded) detail.append(latest);
     else if (!status) {
-      detail.append(actionGroup(button(staffActivation ? '代理管理者の任命を作成' : '代理管理者への変更案を作成',
-        () => edit(target)), latest));
+      const actions = actionGroup(latest);
+      if (target.role !== 'deputy') {
+        actions.prepend(button(staffActivation ? '代理管理者の任命を作成' : '代理管理者への変更案を作成',
+          () => edit(target)));
+      }
+      detail.append(actions);
     } else if (staffActivation) {
       detail.append(summary(performanceName, status.request), actionGroup(latest,
         button('任命を取り消す', () => finish(target, status.request, 'cancel'), 'button secondary')));
@@ -307,10 +332,11 @@ export function createDeputyNotification(
     period.append(field);
     let busy = false;
     const preparation = port.preparation;
+    const temporary = preparation && Boolean(proposal.temporaryPermissions);
     const action = button('本人確認する', () => {
       if (busy || active?.operationId !== proposal.operationId || disposed) return;
       const value = password.value;
-      if (!value) {
+      if (!temporary && !value) {
         errors.show('現在のパスワードを入力してください。', [password]);
         password.focus();
         return;
@@ -319,7 +345,8 @@ export function createDeputyNotification(
       busy = true;
       errors.show('');
       update();
-      void port.confirmPassword(proposal, value).then(() => {
+      const response = temporary ? preparation.acceptTemporary(proposal) : port.confirmPassword(proposal, value);
+      void response.then(() => {
         if (active?.operationId === proposal.operationId) confirmedId = proposal.operationId;
       }).catch(cause => {
         if (active?.operationId !== proposal.operationId || !dialog.open) return;
@@ -354,9 +381,10 @@ export function createDeputyNotification(
     function update() {
       const expired = active?.operationId !== proposal.operationId;
       const confirmed = preparation ? preparation.accepted(proposal.operationId) : confirmedId === proposal.operationId;
-      period.hidden = action.hidden = expired || confirmed;
+      action.hidden = expired || confirmed;
+      period.hidden = action.hidden || Boolean(temporary);
       password.disabled = action.disabled = busy;
-      action.textContent = busy ? '確認中…' : preparation ? '本人確認して受理する' : '本人確認する';
+      action.textContent = busy ? '確認中…' : temporary ? '任命を受理する' : preparation ? '本人確認して受理する' : '本人確認する';
       if (complete) {
         complete.hidden = expired || !confirmed;
         complete.disabled = busy;
@@ -366,15 +394,18 @@ export function createDeputyNotification(
         errors.show('この変更案は終了したか、最新の状態を確認できません。解決しない場合は管理者に連絡してください。');
         hint.textContent = '';
       } else if (confirmed) hint.textContent = preparation
-        ? '任命を受理しました。この端末の追加準備が完了するまでは、一般受付として作業を続けられます。'
+        ? '任命を受理しました。この端末の追加準備が完了するまでは、現在の役割で作業を続けられます。'
         : '本人確認が完了しました。管理者が変更を確定するまで、現在の役割で作業を続けられます。';
+      else if (temporary) hint.textContent = '任命内容を確認し、準備できるタイミングで受理してください。';
       else hint.textContent = preview
         ? '見本用の文字を入力してください。実際のパスワードは使用しないでください。'
         : 'スタッフアカウントのパスワードで本人確認します。本人確認の後、管理者が変更を確定します。';
     }
 
-    body.append(summary(performanceName, proposal), hint, period, errors.element);
-    const dialog = showDialog(preparation ? '代理管理者への任命' : '代理管理者への変更案',
+    body.append(summary(performanceName, proposal));
+    if (temporary) body.append(temporaryAccess(proposal));
+    body.append(hint, period, errors.element);
+    const dialog = showDialog(temporary ? '臨時運営担当者への任命' : preparation ? '代理管理者への任命' : '代理管理者への変更案',
       body, complete ? [action, complete] : [action]);
     review = { id: proposal.operationId, render: update, dialog };
     dialog.addEventListener('close', () => { if (review?.dialog === dialog) review = undefined; }, { once: true });
@@ -389,7 +420,9 @@ export function createDeputyNotification(
     menu.replaceChildren(el('h2', '', '通知'));
     if (active && opened) {
       const proposal = active;
-      menu.append(el('h3', '', '対応が必要'), button(port.preparation ? '代理管理者への任命を確認' : '代理管理者への変更案を確認',
+      const label = proposal.temporaryPermissions ? '臨時運営担当者への任命を確認'
+        : port.preparation ? '代理管理者への任命を確認' : '代理管理者への変更案を確認';
+      menu.append(el('h3', '', '対応が必要'), button(label,
         () => open(proposal), 'button secondary'));
     } else if (failed) {
       menu.append(error.element, button('通知を確認し直す', connect, 'button secondary'));

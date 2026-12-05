@@ -438,12 +438,15 @@ function renderPage() {
       headerActions.replaceChildren(statusButton);
       const staff = preview!.staff[index - 1];
       if (staff) {
+        const target = staff.target;
         const roleStatus = el('p', 'pill');
         roleStatus.setAttribute('role', 'status');
         /** 見本の端末で現在使える役割を、任命の確定に合わせて表示する。 */
         function showRole() {
-          roleStatus.textContent = staff?.target.role === 'deputy'
-            ? 'この端末で代理管理者として利用できます。' : '現在の役割は一般受付担当者です。';
+          const role = target.role;
+          roleStatus.textContent = role === 'deputy' ? 'この端末で代理管理者として利用できます。'
+            : role === 'temporary' && Date.now() < target.endsAt ? 'この端末で臨時運営担当者として利用できます。'
+              : '現在の役割は一般受付担当者です。';
         }
         const notification = createDeputyNotification(staff.port, event.name, true, showRole);
         deputyScreen = notification;
