@@ -11,7 +11,7 @@ import type { StaffRoleUiPort, StaffRoleOutcome } from './staff-role-types.ts';
 export function createStaffRolePreview(
   scope: Scope, roster?: RoleGrant[], includeViewer = true, profiles = new Map<string, TemporaryProfile | null>(),
 ): StaffRoleUiPort {
-  const source = createDeviceManagementPreview(scope), now = Date.now();
+  const source = createDeviceManagementPreview(scope, true), now = Date.now();
   const roles = roster ?? [{ ...scope, humanUid: 'preview-reception-staff', role: 'receptionist', active: true, revision: 1, startsAt: now - 1000, endsAt: now + 3 * 3600_000 }];
   const saved = new Map<string, { request: RoleChangeRequest; initialPermissions?: Record<TemporaryPermission, boolean> | undefined }>(), results = new Map<string, StaffRoleOutcome>();
 

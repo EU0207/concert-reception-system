@@ -178,19 +178,22 @@ test('ROLE315-B07 確定後の再取得失敗は確定結果と区別し、再�
   expect(await page.evaluate(() => window.roleTrial.calls)).toBe(1);
 });
 
-test('ROLE315-B08 日付を変えて上限を越えた理由と、開いたまま期限切れになった見本の案内が見える', async ({ page }) => {
+test('ROLE315-B08 期限を越える入力を防ぎ、見本では15分を過ぎても入力を保って任命できる', async ({ page }) => {
   const time = new Date('2026-11-27T00:00:00Z');
-  await page.clock.install({ time }); await page.clock.setFixedTime(time);
+  await page.clock.install({ time });
   await page.goto(route); await chooseExampleRole(page);
-  await page.getByLabel('有効終了', { exact: true }).fill('2026-11-28T12:00');
+  const end = page.getByLabel('有効終了', { exact: true });
+  const originalEnd = await end.inputValue();
+  await end.fill('2026-11-28T12:00');
   await expect(page.getByRole('button', { name: '変更内容を確認', exact: true })).toBeDisabled();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('スタッフ利用期限');
   await expect(page.getByRole('dialog').getByRole('alert')).toBeInViewport();
-  await page.clock.setFixedTime(new Date(time.getTime() + 16 * 60_000));
-  await page.clock.runFor(1100);
-  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('ページを再読み込み');
-  await expect(page.getByRole('dialog').getByRole('alert')).toBeInViewport();
-  await expect(page.getByRole('button', { name: '任命する', exact: true })).toHaveCount(0);
+  await page.clock.fastForward(16 * 60_000);
+  await expect(end).toHaveValue('2026-11-28T12:00');
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('スタッフ利用期限');
+  await end.fill(originalEnd);
+  await save(page);
+  await expect(staffExample(page)).toContainText('本人の受理待ち');
 });
 
 test('ROLE315-B10 任期終了後は新しい権限で再任命し、公演の利用期限後は許可しない', async ({ page }) => {

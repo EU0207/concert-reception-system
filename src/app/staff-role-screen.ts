@@ -7,7 +7,6 @@ import { TEMPORARY_PERMISSIONS } from '../domain/authorization/types.ts';
 import { temporaryPermissionLabels as labels } from './temporary-permission-labels.ts';
 import type { RoleGrant, TemporaryPermission } from '../domain/authorization/types.ts';
 import { createRoleChangeRequest } from '../domain/authorization/role-management.ts';
-import { RECENT_AUTH_WINDOW } from '../domain/authorization/policy.ts';
 import { SeatDomainError } from '../domain/seats/validation.ts';
 import type { StaffRoleView, PendingStaffRole, StaffRoleOutcome, StaffRoleUiPort } from './staff-role-types.ts';
 import type { DeputyManagerPort, DeputyStatus } from './deputy-handoff-types.ts';
@@ -336,14 +335,16 @@ export function createStaffRoleScreen(
     /** 不正な日時と期限を入力中に検出し、確認ボタンの隣に理由を示す。 */
     function validate() {
       const now = basis.serverNow + Math.max(0, Math.floor(performance.now() - basisAt)), input = change().input;
-      if (preview && Date.now() > basis.snapshot.session.humanAuthTime + RECENT_AUTH_WINDOW) {
-        return { reason: 'この見本の確認期限が過ぎています。ページを再読み込みして開き直してください。' };
-      }
       const missing = [start, end].filter((_, index) => !Number.isFinite(index === 0 ? input.startsAt : input.endsAt));
       if (missing.length) return { reason: '有効開始と有効終了を入力してください。', fields: missing };
       if (input.startsAt >= input.endsAt) return { reason: '有効終了は、有効開始より後の日時にしてください。', fields: [end] };
       if (input.endsAt <= now) return { reason: '有効終了が過去になっています。現在より後の日時にしてください。', fields: [end] };
       if (input.endsAt > basis.snapshot.staffDeadline) return { reason: `有効終了をスタッフ利用期限（${new Date(basis.snapshot.staffDeadline).toLocaleString('ja-JP')}）までにしてください。`, fields: [end] };
+      // 見本の本人確認時刻を入力中にも更新し、ページを開いた時刻に左右されないようにする。
+      if (preview && now < basis.snapshot.session.expiresAt) {
+        basis.snapshot.session.issuedAt = now;
+        basis.snapshot.session.humanAuthTime = now;
+      }
       try { createRoleChangeRequest(basis.snapshot, role, input, now); return { reason: '' }; }
       catch (cause) { return { reason: message(cause), fields: cause instanceof SeatDomainError && cause.code === 'INVALID_ROLE_PERIOD' ? [start, end] : [] }; }
     }
@@ -403,8 +404,11 @@ export function createStaffRoleScreen(
     /** 解除できない理由を表示し、確定操作も無効にする。 */
     function validate() {
       const pending = change();
-      if (preview && Date.now() > basis.snapshot.session.humanAuthTime + RECENT_AUTH_WINDOW) return { reason: 'この見本の確認期限が過ぎています。ページを再読み込みして開き直してください。' };
       if (role.endsAt <= pending.input.startsAt) return { reason: '臨時任期は終了しました。解除は不要です。' };
+      if (preview && pending.input.startsAt < basis.snapshot.session.expiresAt) {
+        basis.snapshot.session.issuedAt = pending.input.startsAt;
+        basis.snapshot.session.humanAuthTime = pending.input.startsAt;
+      }
       try { createRoleChangeRequest(basis.snapshot, role, pending.input, pending.input.startsAt); return { reason: '' }; }
       catch (cause) { return { reason: message(cause) }; }
     }
