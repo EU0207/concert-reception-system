@@ -5,10 +5,18 @@ import { test, expect } from '@playwright/test';
 const first = 'http://127.0.0.1:4181/#/events/00000000-0000-4000-8000-000000000001/roles';
 const second = 'http://127.0.0.1:4181/#/events/00000000-0000-4000-8000-000000000002/roles';
 
+/** 同じ変更ボタンから任命する役割を選ぶ。 */
+async function chooseRole(page, row, role) {
+  await row.getByRole('button', { name: '権限を変更する', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'スタッフの権限を変更' });
+  await expect(dialog.getByRole('button', { name: '次へ' })).toBeDisabled();
+  await dialog.getByLabel('変更先の役割').selectOption(role);
+  await dialog.getByRole('button', { name: '次へ' }).click();
+}
+
 /** 最初の確認では通知を出さず、次の確認で任命を送る。 */
 async function sendAppointment(page, row) {
-  await row.locator('summary').click();
-  await page.getByRole('button', { name: '代理管理者の任命を作成' }).click();
+  await chooseRole(page, row, 'deputy');
   await page.getByRole('button', { name: '任命内容を確認' }).click();
   await expect(page.getByRole('dialog')).toContainText('公演準備や当日の管理操作を代行');
   await expect(row.getByText('本人の受理待ち')).toHaveCount(0);
@@ -30,7 +38,7 @@ test('DC343-T04・T07 通知を受けても一般受付を続け、本人が準�
   await expect(row).toContainText('一般受付担当者');
   await expect(row.getByText('代理管理者候補', { exact: true })).toHaveCount(0);
   await sendAppointment(page, row);
-  await expect(row.getByRole('button', { name: '臨時運営担当者に任命', exact: true })).toBeDisabled();
+  await expect(row.getByRole('button', { name: '権限を変更する', exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: '受付 太郎', exact: true }).click();
   await page.getByRole('button', { name: '通知', exact: true }).click();
@@ -67,10 +75,17 @@ test('DC343-T04・T07 通知を受けても一般受付を続け、本人が準�
 });
 
 /** 臨時権限を選択し、確認後に本人へ送る。 */
-async function sendTemporary(page, row, action) {
-  await row.getByRole('button', { name: action, exact: true }).click();
+async function sendTemporary(page, row) {
+  await chooseRole(page, row, 'temporary');
   await page.getByRole('checkbox', { name: 'すべて選択／解除', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: '手動受付', exact: true }).check();
+  const help = page.locator('.temporary-permission-help');
+  await expect(help.getByText(/QRコードを読み取れない場合/)).toBeHidden();
+  await help.getByText('各権限の説明を見る', { exact: true }).click();
+  await expect(help.getByText(/QRコードを読み取れない場合/)).toBeVisible();
+  await expect(help.locator('dd')).toHaveCount(9);
+  await help.getByText('各権限の説明を見る', { exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: '手動受付', exact: true })).toBeChecked();
   await page.getByRole('button', { name: '変更内容を確認', exact: true }).click();
   await page.getByRole('button', { name: '任命を送る', exact: true }).click();
   await expect(row.getByText('本人の受理待ち', { exact: true })).toBeVisible();
@@ -79,9 +94,9 @@ async function sendTemporary(page, row, action) {
 test('臨時と代理の任命を一件ずつ扱い、一般受付を経由せずに双方向で切り替える', async ({ page }) => {
   await page.goto(first);
   const row = page.locator('.staff-role-card').filter({ hasText: '受付 花子' });
-  await sendTemporary(page, row, '臨時運営担当者に任命');
+  await sendTemporary(page, row);
   await expect(row.getByText('一般受付担当者', { exact: true })).toBeVisible();
-  await expect(row.getByRole('button', { name: '代理管理者の任命を作成', exact: true })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: '権限を変更する', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '受付 花子', exact: true }).click();
   await page.getByRole('button', { name: '通知 対応が必要' }).click();
   await page.getByRole('button', { name: '臨時運営担当者への任命を確認' }).click();
@@ -96,7 +111,7 @@ test('臨時と代理の任命を一件ずつ扱い、一般受付を経由せ�
 
   await page.getByRole('button', { name: '管理者', exact: true }).click();
   await sendAppointment(page, row);
-  await expect(row.getByRole('button', { name: '臨時運営担当者を解除', exact: true })).toBeDisabled();
+  await expect(row.getByRole('button', { name: '権限を変更する', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '受付 花子', exact: true }).click();
   await openAppointment(page);
   await dialog.getByLabel('現在のパスワード').fill('fictional-preview');
@@ -105,7 +120,7 @@ test('臨時と代理の任命を一件ずつ扱い、一般受付を経由せ�
   await expect(page.getByText('この端末で代理管理者として利用できます。')).toBeVisible();
 
   await page.getByRole('button', { name: '管理者', exact: true }).click();
-  await sendTemporary(page, row, '臨時運営担当者へ変更');
+  await sendTemporary(page, row);
   await expect(row.getByText('代理管理者', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '受付 花子', exact: true }).click();
   await page.getByRole('button', { name: '通知 対応が必要' }).click();
@@ -127,11 +142,10 @@ test('DC343-T05 受理後の取消しで追加準備の入口が失効する', a
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
 
   await page.getByRole('button', { name: '管理者', exact: true }).click();
-  await row.locator('summary').click();
   await expect(row.getByText('端末の追加準備待ち')).toBeVisible();
   await page.getByRole('button', { name: '任命を取り消す', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '変更案を取り消す', exact: true }).click();
-  await expect(row.getByText('変更案を取り消しました。')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: '任命を取り消す', exact: true }).click();
+  await expect(page.getByText('任命を取り消しました。')).toBeVisible();
   await page.getByRole('button', { name: '受付 花子', exact: true }).click();
   await expect(page.getByText('現在の役割は一般受付担当者です。')).toBeVisible();
   await page.getByRole('button', { name: '通知', exact: true }).click();

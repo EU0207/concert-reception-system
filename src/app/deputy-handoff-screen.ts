@@ -57,6 +57,7 @@ export function createDeputyManagerScreen(
   port: DeputyManagerPort, performanceName: string, target: RoleGrant,
   defaults: { now: number; staffDeadline: number }, onCommitted: () => void,
   onStatus: (status: DeputyStatus | null) => void,
+  openEditor = false,
 ) {
   const root = el('section', 'deputy-handoff');
   const detail = el('div', 'deputy-panel');
@@ -159,7 +160,8 @@ export function createDeputyManagerScreen(
   function reviewPublication(proposal: DeputyChange) {
     const body = el('div', 'permission-edit-body');
     const errors = formError('操作を確認してください');
-    body.append(el('p', '', target.displayName || target.humanUid.slice(-8)), summary(performanceName, proposal),
+    body.append(el('p', '', target.displayName || target.humanUid.slice(-8)),
+      el('p', '', `現在の役割：${target.role === 'temporary' ? '臨時運営担当者' : '一般受付担当者'}`), summary(performanceName, proposal),
       el('p', '', '代理管理者は公演準備や当日の管理操作を代行できます。本人の受理と端末の追加準備が完了すると、任命が確定します。'),
       errors.element);
     const send = button('任命を送る', () => { void publish(proposal, send, errors); });
@@ -270,7 +272,8 @@ export function createDeputyManagerScreen(
     detail.replaceChildren();
   });
   render();
-  refresh();
+  if (openEditor) edit(target);
+  else refresh();
 
   return {
     element: root,

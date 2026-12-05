@@ -4,6 +4,7 @@ import { actionGroup, button, el, formError, showDialog } from './dom.ts';
 import { watchDialogValidity } from './dialog-validation.ts';
 import { RECENT_AUTH_WINDOW } from '../domain/authorization/policy.ts';
 import { temporaryPermissionLabels as labels } from './temporary-permission-labels.ts';
+import { temporaryPermissionHelp } from './temporary-permission-help.ts';
 import { TEMPORARY_PERMISSIONS } from '../domain/authorization/types.ts';
 import type { RoleGrant, TemporaryProfile, TemporaryPermission } from '../domain/authorization/types.ts';
 import { changeTemporaryPermissions } from '../domain/authorization/role-management.ts';
@@ -144,7 +145,8 @@ export function createTemporaryPermissionsScreen(port: TemporaryPermissionsUiPor
     }
 
     body.append(el('p', '', `対象：臨時運営担当者（${role.humanUid.slice(-8)}）`),
-      el('p', 'muted', '受付開始・停止、端末管理、役割変更などの禁止操作は、この設定では許可できません。'), allLabel);
+      el('p', 'muted', '受付開始・停止、端末管理、役割変更などの禁止操作は、この設定では許可できません。'),
+      temporaryPermissionHelp(), allLabel);
     for (const key of TEMPORARY_PERMISSIONS) {
       const label = el('label', 'permission-option'), input = el('input'); input.type = 'checkbox'; input.checked = values[key];
       input.addEventListener('change', () => { values[key] = input.checked; updateSelection(); }); checks.set(key, input); label.append(input, el('span', '', labels[key])); body.append(label);
