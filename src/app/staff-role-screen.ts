@@ -5,7 +5,6 @@ import { watchDialogValidity } from './dialog-validation.ts';
 import { createRoleDisplayClock, staffRoleDisplayName, temporaryTermEnded } from './staff-role-display.ts';
 import { TEMPORARY_PERMISSIONS } from '../domain/authorization/types.ts';
 import { temporaryPermissionLabels as labels } from './temporary-permission-labels.ts';
-import { temporaryPermissionHelp } from './temporary-permission-help.ts';
 import type { RoleGrant, TemporaryPermission } from '../domain/authorization/types.ts';
 import { createRoleChangeRequest } from '../domain/authorization/role-management.ts';
 import { RECENT_AUTH_WINDOW } from '../domain/authorization/policy.ts';
@@ -29,11 +28,40 @@ function message(cause: unknown): string {
   return '設定を変更できませんでした。接続・権限と最新の役割を確認してください。';
 }
 
+/** スタッフ一覧の見出しから、3つの公演内の役割の違いを確認できるようにする。 */
+function roleHeading() {
+  const header = el('div', 'staff-role-heading');
+  const trigger = el('button', 'staff-role-info');
+  const glyph = el('span', '', 'i');
+  glyph.setAttribute('aria-hidden', 'true');
+  trigger.append(glyph);
+  trigger.type = 'button';
+  trigger.setAttribute('aria-label', 'スタッフの役割の違いを確認');
+
+  const help = el('section', 'staff-role-help');
+  const title = el('h3', '', 'スタッフの役割の違い');
+  const list = el('dl');
+  for (const [name, text] of [
+    ['代理管理者', '公演準備や当日の管理操作を、管理者に代わって行います。'],
+    ['臨時運営担当者', '通常の受付に加え、任期中に割り当てられた当日の運営業務を行います。'],
+    ['一般受付担当者', 'QR受付や、受付で発生した例外の報告など、通常の受付業務を行います。'],
+  ]) list.append(el('dt', '', name), el('dd', '', text));
+  help.id = `staff-role-help-${crypto.randomUUID()}`;
+  title.id = `${help.id}-title`;
+  help.setAttribute('popover', 'auto');
+  help.setAttribute('aria-labelledby', title.id);
+  trigger.setAttribute('popovertarget', help.id);
+  header.append(el('h2', '', 'スタッフの役割変更'), trigger, help);
+  help.append(title, list);
+  return header;
+}
+
 /** 設定の一覧・編集確認と、応答不明時の同一ID回収を表示する。 */
 export function createStaffRoleScreen(
   port: StaffRoleUiPort, preview = false, deputy?: { port: DeputyManagerPort; performanceName: string },
 ) {
   const root = el('section', 'temporary-permissions-screen');
+  const heading = roleHeading();
   let view: StaffRoleView | undefined, pending: PendingStaffRole[] = [], busy = false, locked = true, disposed = false, version = 0;
   let displayClock: ReturnType<typeof createRoleDisplayClock> | undefined;
   let error = '', notice = '', dialog: HTMLDialogElement | undefined;
@@ -273,7 +301,7 @@ export function createStaffRoleScreen(
     const period = el('div', 'permission-period'); period.append(startLabel, endLabel); body.append(period,
       el('p', 'muted', `日時はこの端末の時刻（${Intl.DateTimeFormat().resolvedOptions().timeZone}）で入力します。`),
       el('p', 'muted', `スタッフ利用期限：${new Date(basis.snapshot.staffDeadline).toLocaleString('ja-JP')}`),
-      el('h3', '', '許可する権限'), el('p', 'muted', 'チェックした権限を、任命する内容に含めます。'), temporaryPermissionHelp());
+      el('h3', '', '許可する権限'), el('p', 'muted', 'チェックした権限を、任命する内容に含めます。'));
     const allLabel = el('label', 'permission-all'), all = el('input'); all.type = 'checkbox'; all.checked = true;
     allLabel.append(all, el('span', '', 'すべて選択／解除')); body.append(allLabel);
     const checks = new Map<TemporaryPermission, HTMLInputElement>();
@@ -386,7 +414,7 @@ export function createStaffRoleScreen(
   /** 現在役割と結果未確認の案を分離し、新規変更の重ね送りを防ぐ。 */
   function render() {
     if (disposed) return;
-    root.replaceChildren(el('h2', '', 'スタッフの役割変更'));
+    root.replaceChildren(heading);
     if (preview) root.append(el('p', 'notice', '画面確認用の見本です。実際の権限やスタッフ登録は変更しません。'));
     const alert = el('p', 'device-error', error), status = el('p', 'muted', busy ? '確認しています…' : notice);
     alert.setAttribute('role', 'alert'); status.setAttribute('role', 'status');

@@ -37,6 +37,20 @@ test('DC343-T04・T07 通知を受けても一般受付を続け、本人が準�
   const row = page.locator('.staff-role-card').filter({ hasText: '受付 花子' });
   await expect(row).toContainText('一般受付担当者');
   await expect(row.getByText('代理管理者候補', { exact: true })).toHaveCount(0);
+  const info = page.getByRole('button', { name: 'スタッフの役割の違いを確認' });
+  const help = page.getByRole('region', { name: 'スタッフの役割の違い' });
+  await expect(help).toBeHidden();
+  await info.focus();
+  await page.keyboard.press('Enter');
+  await expect(help).toBeInViewport({ ratio: 0.99 });
+  await expect(help.locator('dt')).toHaveText(['代理管理者', '臨時運営担当者', '一般受付担当者']);
+  await page.keyboard.press('Escape');
+  await expect(help).toBeHidden();
+  await expect(info).toBeFocused();
+  await info.click();
+  await expect(help).toBeVisible();
+  await page.getByRole('heading', { name: 'スタッフの役割変更', exact: true }).click();
+  await expect(help).toBeHidden();
   await sendAppointment(page, row);
   await expect(row.getByRole('button', { name: '権限を変更する', exact: true })).toHaveCount(0);
 
@@ -79,13 +93,7 @@ async function sendTemporary(page, row) {
   await chooseRole(page, row, 'temporary');
   await page.getByRole('checkbox', { name: 'すべて選択／解除', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: '手動受付', exact: true }).check();
-  const help = page.locator('.temporary-permission-help');
-  await expect(help.getByText(/QRコードを読み取れない場合/)).toBeHidden();
-  await help.getByText('各権限の説明を見る', { exact: true }).click();
-  await expect(help.getByText(/QRコードを読み取れない場合/)).toBeVisible();
-  await expect(help.locator('dd')).toHaveCount(9);
-  await help.getByText('各権限の説明を見る', { exact: true }).click();
-  await expect(page.getByRole('checkbox', { name: '手動受付', exact: true })).toBeChecked();
+  await expect(page.getByRole('dialog').getByText('各権限の説明を見る')).toHaveCount(0);
   await page.getByRole('button', { name: '変更内容を確認', exact: true }).click();
   await page.getByRole('button', { name: '任命を送る', exact: true }).click();
   await expect(row.getByText('本人の受理待ち', { exact: true })).toBeVisible();
