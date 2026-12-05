@@ -112,7 +112,7 @@ export function createStaffRoleScreen(
         void load();
       }, status => {
         state.hidden = !status;
-        state.textContent = status ? status.confirmed ? '本人確認済み' : '本人確認待ち' : '';
+        state.textContent = status?.acceptedInvitation ? '端末の追加準備待ち' : status ? status.confirmed ? '本人確認済み' : '本人確認待ち' : '';
       });
       disclosure.append(screen.element);
     });

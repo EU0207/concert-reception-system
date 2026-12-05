@@ -72,7 +72,7 @@ export function createStaffInvitationUiPort(
         const status = await authorization.registration.status();
         if (status !== 'unregistered') return status;
 
-        await authorization.registration.request();
+        await authorization.registration.request(true);
         await authorization.registration.bindHuman();
         return 'pending';
       } finally {

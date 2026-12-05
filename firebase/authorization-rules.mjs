@@ -244,6 +244,7 @@ export function authorizationRules() {
     staffInvitationKeys: invitations.keys,
     staffInvitationRecipients: invitations.recipients,
     staffInvitationHead: invitations.head,
+    invitedDeputyAppointments: invitations.appointments,
     performanceVenue: performanceVenueRules({ root, manager, preparedAuthorization, integer }),
     images: venueImages.images,
     ...sharedSeats.seatRules,
@@ -279,6 +280,8 @@ export function authorizationRules() {
 export function generateDatabaseRules() {
   const performance = authorizationRules();
   Object.assign(performance, environmentPerformanceCreationRules(performance, integer));
+  // 任命の発行時だけ管理端末が公演名を1件確認するため、概要全体は公開しない。
+  performance.summary.name['.read'] = invitationManager('$performanceId');
   return {
     rules: {
       '.read': false,

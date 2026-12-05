@@ -76,13 +76,19 @@ export function createStaffInvitationScreen(
   }
 
   /** 招待を明示的に受諾し、役割と同じ操作で確定した結果を表示する。 */
-  function accept(link: StaffInvitationLink) {
+  async function accept(link: StaffInvitationLink) {
     if (!('token' in entry)) return;
-    return act(() => port.accept(entry.token, link, displayName), (receipt) => {
+    const token = entry.token;
+    let joined: StaffInvitationReceipt | undefined;
+    await act(() => port.accept(token, link, displayName), (receipt) => {
+      joined = receipt;
       invitation = { kind: 'accepted', receipt };
       onParticipation?.(receipt.performanceId);
     },
       '公演スタッフとして参加できませんでした。最新の招待と接続状態をご確認ください。解決しない場合は、管理者に連絡してください。', true);
+    if (joined && link.purpose === 'deputyAppointment' && identity?.uid === joined.humanUid) {
+      await requestDevice(joined.performanceId);
+    }
   }
 
   /** 受諾した公演で、本人が今使っている端末の承認を申請する。 */
@@ -106,6 +112,12 @@ export function createStaffInvitationScreen(
         el('p', 'muted', `招待リンクの有効期限は ${until} です。`));
       if (link.purpose === 'deputyCandidate') {
         panel.append(el('p', '', '代理管理者候補としての招待です。任命の案内は、公演スタッフとして参加した後に届きます。'));
+      } else if (link.purpose === 'deputyAppointment' && link.appointmentStartsAt !== undefined && link.appointmentEndsAt !== undefined) {
+        const start = new Date(link.appointmentStartsAt).toLocaleString('ja-JP');
+        const end = new Date(link.appointmentEndsAt).toLocaleString('ja-JP');
+        panel.append(el('h3', '', '代理管理者への任命'), el('p', '', link.performanceName),
+          el('p', '', `任期 ${start} ～ ${end}`),
+          el('p', '', '公演の準備や当日の管理操作を代行します。端末が承認され、追加準備を終えると利用できます。'));
       }
       if (!identity?.displayName && !invitation.hasProfile) {
         const label = el('label', 'seat-field', '表示名');
@@ -117,7 +129,8 @@ export function createStaffInvitationScreen(
         label.append(input);
         panel.append(label, el('p', 'muted', '設定した表示名はシステムを利用する他の利用者にも共有されます。'));
       }
-      actions.append(button('公演スタッフとして参加する', () => {
+      const joinLabel = link.purpose === 'deputyAppointment' ? '任命を受け、端末の承認を申請する' : '公演スタッフとして参加する';
+      actions.append(button(joinLabel, () => {
         if (!invitation || invitation.kind !== 'available') return;
         if (!displayName.trim() && !invitation.hasProfile) {
           error = '表示名を入力してください。';

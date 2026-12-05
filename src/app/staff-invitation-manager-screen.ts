@@ -31,7 +31,9 @@ function localDateTime(time: number) {
 }
 
 /** 公演に限った既存招待と、本人へ渡す一回限りのリンク発行を表示する。 */
-export function createStaffInvitationManagerScreen(port: StaffInvitationManagerUiPort, publicUrl: string, openDevices: () => void) {
+export function createStaffInvitationManagerScreen(
+  port: StaffInvitationManagerUiPort, publicUrl: string, openDevices: () => void, performanceName?: string,
+) {
   const root = el('section', 'panel stack staff-invitation-manager');
   const status = el('p', 'muted');
   status.setAttribute('role', 'status');
@@ -87,7 +89,8 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
   }
 
   /** 発行内容を入力し、同じダイアログで宛先と期限を確認してから送信する。 */
-  function showIssue(previous?: StaffInvitationRow, candidate = previous?.purpose === 'deputyCandidate') {
+  function showIssue(previous?: StaffInvitationRow, purpose = previous?.purpose) {
+    const appointment = purpose === 'deputyAppointment';
     const form = el('form', 'authentication-form');
     const email = el('input');
     email.type = 'email'; email.required = true; email.maxLength = 254; email.value = previous?.email ?? '';
@@ -97,12 +100,12 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       const option = el('option', '', label); option.value = value!; role.append(option);
     }
     role.value = previous?.role ?? 'receptionist';
-    role.disabled = candidate;
+    role.disabled = Boolean(purpose);
     const start = el('input'), end = el('input'), expiry = el('input');
     const openedAt = Math.floor(serverNow + (performance.now() - loadedAt));
     const fields = [
-      { field: start, time: previous?.startsAt ?? openedAt },
-      { field: end, time: previous?.endsAt ?? staffDeadline },
+      { field: start, time: (appointment ? previous?.appointmentStartsAt : previous?.startsAt) ?? openedAt },
+      { field: end, time: (appointment ? previous?.appointmentEndsAt : previous?.endsAt) ?? staffDeadline },
       { field: expiry, time: previous?.expiresAt ?? Math.min(openedAt + defaultInvitationDuration, staffDeadline) },
     ].map(({ field, time }) => {
       field.type = 'datetime-local';
@@ -124,7 +127,10 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       return wrapper;
     }
 
-    const submit = button(previous ? 'リンクを再発行' : 'リンクを発行', () => form.requestSubmit());
+    const action = previous ? 'リンクを再発行' : 'リンクを発行';
+    const submit = button(appointment ? '任命内容を確認' : action, () => form.requestSubmit());
+    const confirmation = el('div', 'stack');
+    confirmation.hidden = true;
     const refresh = button('本人確認を更新', () => { void refreshVerification(); }, 'button secondary');
     refresh.hidden = true;
     const deadlineHelp = el('p', 'muted', `利用終了は、この公演のスタッフ利用期限（${new Date(staffDeadline).toLocaleString('ja-JP')}）までに設定してください。`);
@@ -132,14 +138,17 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     end.setAttribute('aria-describedby', deadlineHelp.id);
     form.noValidate = true;
     form.append(label('招待先メールアドレス', email));
-    form.append(candidate
+    form.append(purpose
       ? el('p', 'muted', '参加時の役割は一般受付担当者です。')
       : label('割り当てる役割', role));
     form.append(
-      label('役割の利用開始', start), label('役割の利用終了', end), deadlineHelp,
+      label(appointment ? '任期の開始' : '役割の利用開始', start),
+      label(appointment ? '任期の終了' : '役割の利用終了', end), deadlineHelp,
       label('招待リンクの有効期限', expiry), error.element, verificationError.element, verificationStatus);
-    dialog = showDialog(previous ? '招待リンクを再発行' : candidate ? '代理管理者候補として招待' : 'スタッフを招待',
-      form, [submit, refresh], 'キャンセル');
+    const body = el('div', 'stack');
+    body.append(form, confirmation);
+    dialog = showDialog(previous ? '招待リンクを再発行' : appointment ? '代理管理者として招待' : 'スタッフを招待',
+      body, [submit, refresh], 'キャンセル');
     const currentDialog = dialog;
 
     /** 同じ本人の確認を更新し、再送せずに入力中のフォームを操作できる状態へ戻す。 */
@@ -191,6 +200,32 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       }
     }
 
+    /** 任命の確認から元の入力へ戻り、宛先や時刻を保持する。 */
+    function returnToInput() {
+      confirmation.hidden = true;
+      form.hidden = false;
+      submit.textContent = '任命内容を確認';
+      submit.focus();
+    }
+
+    /** 発行前に宛先、任期と付与する役割を表示する。 */
+    function reviewAppointment(startsAt: number, endsAt: number, expiresAt: number) {
+      const startLabel = new Date(startsAt).toLocaleString('ja-JP');
+      const endLabel = new Date(endsAt).toLocaleString('ja-JP');
+      const expiryLabel = new Date(expiresAt).toLocaleString('ja-JP');
+      confirmation.replaceChildren(el('h3', '', '代理管理者への任命を確認'));
+      if (performanceName) confirmation.append(el('p', '', performanceName));
+      confirmation.append(
+        el('p', '', email.value.trim()),
+        el('p', '', `任期 ${startLabel} ～ ${endLabel}`),
+        el('p', '', `招待リンクの有効期限 ${expiryLabel}`),
+        el('p', '', '追加準備が完了すると、公演の準備や当日の管理操作を代行できるようになります。'),
+        button('入力に戻る', returnToInput, 'button secondary'));
+      form.hidden = true;
+      confirmation.hidden = false;
+      submit.textContent = action;
+    }
+
     // 明示的な送信だけを受け取り、入力を作り直さずにエラーを知らせる。
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -201,8 +236,13 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       const [startsAt, endsAt, expiresAt] = values as [number, number, number];
       const validation = validate(startsAt, endsAt, expiresAt);
       if (validation) {
+        if (!confirmation.hidden) returnToInput();
         error.show(validation.message, validation.fields);
         validation.fields[0]?.focus();
+        return;
+      }
+      if (appointment && confirmation.hidden) {
+        reviewAppointment(startsAt, endsAt, expiresAt);
         return;
       }
 
@@ -212,14 +252,18 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
       verificationStatus.hidden = true;
       try {
         const result = await port.issue({
-          email: email.value, role: role.value as StaffInvitationInput['role'], startsAt, endsAt, expiresAt,
-          ...(candidate && { purpose: 'deputyCandidate' }),
+          email: email.value, role: role.value as StaffInvitationInput['role'], expiresAt,
+          ...(appointment
+            ? { startsAt: openedAt, endsAt: staffDeadline, appointmentStartsAt: startsAt, appointmentEndsAt: endsAt }
+            : { startsAt, endsAt }),
+          ...(purpose && { purpose }),
         }, previous);
         if (disposed || !authorized || !currentDialog.open) return;
         currentDialog.close();
         showLink(result.token);
         void load();
       } catch (cause) {
+        if (!confirmation.hidden) returnToInput();
         if (cause instanceof SeatDomainError && cause.code === 'INVITATION_STAFF_DEADLINE_EXCEEDED') {
           error.show('公演のスタッフ利用期限が変更されました。最新の状態を確認し、利用終了を設定し直してください。', [end]);
           end.focus();
@@ -278,15 +322,15 @@ export function createStaffInvitationManagerScreen(port: StaffInvitationManagerU
     if (authorized) toolbar.prepend(button('スタッフを招待', () => showIssue()),
       button('端末管理', openDevices, 'button secondary'));
     if (authorized && canInviteCandidate) {
-      toolbar.prepend(button('代理管理者候補として招待', () => showIssue(undefined, true)));
+      toolbar.prepend(button('代理管理者として招待', () => showIssue(undefined, 'deputyAppointment')));
     }
     root.append(toolbar);
     for (const row of rows) {
       const card = el('article', 'panel stack');
       const display = row.expiresAt <= serverNow ? '期限切れ' : '発行済み';
       card.append(el('h2', '', row.email), el('p', 'pill', display));
-      if (row.purpose === 'deputyCandidate') {
-        card.append(el('p', 'pill pill--candidate', '代理管理者候補'));
+      if (row.purpose) {
+        card.append(el('p', 'pill pill--candidate', row.purpose === 'deputyAppointment' ? '代理管理者への任命' : '代理管理者候補'));
         if (!canInviteCandidate) { root.append(card); continue; }
       }
       const actions = actionGroup();

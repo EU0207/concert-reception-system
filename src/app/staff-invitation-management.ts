@@ -13,6 +13,7 @@ export function createStaffInvitationManagement(
   binding: DeviceKeyScope,
   publicUrl: string,
   renewVerification?: () => Promise<void>,
+  performanceName?: string,
 ) {
   const element = el('div', 'stack');
   let current: { dispose(): void } | undefined;
@@ -24,7 +25,7 @@ export function createStaffInvitationManagement(
       ...authorization.staffInvitations,
       onInvalidate: authorization.onInvalidate,
       renewVerification,
-    }, publicUrl, openDevices);
+    }, publicUrl, openDevices, performanceName);
     current = screen;
     element.replaceChildren(screen.element);
   }

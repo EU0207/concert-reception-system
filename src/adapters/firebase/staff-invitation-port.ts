@@ -6,7 +6,7 @@ import type { Scope } from '../../domain/seats/types.ts';
 import { checkScope, isId, requireValue } from '../../domain/seats/validation.ts';
 import { createOwnerDeviceToken, ownerDeviceLinkDigest } from '../../domain/authorization/device-registration.ts';
 import { staffInvitationRecipientKey } from '../../domain/authorization/staff-invitation-recipient.ts';
-import { authorizeOnline, RECENT_AUTH_WINDOW } from '../../domain/authorization/policy.ts';
+import { authorizeOnline, RECENT_AUTH_WINDOW, validUid } from '../../domain/authorization/policy.ts';
 import { TEMPORARY_PERMISSIONS } from '../../domain/authorization/types.ts';
 import type { AuthorizationSnapshot, HumanIdentity, RoleGrant, TemporaryProfile } from '../../domain/authorization/types.ts';
 
@@ -15,7 +15,9 @@ export const STAFF_INVITATION_PAGE_SIZE = 30;
 export interface StaffInvitationInput {
   email: string;
   role: 'receptionist' | 'temporary';
-  purpose?: 'deputyCandidate';
+  purpose?: 'deputyCandidate' | 'deputyAppointment';
+  appointmentStartsAt?: number;
+  appointmentEndsAt?: number;
   startsAt: number;
   endsAt: number;
   expiresAt: number;
@@ -25,6 +27,8 @@ export interface StaffInvitationLink extends Omit<StaffInvitationInput, 'email'>
   performanceId: string;
   inviteId: string;
   revision: number;
+  issuedAt?: number;
+  performanceName?: string;
 }
 
 export interface StaffInvitationRow extends StaffInvitationLink {
@@ -41,6 +45,15 @@ export interface StaffInvitationReceipt {
   inviteId: string;
   humanUid: string;
   roleRevision: number;
+}
+
+interface InvitedDeputyAppointment {
+  invitationId: string;
+  invitationRevision: number;
+  roleRevision: number;
+  startsAt: number;
+  endsAt: number;
+  acceptedAt: number;
 }
 
 interface ManagerContext {
@@ -191,12 +204,21 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     const email = input.email.trim().toLowerCase();
     requireValue(email.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(email), 'INVALID_INVITATION_EMAIL');
     requireValue(input.role === 'receptionist' || input.role === 'temporary', 'INVALID_INVITATION_ROLE');
-    requireValue(input.purpose === undefined || (input.purpose === 'deputyCandidate'
+    const appointment = input.purpose === 'deputyAppointment';
+    requireValue(input.purpose === undefined || ((input.purpose === 'deputyCandidate' || appointment)
       && input.role === 'receptionist' && snapshot.role.role === 'owner'), 'INVALID_INVITATION_PURPOSE');
     requireValue([input.startsAt, input.endsAt, input.expiresAt].every(Number.isSafeInteger)
       && input.startsAt >= 0 && input.startsAt < input.endsAt
       && serverNow < input.expiresAt && input.expiresAt <= input.endsAt, 'INVALID_INVITATION_PERIOD');
     requireValue(input.endsAt <= snapshot.staffDeadline, 'INVITATION_STAFF_DEADLINE_EXCEEDED');
+    if (appointment) {
+      const { appointmentStartsAt, appointmentEndsAt } = input;
+      requireValue(appointmentStartsAt !== undefined && appointmentEndsAt !== undefined
+        && [appointmentStartsAt, appointmentEndsAt].every(Number.isSafeInteger)
+        && appointmentStartsAt >= 0 && appointmentStartsAt < appointmentEndsAt
+        && input.expiresAt <= appointmentEndsAt && appointmentEndsAt <= snapshot.staffDeadline,
+      'INVALID_INVITATION_PERIOD');
+    }
     requireValue(!previous || (isId(previous.inviteId) && previous.performanceId === context.scope.performanceId
       && previous.status !== 'accepted' && email === previous.email && input.purpose === previous.purpose),
     'INVALID_INVITATION_REISSUE');
@@ -214,11 +236,19 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     const keyPath = `${performance}/staffInvitationKeys/${link.inviteId}`;
     const recipient = recipientPath(performance, email);
     const oldDigest = previous ? await activeDigest(keyPath) : undefined;
+    const performanceName: unknown = appointment
+      ? (await get(ref(context.database, `${environment}/${performance}/summary/name`))).val()
+      : undefined;
+    requireValue(!appointment || (typeof performanceName === 'string' && performanceName.length > 0), 'INVITATION_PERFORMANCE_REQUIRED');
+    const storedLink = appointment ? {
+      ...link, startsAt: serverTimestamp(), issuedAt: serverTimestamp(), performanceName,
+      appointmentStartsAt: input.appointmentStartsAt, appointmentEndsAt: input.appointmentEndsAt,
+    } : link;
 
     try {
       await update(ref(context.database, environment), {
-        [`staffInvitationLinks/${digest}`]: link,
-        [rowPath]: { ...link, email, status: 'pending', issuedAt: serverTimestamp(), issuedBy: snapshot.role.humanUid,
+        [`staffInvitationLinks/${digest}`]: storedLink,
+        [rowPath]: { ...storedLink, email, status: 'pending', issuedAt: serverTimestamp(), issuedBy: snapshot.role.humanUid,
           changedAt: serverTimestamp(), acceptedUid: '' },
         [keyPath]: digest,
         [recipient]: { inviteId: link.inviteId, expiresAt: link.expiresAt, acceptedUid: '' },
@@ -281,7 +311,28 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     return removePending(row);
   }
 
-  return { list, directory, issue, cancel };
+  /** 任命の詳細を開いた対象スタッフについて、受理済みの招待だけを1件照会する。 */
+  async function appointmentFor(humanUid: string): Promise<InvitedDeputyAppointment | null> {
+    requireValue(validUid(humanUid), 'INVALID_INVITATION_RECIPIENT');
+    const result = await get(ref(context.database, `${environment}/${performance}/invitedDeputyAppointments/${humanUid}`));
+    return result.val() as InvitedDeputyAppointment | null;
+  }
+
+  /** 受理済みの未確定任命を取り消し、一般受付として参加した結果を保持する。 */
+  async function cancelAppointment(humanUid: string, invitationId: string) {
+    const { snapshot } = await manager(context);
+    requireValue(snapshot.role.role === 'owner' && isId(invitationId), 'INVALID_INVITATION_CANCELLATION');
+    const appointment = await appointmentFor(humanUid);
+    requireValue(appointment?.invitationId === invitationId, 'INVITATION_NOT_AVAILABLE');
+    try {
+      await update(ref(context.database, `${environment}/${performance}`), { [`invitedDeputyAppointments/${humanUid}`]: null });
+    } catch (cause) {
+      // 結果が不明な場合だけ同じ対象を照会し、未確定の任命が残っていないことを確認する。
+      if (await appointmentFor(humanUid).catch(() => { throw cause; })) throw cause;
+    }
+  }
+
+  return { list, directory, issue, cancel, appointmentFor, cancelAppointment };
 }
 
 /** 担当公演の割当前から使える、本人専用の招待窓口を作る。 */
@@ -327,6 +378,11 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
       && (link.role === 'receptionist' || link.role === 'temporary'), 'INVALID_INVITATION_LINK');
     const digest = await ownerDeviceLinkDigest(token);
     const performance = `performances/${link.performanceId}`;
+    if (link.purpose === 'deputyAppointment') {
+      // Firebaseの本人認証時刻は秒単位なので、既存の任命確認と同じ精度で照合する。
+      requireValue(link.issuedAt !== undefined && human.authenticatedAt + 999 >= link.issuedAt
+        && Date.now() - human.authenticatedAt <= RECENT_AUTH_WINDOW, 'INVITATION_RECENT_AUTH_REQUIRED');
+    }
     const role: RoleGrant = {
       environmentId: context.environmentId, performanceId: link.performanceId,
       humanUid: human.uid, role: link.role, active: true, revision: 1,
@@ -341,6 +397,12 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
       [`${performance}/staffInvitationHead`]: invitationHeadUpdate(link.inviteId, -1),
       [`${performance}/roles/${human.uid}`]: role,
     };
+    if (link.purpose === 'deputyAppointment') {
+      writes[`${performance}/invitedDeputyAppointments/${human.uid}`] = {
+        invitationId: link.inviteId, invitationRevision: link.revision, roleRevision: role.revision,
+        startsAt: link.appointmentStartsAt, endsAt: link.appointmentEndsAt, acceptedAt: serverTimestamp(),
+      };
+    }
     const staffPath = `staffProfiles/${human.uid}`;
     const existing = (await get(ref(context.database, `${environment}/${staffPath}`))).val() as { displayName: string } | null;
     const name = (existing?.displayName ?? (displayName || human.displayName || '')).trim();
