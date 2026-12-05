@@ -8,7 +8,7 @@ import type { DeviceChangeInput } from '../domain/authorization/device-safety.ts
 import type { DeviceManagementUiPort } from './device-management-types.ts';
 
 /** 一つの架空公演で承認待ち・有効な端末と、管理端末の保護を再現する。 */
-export function createDeviceManagementPreview(scope: Scope): DeviceManagementUiPort {
+export function createDeviceManagementPreview(scope: Scope, refreshMockAuthentication = false): DeviceManagementUiPort {
   const now = Date.now(), expires = now + 4 * 3600_000;
   const members = [
     { uid: 'preview-owner', role: 'owner', displayName: '田中' },
@@ -36,11 +36,17 @@ export function createDeviceManagementPreview(scope: Scope): DeviceManagementUiP
   return {
     /** 見本の現在台帳を返し、実際の準備完了や利用権限として保存しない。 */
     async load() {
+      const currentTime = Date.now();
       actor.device = devices.find(item => item.deviceUid === actor.deviceAuthUid)!;
-      authorizeOnline(actor, 'manageDevices', Date.now());
+      // 役割変更のレビューでは、入力や任命の状態を保ったまま架空の本人確認時刻を更新する。
+      if (refreshMockAuthentication && currentTime < actor.session.expiresAt) {
+        actor.session.issuedAt = currentTime;
+        actor.session.humanAuthTime = currentTime;
+      }
+      authorizeOnline(actor, 'manageDevices', currentTime);
       const inputs = [...saved.values()].filter(item => !results.has(item.operationId));
       const obsolete = inputs.filter(item => devices.find(device => device.deviceUid === item.targetDeviceUid)?.revision !== item.expectedRevision);
-      return structuredClone({ snapshot: actor, serverNow: Date.now(), inventory: { roles, devices }, deviceModels,
+      return structuredClone({ snapshot: actor, serverNow: currentTime, inventory: { roles, devices }, deviceModels,
         pending: inputs.filter(item => !obsolete.includes(item)), obsolete });
     },
 

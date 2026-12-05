@@ -11,11 +11,28 @@ function staffExample(page) {
   return page.locator('.staff-role-card').filter({ has: page.getByRole('heading', { name: '受付 花子', exact: true }) });
 }
 
+/** 操作見本で、共通の変更ダイアログから対象役割を選択する。 */
+async function chooseExampleRole(page, role = 'temporary') {
+  await staffExample(page).getByRole('button', { name: '権限を変更する', exact: true }).click();
+  await page.getByLabel('変更先の役割').selectOption(role);
+  await page.getByRole('button', { name: '次へ', exact: true }).click();
+}
+
 /** 入力確認を経て、同じ案の保存へ進む。 */
 async function save(page) {
   const confirm = page.getByRole('button', { name: '変更内容を確認', exact: true });
   if (await confirm.count()) await confirm.click();
-  await page.getByRole('dialog').getByRole('button', { name: /^(任命する|再任命する|解除して一般受付へ戻す)$/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^(任命する|任命を送る|再任命する|解除して一般受付へ戻す)$/ }).click();
+}
+
+/** 操作見本で本人が臨時任命を受け、準備を完了する。 */
+async function completeTemporaryAppointment(page) {
+  await page.getByRole('button', { name: '受付 花子', exact: true }).click();
+  await page.getByRole('button', { name: '通知 対応が必要', exact: true }).click();
+  await page.getByRole('button', { name: '臨時運営担当者への任命を確認', exact: true }).click();
+  await page.getByRole('button', { name: '任命を受理する', exact: true }).click();
+  await page.getByRole('button', { name: '追加準備を完了（見本）', exact: true }).click();
+  await page.getByRole('button', { name: '管理者', exact: true }).click();
 }
 
 /** 結果案内を閉じ、自動取得された一覧へ戻る。 */
@@ -53,18 +70,24 @@ async function remount(page) {
 
 test('ROLE315-B01 任命と解除の確認・キャンセル・確定後の自動表示を確認する', async ({ page }) => {
   await page.goto(route);
-  await staffExample(page).getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click();
+  await chooseExampleRole(page);
+  const transition = page.getByRole('dialog').locator('.role-change-transition');
+  await expect(transition.locator('.role-change-from')).toContainText('一般受付担当者');
+  await expect(transition.locator('.role-change-to')).toContainText('臨時運営担当者');
+  await expect(transition.locator('.role-change-to dd')).toHaveCSS('font-weight', '700');
   await expect(page.getByRole('dialog').getByRole('checkbox')).toHaveCount(10);
   await page.getByRole('checkbox', { name: '手動受付', exact: true }).uncheck();
   await expect(page.getByRole('dialog').getByRole('button')).toHaveText(['変更内容を確認', 'キャンセル']);
   await page.getByRole('button', { name: '変更内容を確認', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('このスタッフの全ての端末に反映します。');
+  await expect(transition.locator('.role-change-to')).toBeVisible();
+  await expect(page.getByRole('dialog')).toContainText('本人が任命を受け、使う端末の追加準備を完了すると切り替わります。');
   await expect(page.getByRole('list', { name: '任命する権限' }).getByRole('listitem').filter({ hasText: '手動受付' }).getByRole('img', { name: 'OFF', exact: true })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(staffExample(page)).toContainText('一般受付');
-  await staffExample(page).getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click(); await save(page); await closeResult(page);
+  await chooseExampleRole(page);
+  await save(page); await completeTemporaryAppointment(page);
   await expect(staffExample(page)).toContainText('臨時運営担当者');
-  await page.getByRole('button', { name: '臨時運営担当者を解除', exact: true }).click();
+  await chooseExampleRole(page, 'receptionist');
   await expect(page.getByRole('dialog').locator('input')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toContainText('臨時運営担当者を解除し、一般受付に戻します。');
   await save(page); await closeResult(page);
@@ -73,7 +96,7 @@ test('ROLE315-B01 任命と解除の確認・キャンセル・確定後の自�
 });
 
 test('ROLE315-B02 不正な期間は赤いエラーで拒否し、保存しない', async ({ page }) => {
-  await page.goto(route); await staffExample(page).getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click();
+  await page.goto(route); await chooseExampleRole(page);
   await page.getByLabel('有効終了', { exact: true }).fill('2000-01-01T00:00');
   await expect(page.getByRole('button', { name: '変更内容を確認', exact: true })).toBeDisabled();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('有効開始より後');
@@ -155,19 +178,22 @@ test('ROLE315-B07 確定後の再取得失敗は確定結果と区別し、再�
   expect(await page.evaluate(() => window.roleTrial.calls)).toBe(1);
 });
 
-test('ROLE315-B08 日付を変えて上限を越えた理由と、開いたまま期限切れになった見本の案内が見える', async ({ page }) => {
+test('ROLE315-B08 期限を越える入力を防ぎ、見本では15分を過ぎても入力を保って任命できる', async ({ page }) => {
   const time = new Date('2026-11-27T00:00:00Z');
-  await page.clock.install({ time }); await page.clock.setFixedTime(time);
-  await page.goto(route); await staffExample(page).getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click();
-  await page.getByLabel('有効終了', { exact: true }).fill('2026-11-28T12:00');
+  await page.clock.install({ time });
+  await page.goto(route); await chooseExampleRole(page);
+  const end = page.getByLabel('有効終了', { exact: true });
+  const originalEnd = await end.inputValue();
+  await end.fill('2026-11-28T12:00');
   await expect(page.getByRole('button', { name: '変更内容を確認', exact: true })).toBeDisabled();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('スタッフ利用期限');
   await expect(page.getByRole('dialog').getByRole('alert')).toBeInViewport();
-  await page.clock.setFixedTime(new Date(time.getTime() + 16 * 60_000));
-  await page.clock.runFor(1100);
-  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('ページを再読み込み');
-  await expect(page.getByRole('dialog').getByRole('alert')).toBeInViewport();
-  await expect(page.getByRole('button', { name: '任命する', exact: true })).toHaveCount(0);
+  await page.clock.fastForward(16 * 60_000);
+  await expect(end).toHaveValue('2026-11-28T12:00');
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('スタッフ利用期限');
+  await end.fill(originalEnd);
+  await save(page);
+  await expect(staffExample(page)).toContainText('本人の受理待ち');
 });
 
 test('ROLE315-B10 任期終了後は新しい権限で再任命し、公演の利用期限後は許可しない', async ({ page }) => {
@@ -207,10 +233,10 @@ test('ROLE315-B10 任期終了後は新しい権限で再任命し、公演の�
 test('ROLE315-B09 今日の日時を期限内で変更すると確認・保存できる', async ({ page }) => {
   const time = new Date('2026-11-27T00:00:00Z');
   await page.clock.install({ time }); await page.clock.setFixedTime(time);
-  await page.goto(route); await staffExample(page).getByRole('button', { name: '臨時運営担当者に任命', exact: true }).click();
+  await page.goto(route); await chooseExampleRole(page);
   await page.getByLabel('有効開始', { exact: true }).fill('2026-11-27T08:59');
   await page.getByLabel('有効終了', { exact: true }).fill('2026-11-27T12:30');
-  await save(page); await closeResult(page);
-  await expect(staffExample(page)).toContainText('臨時運営担当者');
+  await save(page);
+  await expect(staffExample(page)).toContainText('本人の受理待ち');
   await expect(staffExample(page)).toContainText('12:30');
 });

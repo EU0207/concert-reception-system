@@ -2,6 +2,7 @@
 
 import type { AuthorizationSnapshot, RoleGrant, TemporaryPermission } from '../domain/authorization/types.ts';
 import type { createRoleChangeRequest } from '../domain/authorization/role-management.ts';
+import type { DeputyStatus } from './deputy-handoff-types.ts';
 
 export type StaffRoleInput = Parameters<typeof createRoleChangeRequest>[2] & { initialPermissions?: Record<TemporaryPermission, boolean> | undefined };
 export interface PendingStaffRole { targetUid: string; input: StaffRoleInput }
@@ -11,6 +12,7 @@ export interface StaffRoleView {
   targets: { role: RoleGrant }[];
   pending: PendingStaffRole[];
   obsolete: PendingStaffRole[];
+  appointments?: Record<string, DeputyStatus>;
 }
 export type StaffRoleOutcome = 'committed' | 'cancelled';
 export interface StaffRoleUiPort {

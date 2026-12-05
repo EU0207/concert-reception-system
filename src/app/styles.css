@@ -347,6 +347,97 @@ p {
   background: #efe8f9;
 }
 
+.staff-role-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-block-end: 8px;
+}
+
+.staff-role-heading h2 {
+  margin: 0;
+}
+
+.staff-role-info {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  color: #17695e;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+}
+
+.staff-role-info:hover,
+.staff-role-heading:has(.staff-role-help:popover-open) .staff-role-info {
+  background: #eaf5f2;
+}
+
+.staff-role-info span {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.staff-role-help {
+  inset: 72px auto auto 50%;
+  transform: translateX(-50%);
+  width: min(22rem, calc(100vw - 28px));
+  max-height: calc(100dvh - 90px);
+  margin: 0;
+  padding: 14px 16px;
+  color: #18302f;
+  background: #fff;
+  border: 1px solid #cbdad5;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(24 48 47 / 16%);
+}
+
+@supports (position-area: block-end) {
+  .staff-role-help {
+    inset: auto;
+    transform: none;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+    margin: 6px 0;
+  }
+}
+
+.staff-role-help h3 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+
+.staff-role-help dl {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.staff-role-help dt {
+  font-weight: 650;
+}
+
+.staff-role-help dd {
+  margin: 0 0 8px;
+  color: #405853;
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+.staff-role-help dd:last-child {
+  margin-block-end: 0;
+}
+
 .event-details h2 {
   margin: 8px 0 7px;
   font-size: 1.2rem;
@@ -1092,6 +1183,56 @@ select:not([multiple], [size]):enabled {
 .appointment-permission-summary > li:nth-child(even) { background: #f2f5f2; }
 .appointment-permission-summary > li.permission-summary-off { background: #fff1f0; }
 .appointment-permission-summary .permission-mark { font-size: 1.2em; text-align: center; }
+
+.role-change-transition {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 26px;
+  margin: 10px 0 16px;
+}
+
+.role-change-from,
+.role-change-to {
+  position: relative;
+  padding: 8px 12px;
+  border: 1px solid #d9e3de;
+  border-radius: 8px;
+  background: #f5f7f5;
+}
+
+.role-change-transition dt {
+  margin-block-end: 2px;
+  color: #485f56;
+  font-size: 0.75rem;
+}
+
+.role-change-transition dd {
+  margin: 0;
+  font-size: 0.93rem;
+  line-height: 1.5;
+}
+
+.role-change-arrow {
+  position: absolute;
+  inset-inline-start: calc(100% + 6px);
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  color: #506360;
+}
+
+.role-change-to {
+  color: #144c69;
+  background: #eaf5fb;
+  border-color: #87b7d0;
+}
+
+.role-change-to dt {
+  color: inherit;
+}
+
+.role-change-to dd {
+  font-weight: 700;
+}
 .temporary-permissions-screen .device-error:empty,
 .temporary-permissions-screen [role='status']:empty { display: none; }
 /* 追加端末リンクは長い値でも画面幅を押し広げず、操作グループの余白を維持する。 */
