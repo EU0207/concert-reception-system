@@ -21,7 +21,14 @@ test('ENV344-B01 管理者の作成時に代表者も登録し、代理には割
   await expect(invitation.getByRole('heading', { name: '代理管理者への任命を確認' })).toBeVisible();
   await expect(invitation.getByText('架空の新しい公演', { exact: true })).toBeVisible();
   await expect(invitation.getByLabel('招待先メールアドレス')).toBeHidden();
-  await invitation.getByRole('button', { name: '入力に戻る' }).click();
+  const actions = invitation.locator('.dialog-actions');
+  const back = actions.getByRole('button', { name: '入力に戻る' });
+  const issue = actions.getByRole('button', { name: 'リンクを発行' });
+  const [backBox, issueBox] = await Promise.all([back.boundingBox(), issue.boundingBox()]);
+  expect(backBox.x + backBox.width).toBeLessThan(issueBox.x);
+  expect(Math.abs(backBox.y - issueBox.y)).toBeLessThan(1);
+  await back.click();
+  await expect(back).toBeHidden();
   await expect(invitation.getByLabel('招待先メールアドレス')).toHaveValue('candidate@example.invalid');
   await invitation.getByRole('button', { name: '任命内容を確認' }).click();
   await invitation.getByRole('button', { name: 'リンクを発行' }).click();

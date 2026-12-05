@@ -880,6 +880,14 @@ p {
   margin-top: 24px;
 }
 
+.invitation-review-back {
+  margin-inline-end: auto;
+}
+
+.invitation-review-back[hidden] {
+  display: none;
+}
+
 .dialog p {
   font-size: 0.9rem;
 }

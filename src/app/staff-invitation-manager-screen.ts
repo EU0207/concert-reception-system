@@ -129,6 +129,8 @@ export function createStaffInvitationManagerScreen(
 
     const action = previous ? 'リンクを再発行' : 'リンクを発行';
     const submit = button(appointment ? '任命内容を確認' : action, () => form.requestSubmit());
+    const back = button('入力に戻る', returnToInput, 'button secondary invitation-review-back');
+    back.hidden = true;
     const confirmation = el('div', 'stack');
     confirmation.hidden = true;
     const refresh = button('本人確認を更新', () => { void refreshVerification(); }, 'button secondary');
@@ -148,7 +150,7 @@ export function createStaffInvitationManagerScreen(
     const body = el('div', 'stack');
     body.append(form, confirmation);
     dialog = showDialog(previous ? '招待リンクを再発行' : appointment ? '代理管理者として招待' : 'スタッフを招待',
-      body, [submit, refresh], 'キャンセル');
+      body, [back, submit, refresh], 'キャンセル');
     const currentDialog = dialog;
 
     /** 同じ本人の確認を更新し、再送せずに入力中のフォームを操作できる状態へ戻す。 */
@@ -204,6 +206,7 @@ export function createStaffInvitationManagerScreen(
     function returnToInput() {
       confirmation.hidden = true;
       form.hidden = false;
+      back.hidden = true;
       submit.textContent = '任命内容を確認';
       submit.focus();
     }
@@ -219,10 +222,10 @@ export function createStaffInvitationManagerScreen(
         el('p', '', email.value.trim()),
         el('p', '', `任期 ${startLabel} ～ ${endLabel}`),
         el('p', '', `招待リンクの有効期限 ${expiryLabel}`),
-        el('p', '', '追加準備が完了すると、公演の準備や当日の管理操作を代行できるようになります。'),
-        button('入力に戻る', returnToInput, 'button secondary'));
+        el('p', '', '追加準備が完了すると、公演の準備や当日の管理操作を代行できるようになります。'));
       form.hidden = true;
       confirmation.hidden = false;
+      back.hidden = false;
       submit.textContent = action;
     }
 
