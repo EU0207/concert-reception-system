@@ -71,10 +71,15 @@ async function remount(page) {
 test('ROLE315-B01 任命と解除の確認・キャンセル・確定後の自動表示を確認する', async ({ page }) => {
   await page.goto(route);
   await chooseExampleRole(page);
+  const transition = page.getByRole('dialog').locator('.role-change-transition');
+  await expect(transition.locator('.role-change-from')).toContainText('一般受付担当者');
+  await expect(transition.locator('.role-change-to')).toContainText('臨時運営担当者');
+  await expect(transition.locator('.role-change-to dd')).toHaveCSS('font-weight', '700');
   await expect(page.getByRole('dialog').getByRole('checkbox')).toHaveCount(10);
   await page.getByRole('checkbox', { name: '手動受付', exact: true }).uncheck();
   await expect(page.getByRole('dialog').getByRole('button')).toHaveText(['変更内容を確認', 'キャンセル']);
   await page.getByRole('button', { name: '変更内容を確認', exact: true }).click();
+  await expect(transition.locator('.role-change-to')).toBeVisible();
   await expect(page.getByRole('dialog')).toContainText('本人が任命を受け、使う端末の追加準備を完了すると切り替わります。');
   await expect(page.getByRole('list', { name: '任命する権限' }).getByRole('listitem').filter({ hasText: '手動受付' }).getByRole('img', { name: 'OFF', exact: true })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'キャンセル', exact: true }).click();

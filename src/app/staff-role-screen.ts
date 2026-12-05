@@ -12,6 +12,7 @@ import { SeatDomainError } from '../domain/seats/validation.ts';
 import type { StaffRoleView, PendingStaffRole, StaffRoleOutcome, StaffRoleUiPort } from './staff-role-types.ts';
 import type { DeputyManagerPort, DeputyStatus } from './deputy-handoff-types.ts';
 import { createDeputyManagerScreen } from './deputy-handoff-screen.ts';
+import { roleChangeTransition } from './role-change-transition.ts';
 
 /** 端末のタイムゾーンで、秒単位の日時入力値を作る。保存時は元のミリ秒を維持する。 */
 function localDate(value: number): string {
@@ -290,8 +291,10 @@ export function createStaffRoleScreen(
     const operationId = crypto.randomUUID(), originalStart = basis.serverNow, originalEnd = basis.snapshot.staffDeadline;
     const values = Object.fromEntries(TEMPORARY_PERMISSIONS.map(key => [key, true])) as Record<TemporaryPermission, boolean>;
     const reappointment = role.role === 'temporary';
-    const transition = role.role === 'deputy' ? '代理管理者 → 臨時運営担当者' : '一般受付 → 臨時運営担当者';
-    body.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`), el('p', '', reappointment ? '任期終了した臨時運営担当者を、権限を設定し直して再任命します。' : transition));
+    const previousRole = role.role === 'deputy' ? '代理管理者' : '一般受付担当者';
+    body.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`),
+      roleChangeTransition(previousRole, '臨時運営担当者'));
+    if (reappointment) body.append(el('p', '', '任期終了した臨時運営担当者を、権限を設定し直して再任命します。'));
     const start = el('input'), end = el('input');
     for (const input of [start, end]) { input.type = 'datetime-local'; input.step = '1'; }
     start.value = localDate(originalStart); end.value = localDate(originalEnd);
@@ -349,7 +352,8 @@ export function createStaffRoleScreen(
     function confirm() {
       if (locked || disposed || !refresh()) return;
       const pending = change(), summary = el('div');
-      summary.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`), el('p', '', reappointment ? '臨時運営担当者に再任命' : transition),
+      summary.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`),
+        roleChangeTransition(previousRole, '臨時運営担当者'),
         el('p', '', `有効期間：${new Date(pending.input.startsAt).toLocaleString('ja-JP')} ～ ${new Date(pending.input.endsAt).toLocaleString('ja-JP')}`));
       const permissions = el('ul', 'appointment-permission-summary'); permissions.setAttribute('aria-label', '任命する権限');
       for (const key of TEMPORARY_PERMISSIONS) {
@@ -384,6 +388,7 @@ export function createStaffRoleScreen(
     basis.serverNow = displayClock?.now() ?? basis.serverNow;
     const previousRole = role.role === 'deputy' ? '代理管理者' : '臨時運営担当者';
     summary.append(el('p', '', `対象：${role.displayName || role.humanUid.slice(-8)}`),
+      roleChangeTransition(previousRole, '一般受付担当者'),
       el('p', '', `${previousRole}を解除し、一般受付に戻します。`),
       el('p', '', `一般受付の利用期限：${new Date(basis.snapshot.staffDeadline).toLocaleString('ja-JP')}`),
       el('p', '', 'このスタッフの全ての端末に反映します。'));

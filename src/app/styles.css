@@ -1183,6 +1183,56 @@ select:not([multiple], [size]):enabled {
 .appointment-permission-summary > li:nth-child(even) { background: #f2f5f2; }
 .appointment-permission-summary > li.permission-summary-off { background: #fff1f0; }
 .appointment-permission-summary .permission-mark { font-size: 1.2em; text-align: center; }
+
+.role-change-transition {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 26px;
+  margin: 10px 0 16px;
+}
+
+.role-change-from,
+.role-change-to {
+  position: relative;
+  padding: 8px 12px;
+  border: 1px solid #d9e3de;
+  border-radius: 8px;
+  background: #f5f7f5;
+}
+
+.role-change-transition dt {
+  margin-block-end: 2px;
+  color: #485f56;
+  font-size: 0.75rem;
+}
+
+.role-change-transition dd {
+  margin: 0;
+  font-size: 0.93rem;
+  line-height: 1.5;
+}
+
+.role-change-arrow {
+  position: absolute;
+  inset-inline-start: calc(100% + 6px);
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  color: #506360;
+}
+
+.role-change-to {
+  color: #144c69;
+  background: #eaf5fb;
+  border-color: #87b7d0;
+}
+
+.role-change-to dt {
+  color: inherit;
+}
+
+.role-change-to dd {
+  font-weight: 700;
+}
 .temporary-permissions-screen .device-error:empty,
 .temporary-permissions-screen [role='status']:empty { display: none; }
 /* 追加端末リンクは長い値でも画面幅を押し広げず、操作グループの余白を維持する。 */

@@ -5,6 +5,7 @@ import type { RoleGrant } from '../domain/authorization/types.ts';
 import type { DeputyManagerPort, DeputyStaffPort, DeputyChange, DeputyStatus } from './deputy-handoff-types.ts';
 import { temporaryPermissionLabels } from './temporary-permission-labels.ts';
 import { TEMPORARY_PERMISSIONS } from '../domain/authorization/types.ts';
+import { roleChangeTransition } from './role-change-transition.ts';
 
 /** 案に含まれる日時を、この端末のタイムゾーンで表示する。 */
 const displayTime = (value: number) => new Date(value).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
@@ -16,10 +17,11 @@ function localDate(value: number) {
 }
 
 /** 案の確認に必要な公演・役割・期間を表示する。 */
-function summary(performance: string, proposal: DeputyChange) {
+function summary(performance: string, proposal: DeputyChange, includeRole = true) {
   const details = el('dl', 'deputy-details');
   for (const [label, value] of [
-    ['公演', performance], ['変更後の役割', proposal.temporaryPermissions ? '臨時運営担当者' : '代理管理者'],
+    ['公演', performance],
+    ...(includeRole ? [['変更後の役割', proposal.temporaryPermissions ? '臨時運営担当者' : '代理管理者']] : []),
     ['有効開始', displayTime(proposal.startsAt)], ['有効終了', displayTime(proposal.endsAt)],
   ]) details.append(el('dt', '', label), el('dd', '', value));
   return details;
@@ -161,7 +163,8 @@ export function createDeputyManagerScreen(
     const body = el('div', 'permission-edit-body');
     const errors = formError('操作を確認してください');
     body.append(el('p', '', target.displayName || target.humanUid.slice(-8)),
-      el('p', '', `現在の役割：${target.role === 'temporary' ? '臨時運営担当者' : '一般受付担当者'}`), summary(performanceName, proposal),
+      roleChangeTransition(target.role === 'temporary' ? '臨時運営担当者' : '一般受付担当者', '代理管理者'),
+      summary(performanceName, proposal, false),
       el('p', '', '代理管理者は公演準備や当日の管理操作を代行できます。本人の受理と端末の追加準備が完了すると、任命が確定します。'),
       errors.element);
     const send = button('任命を送る', () => { void publish(proposal, send, errors); });
