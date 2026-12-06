@@ -58,6 +58,11 @@ async function verifyDeputyInvitation(page, browser, existingAccount, activate =
   const fixture = await setup(page, browser);
   const incomingContext = await browser.newContext();
   try {
+    // 座席編集にも進むケースでは、製品SDKで公演作成時の保存基盤を初期化する。
+    if (activate) await page.evaluate(async () => {
+      await window.managementPort.initializePerformanceControl();
+      await window.managementPort.initializePerformanceBusiness(1);
+    });
     const incoming = await incomingContext.newPage();
     const preparationReads = [];
     incoming.on('websocket', socket => {
@@ -132,6 +137,7 @@ async function verifyDeputyInvitation(page, browser, existingAccount, activate =
     await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
 
     if (activate) {
+      await expect(readDeputySeatEditingBasis(incoming, fixture.scope)).rejects.toThrow();
       await incoming.getByRole('button', { name: '承認状況を確認', exact: true }).click();
       const start = incoming.getByRole('button', { name: '代理管理者として利用を開始', exact: true });
       await expect(start).toBeVisible();
@@ -145,6 +151,8 @@ async function verifyDeputyInvitation(page, browser, existingAccount, activate =
       expect(saved.sessions[request.deviceUid]).toMatchObject({ active: true, roleRevision: 2 });
       expect(saved.invitedDeputyActivationResults[inviteId]).toMatchObject({ preparationId: inviteId, appointmentId: inviteId,
         deviceUid: request.deviceUid, humanUid: uid, roleRevision: 2 });
+      await expect(readDeputySeatEditingBasis(incoming, fixture.scope)).resolves.toMatchObject({ ...fixture.scope,
+        baseLayoutRevision: 0, expectedSharedRevision: 0, calendarRevision: 1 });
       preparationReads.length = 0;
       await mountInvitation(incoming, publicPage + '#/staff-participation/' + fixture.scope.performanceId, fixture.settings);
       await incoming.getByRole('button', { name: 'この端末の承認を申請', exact: true }).click();
@@ -192,6 +200,19 @@ async function verifyDeputyInvitation(page, browser, existingAccount, activate =
     await incomingContext.close();
     await fixture.other.close();
   }
+}
+
+/** 本人端末から座席編集の共有基準版を製品SDKで取得する。 */
+async function readDeputySeatEditingBasis(page, scope) {
+  return page.evaluate(async scope => {
+    const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
+    const port = await createAuthorizationPort(window.invitationPrincipals, scope, { emulatorDatabasePort: 9100 });
+    try {
+      return await port.sharedSeats.basis();
+    } finally {
+      port.dispose();
+    }
+  }, scope);
 }
 
 /** 使用中の匿名端末と本人を既存の証跡で結び、未公開公演の準備を行う。 */
