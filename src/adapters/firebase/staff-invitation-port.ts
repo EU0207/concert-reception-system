@@ -109,6 +109,20 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
   const rows = `${performance}/staffInvitations`;
   const headPath = `${performance}/staffInvitationHead`;
   let cached: { actor: string; head: InvitationHead; rows: Map<string, StaffInvitationRow>; through: string | undefined } | undefined;
+  let performanceNameRead: Promise<string> | undefined;
+
+  /** 公演作成時に固定した名前を、認可確認後の発行で共有する。 */
+  function readPerformanceName(): Promise<string> {
+    performanceNameRead ??= get(ref(context.database, `${environment}/${performance}/summary/name`)).then(snapshot => {
+      const name: unknown = snapshot.val();
+      requireValue(typeof name === 'string' && name.length > 0, 'INVITATION_PERFORMANCE_REQUIRED');
+      return name;
+    }).catch(cause => {
+      performanceNameRead = undefined;
+      throw cause;
+    });
+    return performanceNameRead;
+  }
 
   /** 招待内容や識別子を記録せず、一覧のSDK読取りと本文サイズだけを計測へ渡す。 */
   function measure(kind: 'head' | 'page' | 'delta', value: unknown, records: number) {
@@ -236,10 +250,7 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     const keyPath = `${performance}/staffInvitationKeys/${link.inviteId}`;
     const recipient = recipientPath(performance, email);
     const oldDigest = previous ? await activeDigest(keyPath) : undefined;
-    const performanceName: unknown = appointment
-      ? (await get(ref(context.database, `${environment}/${performance}/summary/name`))).val()
-      : undefined;
-    requireValue(!appointment || (typeof performanceName === 'string' && performanceName.length > 0), 'INVITATION_PERFORMANCE_REQUIRED');
+    const performanceName = appointment ? previous?.performanceName ?? await readPerformanceName() : undefined;
     const storedLink = appointment ? {
       ...link, startsAt: serverTimestamp(), issuedAt: serverTimestamp(), performanceName,
       appointmentStartsAt: input.appointmentStartsAt, appointmentEndsAt: input.appointmentEndsAt,

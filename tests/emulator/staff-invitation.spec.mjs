@@ -143,6 +143,15 @@ test('DA352-T02〜T03 初回登録で受理し、端末申請を再開して準�
 });
 
 test('DA352-T02 再発行で旧リンクを無効にし、宛先不一致と任命の二重保存を防ぐ', async ({ page, browser }) => {
+  let nameReads = 0;
+  page.on('websocket', socket => {
+    if (new URL(socket.url()).port !== '9100') return;
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.startsWith('{')) return;
+      const { d: request } = JSON.parse(payload);
+      if (request?.a === 'g' && request.b?.p?.endsWith('/summary/name')) nameReads++;
+    });
+  });
   const fixture = await setup(page, browser);
   const incomingContext = await browser.newContext();
   try {
@@ -162,8 +171,10 @@ test('DA352-T02 再発行で旧リンクを無効にし、宛先不一致と任�
       const previous = await port.issue(input);
       const row = (await port.directory(30)).rows.find(item => item.inviteId === previous.inviteId);
       const current = await port.issue(input, row);
+      await port.issue({ ...input, email: `another-${crypto.randomUUID()}@example.invalid` });
       return { previous, current };
     }, recipient.email);
+    expect(nameReads).toBe(1);
     expect(current).toMatchObject({ inviteId: previous.inviteId, revision: 2 });
     await expect(openInvitation(fixture.target, fixture.scope, current.token)).rejects.toThrow(/permission/i);
     await principals(incoming, fixture.settings, recipient, false);
