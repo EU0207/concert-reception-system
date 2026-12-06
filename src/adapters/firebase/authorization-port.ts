@@ -50,6 +50,19 @@ interface UnpublishedDeputyAppointment {
   invitationId: string;
   invitationRevision: number;
   roleRevision: number;
+  startsAt: number;
+  endsAt: number;
+}
+
+interface DeputyActivationResult extends Scope {
+  preparationId: string;
+  appointmentId: string;
+  invitationRevision: number;
+  humanUid: string;
+  deviceUid: string;
+  storageEpoch: string;
+  roleRevision: number;
+  calendarRevision: number;
 }
 
 interface ConnectionOptions {
@@ -223,6 +236,7 @@ export async function createAuthorizationPort(
     initializePerformanceBusiness(expectedControlRevision: number): Promise<void>;
     readReceptionPreparationBasis(): Promise<ReceptionPreparationBasis>;
     prepareUnpublishedDeputyDevice(preparationId: string): Promise<RolePreparationManifest>;
+    activateUnpublishedInvitedDeputy(preparationId: string): Promise<DeputyActivationResult>;
     confirmReceptionPreparation(basis: ReceptionPreparationBasis): Promise<void>;
     stopReception(expectedControlRevision: number, operationId: string): Promise<void>;
     readReceptionStopResult(operationId: string): Promise<ReceptionStopResult | null>;
@@ -622,12 +636,13 @@ export async function createAuthorizationPort(
   async function readUnpublishedDeputyAppointment(humanUid: string): Promise<UnpublishedDeputyAppointment> {
     const appointment = await read(deviceDatabase, `invitedDeputyAppointments/${humanUid}`) as UnpublishedDeputyAppointment | null;
     requireValue(appointment && isId(appointment.invitationId) && positive(appointment.invitationRevision)
-      && positive(appointment.roleRevision), 'INVITED_DEPUTY_APPOINTMENT_REQUIRED');
+      && positive(appointment.roleRevision) && nonnegative(appointment.startsAt)
+      && positive(appointment.endsAt) && appointment.startsAt < appointment.endsAt, 'INVITED_DEPUTY_APPOINTMENT_REQUIRED');
     return appointment;
   }
 
   /** 承認済み端末へ未公開公演の概要と暦を暗号化保存する。 */
-  async function prepareUnpublishedDeputyDevice(preparationId: string): Promise<RolePreparationManifest> {
+  async function loadUnpublishedDeputyPreparation(preparationId: string) {
     requireValue(isId(preparationId), 'INVALID_OPERATION_ID');
     const human = await verified();
     requireValue(human.provider === 'password', 'PASSWORD_IDENTITY_REQUIRED');
@@ -668,7 +683,8 @@ export async function createAuthorizationPort(
           throw new Error('ROLE_PREPARATION_LOCAL_DATA_MISSING');
         }
 
-        return await prepareRoleDeviceData(binding, saved, missingLocalData, assertCurrent);
+        const manifest = await prepareRoleDeviceData(binding, saved, missingLocalData, assertCurrent);
+        return { manifest, appointment };
       }
 
       const [appointment, performanceName, calendar] = await Promise.all([
@@ -685,17 +701,81 @@ export async function createAuthorizationPort(
       try {
         const sha256 = await rolePreparationHash(bytes);
         // 未公開データの版は0とし、公開済みの受付用データとは混同しない。
-        return await prepareRoleDeviceData(binding, {
+        const manifest = await prepareRoleDeviceData(binding, {
           ...binding, preparationId, appointmentId: appointment.invitationId,
           invitationRevision: appointment.invitationRevision, roleRevision: appointment.roleRevision,
           dataVersion: { commitRevision: 0, layoutRevision: 0, viewRevision: 0, calendarRevision: calendar.calendarRevision },
           recordCount: 2, byteLength: bytes.byteLength, sha256,
         }, async () => payload, assertCurrent);
+        return { manifest, appointment };
       } finally {
         bytes.fill(0);
       }
     } finally {
       listeners.delete(invalidatePreparation);
+    }
+  }
+
+  /** 追加準備だけを行い、この時点では役割を切り替えない。 */
+  async function prepareUnpublishedDeputyDevice(preparationId: string): Promise<RolePreparationManifest> {
+    return (await loadUnpublishedDeputyPreparation(preparationId)).manifest;
+  }
+
+  /** 端末保存後、任命・端末・本人証跡と結果を一体確定し、応答喪失は同じIDで回復する。 */
+  async function activateUnpublishedInvitedDeputy(preparationId: string): Promise<DeputyActivationResult> {
+    requireValue(isId(preparationId), 'INVALID_OPERATION_ID');
+    const humanUid = principals.humanAuth.currentUser?.uid;
+    requireValue(humanUid, 'PASSWORD_IDENTITY_REQUIRED');
+    const path = `invitedDeputyActivationResults/${preparationId}`;
+
+    /** オンラインで同じ本人・端末に対応する確定結果だけを受け取る。 */
+    async function recover(cause: unknown): Promise<DeputyActivationResult> {
+      await serverNow().catch(() => { throw cause; });
+      const result = await read(deviceDatabase, path).catch(() => null) as (DeputyActivationResult & { committedAt: number }) | null;
+      if (!result || result.preparationId !== preparationId || result.deviceUid !== deviceUid || result.humanUid !== humanUid
+        || principals.humanAuth.currentUser?.uid !== humanUid || principals.deviceAuth.currentUser?.uid !== deviceUid) throw cause;
+      checkScope(result, scope);
+      const { committedAt: _, ...activation } = result;
+      return activation;
+    }
+
+    const ownRoleState = metadataWatches[0]!;
+    await ownRoleState.ready;
+    const currentRole = ownRoleState.value as RoleGrant | null;
+    if (currentRole?.role === 'deputy' && currentRole.lastOperationId === preparationId) {
+      return recover(new Error('DEPUTY_ACTIVATION_RESULT_UNAVAILABLE'));
+    }
+
+    try {
+      const { manifest, appointment } = await loadUnpublishedDeputyPreparation(preparationId);
+      await Promise.all(metadataWatches.map(watchState => watchState.ready));
+      for (const state of metadataWatches) if (state.error) throw state.error;
+      const [role, device, session] = metadataWatches.map(state => state.value) as [RoleGrant, DeviceGrant, PersonSession];
+      const now = await serverNow();
+      requireValue(appointment.startsAt <= now, 'DEPUTY_APPOINTMENT_NOT_STARTED');
+      requireValue(role?.revision === manifest.roleRevision && role.humanUid === humanUid
+        && session?.roleRevision === role.revision && session.humanUid === humanUid
+        && device?.storageEpoch === manifest.storageEpoch && positive(device.revision)
+        && !disposed && principals.humanAuth.currentUser?.uid === humanUid
+        && principals.deviceAuth.currentUser?.uid === deviceUid, 'AUTHORIZATION_RECHECK_REQUIRED');
+      const roleRevision = role.revision + 1;
+      const result: DeputyActivationResult = { ...scope, preparationId, appointmentId: manifest.appointmentId,
+        invitationRevision: manifest.invitationRevision, humanUid, deviceUid, storageEpoch: device.storageEpoch,
+        roleRevision, calendarRevision: manifest.dataVersion.calendarRevision };
+
+      await update(ref(deviceDatabase, root), {
+        [`roles/${humanUid}`]: { ...role, role: 'deputy', revision: roleRevision, lastOperationId: preparationId,
+          startsAt: appointment.startsAt, endsAt: appointment.endsAt },
+        [`devices/${deviceUid}`]: { ...device, revision: device.revision + 1, lastOperationId: preparationId,
+          preparedRole: 'deputy', preparedRoleRevision: roleRevision },
+        [`sessions/${deviceUid}`]: { ...session, revision: session.revision + 1, roleRevision,
+          expiresAt: Math.min(session.expiresAt, appointment.endsAt) },
+        [`invitedDeputyAppointments/${humanUid}`]: null,
+        [path]: { ...result, committedAt: serverTimestamp() },
+      });
+      return result;
+    } catch (cause) {
+      return recover(cause);
     }
   }
 
@@ -856,6 +936,7 @@ export async function createAuthorizationPort(
     initializePerformanceBusiness,
     readReceptionPreparationBasis,
     prepareUnpublishedDeputyDevice,
+    activateUnpublishedInvitedDeputy,
     confirmReceptionPreparation,
     stopReception,
     readReceptionStopResult,

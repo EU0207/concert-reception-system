@@ -54,7 +54,7 @@ async function mountInvitation(page, url, settings, interruptDeviceRequest = fal
 }
 
 /** 初回登録・既存ログインの両方で、受理後の復帰と準備前の取消しを確認する。 */
-async function verifyDeputyInvitation(page, browser, existingAccount) {
+async function verifyDeputyInvitation(page, browser, existingAccount, activate = false) {
   const fixture = await setup(page, browser);
   const incomingContext = await browser.newContext();
   try {
@@ -68,6 +68,7 @@ async function verifyDeputyInvitation(page, browser, existingAccount) {
         if (request?.a !== 'g') return;
         const path = request.b?.p;
         if (typeof path === 'string' && /\/invitedDeputyAppointments\/[^/]+$/.test(path)) preparationReads.push('appointment');
+        if (typeof path === 'string' && /\/invitedDeputyActivationResults\/[^/]+$/.test(path)) preparationReads.push('activation-result');
         for (const field of ['summary/name', 'control/calendar', 'control/calendar/calendarRevision']) {
           if (path?.endsWith('/' + field)) preparationReads.push(field);
         }
@@ -80,14 +81,14 @@ async function verifyDeputyInvitation(page, browser, existingAccount) {
       body: JSON.stringify('架空の公演') });
     expect(summary.status).toBe(200);
 
-    const { token, inviteId } = await page.evaluate(email => {
+    const { token, inviteId } = await page.evaluate(({ email, activate }) => {
       const now = Date.now();
       return window.managementPort.staffInvitations.issue({
         email, role: 'receptionist', purpose: 'deputyAppointment',
         startsAt: now - 1000, expiresAt: now + 120_000, endsAt: now + 300_000,
-        appointmentStartsAt: now + 10_000, appointmentEndsAt: now + 240_000,
+        appointmentStartsAt: activate ? now - 1000 : now + 10_000, appointmentEndsAt: now + 240_000,
       });
-    }, recipient.email);
+    }, { email: recipient.email, activate });
     const publicPage = 'http://127.0.0.1:4181/tests/emulator/device-management-fixture.html';
     await mountInvitation(incoming, staffInvitationUrl(publicPage, token), fixture.settings, true);
     await incoming.getByRole('button', { name: existingAccount ? 'アカウントをお持ちの方' : '初めて利用する方' }).click();
@@ -136,6 +137,22 @@ async function verifyDeputyInvitation(page, browser, existingAccount) {
     const retried = await prepareInvitedDevice(incoming, fixture.scope, preparationId);
     expect(retried).toEqual(prepared);
     expect(preparationReads.sort()).toEqual(['appointment', 'appointment', 'control/calendar', 'control/calendar/calendarRevision', 'summary/name']);
+    if (activate) {
+      const result = await prepareInvitedDevice(incoming, fixture.scope, preparationId, false, true);
+      expect(result).toMatchObject({ preparationId, appointmentId: inviteId, deviceUid: request.deviceUid, humanUid: uid, roleRevision: 2 });
+      const saved = await readPerformance(fixture);
+      expect(saved.invitedDeputyAppointments?.[uid]).toBeUndefined();
+      expect(saved.roles[uid]).toMatchObject({ role: 'deputy', revision: 2 });
+      expect(saved.devices[request.deviceUid]).toMatchObject({ approved: true, preparedRole: 'deputy', preparedRoleRevision: 2 });
+      expect(saved.sessions[request.deviceUid]).toMatchObject({ active: true, roleRevision: 2 });
+      expect(saved.invitedDeputyActivationResults[preparationId]).toMatchObject(result);
+      preparationReads.length = 0;
+      await expect(prepareInvitedDevice(incoming, fixture.scope, preparationId, false, true)).resolves.toEqual(result);
+      expect(preparationReads).toEqual(['activation-result']);
+      const verified = await readPerformance(fixture);
+      expect(verified.invitedDeputyActivationResults[preparationId]).toEqual(saved.invitedDeputyActivationResults[preparationId]);
+      return;
+    }
     if (!existingAccount) {
       const layoutUrl = new URL(fixture.root);
       layoutUrl.pathname = layoutUrl.pathname.replace(/\.json$/, '/head/revision.json');
@@ -161,6 +178,7 @@ async function verifyDeputyInvitation(page, browser, existingAccount) {
     expect(cancelled.roles[uid]).toEqual(approved.roles[uid]);
     expect(cancelled.devices[request.deviceUid]).toEqual(approved.devices[request.deviceUid]);
     await expect(prepareInvitedDevice(incoming, fixture.scope, preparationId)).rejects.toThrow(/permission/i);
+    await expect(prepareInvitedDevice(incoming, fixture.scope, preparationId, false, true)).rejects.toThrow(/permission/i);
   } finally {
     await incomingContext.close();
     await fixture.other.close();
@@ -168,17 +186,18 @@ async function verifyDeputyInvitation(page, browser, existingAccount) {
 }
 
 /** 使用中の匿名端末と本人を既存の証跡で結び、未公開公演の準備を行う。 */
-async function prepareInvitedDevice(page, scope, preparationId, issueSession = false) {
-  return page.evaluate(async ({ scope, preparationId, issueSession }) => {
+async function prepareInvitedDevice(page, scope, preparationId, issueSession = false, activate = false) {
+  return page.evaluate(async ({ scope, preparationId, issueSession, activate }) => {
     const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
     const port = await createAuthorizationPort(window.invitationPrincipals, scope, { emulatorDatabasePort: 9100 });
     try {
       if (issueSession) await port.issueSession(Date.now() + 60_000);
+      if (activate) return await port.activateUnpublishedInvitedDeputy(preparationId);
       return await port.prepareUnpublishedDeputyDevice(preparationId);
     } finally {
       port.dispose();
     }
-  }, { scope, preparationId, issueSession });
+  }, { scope, preparationId, issueSession, activate });
 }
 
 test('DA352-T01〜T04 既存アカウントで受理し、端末保存を再利用して利用確定前に取り消す', async ({ page, browser }) => {
@@ -187,6 +206,10 @@ test('DA352-T01〜T04 既存アカウントで受理し、端末保存を再利�
 
 test('DA352-T02〜T04 初回登録で受理し、公開済みの版を未公開扱いしない', async ({ page, browser }) => {
   await verifyDeputyInvitation(page, browser, false);
+});
+
+test('DA352-T04 未公開公演の利用を本人端末で確定し、同じ準備IDで結果を回収する', async ({ page, browser }) => {
+  await verifyDeputyInvitation(page, browser, true, true);
 });
 
 test('DA352-T02 再発行で旧リンクを無効にし、宛先不一致と任命の二重保存を防ぐ', async ({ page, browser }) => {

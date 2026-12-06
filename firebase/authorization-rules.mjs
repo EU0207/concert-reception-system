@@ -14,6 +14,7 @@ import { venueImageRules } from './venue-image-rules.mjs';
 import { sharedSeatRules } from './shared-seat-rules.mjs';
 import { invitationEnvironmentRules, invitationPerformanceRules } from './staff-invitation-rules.mjs';
 import { environmentManagementBound, environmentManagementRules, environmentPerformanceCreationRules, initialManagementDeviceRules } from './environment-management-rules.mjs';
+import { invitedDeputyActivationRules } from './invited-deputy-activation-rules.mjs';
 
 /** 指定した子キーの値を参照するRules式を作る。 */
 const field = (node, key) => `${node}.child('${key}').val()`;
@@ -197,9 +198,13 @@ export function authorizationRules() {
     manager,
   });
   const invitations = invitationPerformanceRules({ manager, integer });
+  const activation = invitedDeputyActivationRules({ root, manager, integer, strictRecord,
+    eligible: unpublishedDeputyPreparation(), ownDevice, ownSession, ownRole });
   const appointmentRead = invitations.appointments.$humanUid;
   appointmentRead['.read'] = `(${appointmentRead['.read']}) || (${unpublishedDeputyPreparation()}
     && ${field(ownDevice, 'humanUid')} === $humanUid)`;
+  appointmentRead['.write'] = `(${appointmentRead['.write']}) || (!newData.exists()
+    && ${field(ownDevice, 'humanUid')} === $humanUid && ${activation.commit('newData.parent().parent()')})`;
 
   const roleRecord = managementRules.roles.$humanUid;
   // 役割変更で表示名を改変させず、招待で登録した名前をそのまま引き継ぐ。
@@ -210,6 +215,8 @@ export function authorizationRules() {
     && newData.child('environmentRoleRevision').val() === data.child('environmentRoleRevision').val()`;
   roleRecord.displayName = { '.validate': "newData.isString() && newData.val().length <= 80" };
   roleRecord.candidateInviteId = { '.validate': 'newData.isString()' };
+  roleRecord['.write'] = `(${roleRecord['.write']}) || (${field(ownDevice, 'humanUid')} === $humanUid
+    && ${activation.commit('newData.parent().parent()')})`;
   const profiles = managementRules.temporaryPermissionProfiles.$humanUid.$roleVersion;
   profiles['.write'] = `(${profiles['.write']}) || (${invitations.profileWrite})`;
 
@@ -240,7 +247,8 @@ export function authorizationRules() {
   });
 
   deviceRules.devices.$deviceUid['.write'] =
-    `(${deviceRules.devices.$deviceUid['.write']}) || (${approveDeviceWrite})`;
+    `(${deviceRules.devices.$deviceUid['.write']}) || (${approveDeviceWrite})
+    || (auth.uid === $deviceUid && ${activation.commit('newData.parent().parent()')})`;
 
   const initialization = performanceInitializationRules({ root, preparedAuthorization, integer });
   const preparation = receptionPreparationRules({ root, manager, integer, strictRecord });
@@ -267,6 +275,7 @@ export function authorizationRules() {
     staffInvitationRecipients: invitations.recipients,
     staffInvitationHead: invitations.head,
     invitedDeputyAppointments: invitations.appointments,
+    invitedDeputyActivationResults: activation.results,
     performanceVenue: performanceVenueRules({ root, manager, preparedAuthorization, integer }),
     images: venueImages.images,
     ...sharedSeats.seatRules,
@@ -281,7 +290,8 @@ export function authorizationRules() {
     },
     receptionStopAudits,
     sessions: {
-      $deviceUid: strictRecord(fields, ownMetadata, `(${issue}) || (${revoke})`),
+      $deviceUid: strictRecord(fields, ownMetadata, `(${issue}) || (${revoke})
+        || (auth.uid === $deviceUid && ${activation.commit('newData.parent().parent()')})`),
     },
     control: {
       '.read': currentAuthorization(),
