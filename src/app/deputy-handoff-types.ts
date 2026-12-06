@@ -6,7 +6,7 @@ import type { TemporaryPermission } from '../domain/authorization/types.ts';
 export type DeputyChange = Pick<RoleChangeRequest, 'operationId' | 'expectedRevision' | 'startsAt' | 'endsAt'> & {
   temporaryPermissions?: Record<TemporaryPermission, boolean>;
 };
-export type DeputyStatus = { request: DeputyChange; confirmed: boolean };
+export type DeputyStatus = { request: DeputyChange; confirmed: boolean; acceptedInvitation?: true };
 export type DeputyOutcome = 'committed' | 'cancelled';
 
 export interface DeputyManagerPort {

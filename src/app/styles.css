@@ -880,6 +880,14 @@ p {
   margin-top: 24px;
 }
 
+.invitation-review-back {
+  margin-inline-end: auto;
+}
+
+.invitation-review-back[hidden] {
+  display: none;
+}
+
 .dialog p {
   font-size: 0.9rem;
 }
@@ -1047,6 +1055,7 @@ p {
   gap: 16px;
   margin-top: 24px;
 }
+.authentication-form[hidden] { display: none; }
 .authentication-form .seat-field,
 .staff-invitation-link { display: grid; gap: 8px; font-weight: 700; font-size: .9rem; }
 .authentication-form :is(input, select),
