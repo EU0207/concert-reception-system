@@ -131,28 +131,37 @@ async function verifyDeputyInvitation(page, browser, existingAccount, activate =
     expect(approved.roles[uid].role).toBe('receptionist');
     await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
 
+    if (activate) {
+      await incoming.getByRole('button', { name: '承認状況を確認', exact: true }).click();
+      const start = incoming.getByRole('button', { name: '代理管理者として利用を開始', exact: true });
+      await expect(start).toBeVisible();
+      expect(preparationReads).toEqual([]);
+      await start.click();
+      await expect(incoming.getByText('この端末で代理管理者として利用できます。', { exact: true })).toBeVisible();
+      const saved = await readPerformance(fixture);
+      expect(saved.invitedDeputyAppointments?.[uid]).toBeUndefined();
+      expect(saved.roles[uid]).toMatchObject({ role: 'deputy', revision: 2 });
+      expect(saved.devices[request.deviceUid]).toMatchObject({ approved: true, preparedRole: 'deputy', preparedRoleRevision: 2 });
+      expect(saved.sessions[request.deviceUid]).toMatchObject({ active: true, roleRevision: 2 });
+      expect(saved.invitedDeputyActivationResults[inviteId]).toMatchObject({ preparationId: inviteId, appointmentId: inviteId,
+        deviceUid: request.deviceUid, humanUid: uid, roleRevision: 2 });
+      preparationReads.length = 0;
+      await mountInvitation(incoming, publicPage + '#/staff-participation/' + fixture.scope.performanceId, fixture.settings);
+      await incoming.getByRole('button', { name: 'この端末の承認を申請', exact: true }).click();
+      await start.click();
+      await expect(incoming.getByText('この端末で代理管理者として利用できます。', { exact: true })).toBeVisible();
+      expect(preparationReads).toEqual(['activation-result']);
+      const verified = await readPerformance(fixture);
+      expect(verified.invitedDeputyActivationResults[inviteId]).toEqual(saved.invitedDeputyActivationResults[inviteId]);
+      return;
+    }
+
     const prepared = await prepareInvitedDevice(incoming, fixture.scope, preparationId, true);
     expect(prepared).toMatchObject({ preparationId, appointmentId: inviteId, humanUid: uid, deviceUid: request.deviceUid,
       dataVersion: { layoutRevision: 0, commitRevision: 0, viewRevision: 0, calendarRevision: 1 }, recordCount: 2 });
     const retried = await prepareInvitedDevice(incoming, fixture.scope, preparationId);
     expect(retried).toEqual(prepared);
     expect(preparationReads.sort()).toEqual(['appointment', 'appointment', 'control/calendar', 'control/calendar/calendarRevision', 'summary/name']);
-    if (activate) {
-      const result = await prepareInvitedDevice(incoming, fixture.scope, preparationId, false, true);
-      expect(result).toMatchObject({ preparationId, appointmentId: inviteId, deviceUid: request.deviceUid, humanUid: uid, roleRevision: 2 });
-      const saved = await readPerformance(fixture);
-      expect(saved.invitedDeputyAppointments?.[uid]).toBeUndefined();
-      expect(saved.roles[uid]).toMatchObject({ role: 'deputy', revision: 2 });
-      expect(saved.devices[request.deviceUid]).toMatchObject({ approved: true, preparedRole: 'deputy', preparedRoleRevision: 2 });
-      expect(saved.sessions[request.deviceUid]).toMatchObject({ active: true, roleRevision: 2 });
-      expect(saved.invitedDeputyActivationResults[preparationId]).toMatchObject(result);
-      preparationReads.length = 0;
-      await expect(prepareInvitedDevice(incoming, fixture.scope, preparationId, false, true)).resolves.toEqual(result);
-      expect(preparationReads).toEqual(['activation-result']);
-      const verified = await readPerformance(fixture);
-      expect(verified.invitedDeputyActivationResults[preparationId]).toEqual(saved.invitedDeputyActivationResults[preparationId]);
-      return;
-    }
     if (!existingAccount) {
       const layoutUrl = new URL(fixture.root);
       layoutUrl.pathname = layoutUrl.pathname.replace(/\.json$/, '/head/revision.json');

@@ -45,6 +45,7 @@ export interface StaffInvitationReceipt {
   inviteId: string;
   humanUid: string;
   roleRevision: number;
+  deputyAppointment?: { preparationId?: string };
 }
 
 interface InvitedDeputyAppointment {
@@ -376,10 +377,15 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
     requireValue(isId(performanceId) && (inviteId === undefined || isId(inviteId)), 'INVALID_INVITATION_LINK');
     const human = await confirmedHuman();
     const role = (await get(ref(context.database, `${environment}/performances/${performanceId}/roles/${human.uid}`))).val() as RoleGrant | null;
-    if (!role?.active || role.humanUid !== human.uid || !isId(role.lastOperationId)
-      || (inviteId !== undefined && role.lastOperationId !== inviteId)
-      || (role.role !== 'receptionist' && role.role !== 'temporary')) return null;
-    return { performanceId, inviteId: role.lastOperationId, humanUid: human.uid, roleRevision: role.revision };
+    if (!role?.active || role.humanUid !== human.uid || !isId(role.lastOperationId)) return null;
+    const appointed = role.role === 'deputy' && isId(role.invitedDeputyInviteId);
+    const recordedInviteId = appointed ? role.invitedDeputyInviteId! : role.lastOperationId;
+    if ((inviteId !== undefined && recordedInviteId !== inviteId)
+      || (!appointed && role.role !== 'receptionist' && role.role !== 'temporary')) return null;
+    const deputyAppointment = appointed ? { preparationId: role.lastOperationId }
+      : role.invitedDeputyInviteId === recordedInviteId ? {} : undefined;
+    return { performanceId, inviteId: recordedInviteId, humanUid: human.uid, roleRevision: role.revision,
+      ...(deputyAppointment && { deputyAppointment }) };
   }
 
   /** 招待の消費、初回プロフィール、公演役割を同時に確定する。 */
@@ -399,6 +405,7 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
       humanUid: human.uid, role: link.role, active: true, revision: 1,
       startsAt: link.startsAt, endsAt: link.endsAt, lastOperationId: link.inviteId,
       ...(link.purpose === 'deputyCandidate' && { candidateInviteId: link.inviteId }),
+      ...(link.purpose === 'deputyAppointment' && { invitedDeputyInviteId: link.inviteId }),
     };
     const writes: Record<string, unknown> = {
       [`${performance}/staffInvitations/${link.inviteId}`]: null,
@@ -433,7 +440,8 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
 
     try {
       await update(ref(context.database, environment), writes);
-      return { performanceId: link.performanceId, inviteId: link.inviteId, humanUid: human.uid, roleRevision: role.revision };
+      return { performanceId: link.performanceId, inviteId: link.inviteId, humanUid: human.uid, roleRevision: role.revision,
+        ...(link.purpose === 'deputyAppointment' && { deputyAppointment: {} }) };
     } catch (error) {
       // 同時受諾や応答喪失は現行の本人権限だけを確認する。
       const result = await participation(link.performanceId, link.inviteId).catch(() => { throw error; });

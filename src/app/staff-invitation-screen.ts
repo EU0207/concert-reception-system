@@ -6,6 +6,7 @@ import { actionGroup, button, el, formError } from './dom.ts';
 import { invitationFeedback } from './staff-invitation-feedback.ts';
 import type { HumanIdentity } from '../domain/authorization/types.ts';
 import type { StaffInvitationLink, StaffInvitationReceipt } from '../adapters/firebase/staff-invitation-port.ts';
+import { SeatDomainError } from '../domain/seats/validation.ts';
 
 export type StaffInvitationState =
   | { kind: 'available'; link: StaffInvitationLink; hasProfile: boolean }
@@ -19,6 +20,7 @@ export interface StaffInvitationUiPort {
   accept(token: string, link: StaffInvitationLink, displayName?: string): Promise<StaffInvitationReceipt>;
   resume(performanceId: string): Promise<StaffInvitationReceipt>;
   requestDevice(performanceId: string): Promise<'pending' | 'approved'>;
+  startDeputy?(receipt: StaffInvitationReceipt): Promise<void>;
 }
 
 /** 未確認の本人へ公演情報を出さず、受諾後にこの端末の申請だけを案内する。 */
@@ -32,6 +34,7 @@ export function createStaffInvitationScreen(
   let identity: HumanIdentity | null = null;
   let invitation: StaffInvitationState | undefined;
   let device: 'pending' | 'approved' | undefined;
+  let deputyReady = false;
   let busy = false, disposed = false, version = 0, error = '', displayName = '';
 
   /** 本人が変わったときは以前の招待表示と応答を破棄する。 */
@@ -42,6 +45,7 @@ export function createStaffInvitationScreen(
     displayName = next?.displayName ?? '';
     version++;
     invitation = device = undefined;
+    deputyReady = false;
     busy = false;
     error = '';
     render();
@@ -49,7 +53,7 @@ export function createStaffInvitationScreen(
   }
 
   /** 重複操作を防ぎ、同じ本人・同じ画面で受け取った結果だけを採用する。 */
-  async function act<T>(work: () => Promise<T>, apply: (result: T) => void, failure: string, checkRecipient = false) {
+  async function act<T>(work: () => Promise<T>, apply: (result: T) => void, failure: string | ((cause: unknown) => string), checkRecipient = false) {
     if (busy || disposed || identity?.provider !== 'password') return;
     const current = ++version;
     busy = true;
@@ -60,7 +64,10 @@ export function createStaffInvitationScreen(
       const result = await work();
       if (!disposed && current === version) apply(result);
     } catch (cause) {
-      if (!disposed && current === version) error = checkRecipient ? invitationFeedback(cause, true) ?? failure : failure;
+      if (!disposed && current === version) {
+        const fallback = typeof failure === 'function' ? failure(cause) : failure;
+        error = checkRecipient ? invitationFeedback(cause, true) ?? fallback : fallback;
+      }
     } finally {
       if (!disposed && current === version) { busy = false; render(); }
     }
@@ -95,6 +102,22 @@ export function createStaffInvitationScreen(
   function requestDevice(performanceId: string) {
     return act(() => port.requestDevice(performanceId), (result) => { device = result; },
       '端末の承認申請を確認できません。接続状態を確認して、もう一度お試しください。');
+  }
+
+  /** 承認後に本人が選んだときだけ、追加準備と利用確定を進める。 */
+  function startDeputy(receipt: StaffInvitationReceipt) {
+    const start = port.startDeputy;
+    if (!start) return;
+    return act(() => start(receipt), () => { deputyReady = true; }, deputyStartError);
+  }
+
+  /** 再ログイン・任期開始・データ更新のいずれが必要かを案内する。 */
+  function deputyStartError(cause: unknown) {
+    const code = cause instanceof SeatDomainError ? cause.code : '';
+    if (code === 'RECENT_AUTH_REQUIRED') return '本人確認の有効時間が過ぎました。ログインし直してから、もう一度お試しください。';
+    if (code === 'DEPUTY_APPOINTMENT_NOT_STARTED') return '代理管理者の任期はまだ始まっていません。任期の開始後にお試しください。';
+    if (code === 'ROLE_PREPARATION_CALENDAR_CHANGED') return '公演の暦が更新されました。もう一度押して、最新のデータで準備してください。';
+    return '代理管理者として利用を開始できませんでした。解決しない場合は管理者に連絡してください。';
   }
 
   /** 本人の確認状態に合わせて、現在進められる操作と次の案内を出す。 */
@@ -147,7 +170,15 @@ export function createStaffInvitationScreen(
         panel.append(el('p', 'notice', '端末の承認待ちです。'),
           el('p', '', '申請が承認されない場合は、管理者に直接連絡してください。'));
         actions.append(button('承認状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));
-      } else if (device === 'approved') panel.append(el('p', 'notice', '端末承認済みです。公演の事前準備に進めます。'));
+      } else if (device === 'approved') {
+        if (deputyReady) panel.append(el('p', 'notice', 'この端末で代理管理者として利用できます。'));
+        else if (invitation.receipt.deputyAppointment && port.startDeputy) {
+          panel.append(el('p', 'notice', '端末承認済みです。準備ができたら、この端末で代理管理者の利用を開始してください。'));
+          actions.append(button('代理管理者として利用を開始', () => {
+            if (invitation?.kind === 'accepted') void startDeputy(invitation.receipt);
+          }));
+        } else panel.append(el('p', 'notice', '端末承認済みです。公演の事前準備に進めます。'));
+      }
       else {
         const guidance = el('p', '', '続いて「この端末の承認を申請」を押してください。');
         guidance.append(el('br'), '管理者の承認後、この端末で公演の事前準備に進めます。');

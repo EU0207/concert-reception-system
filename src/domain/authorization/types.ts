@@ -25,6 +25,8 @@ export interface RoleGrant extends Scope {
   displayName?: string;
   /** 代理管理者候補として参加したときに使用した招待のID。 */
   candidateInviteId?: string;
+  /** 任命を含む招待から参加した場合に、参加後の導線を復元するID。 */
+  invitedDeputyInviteId?: string;
   role: StaffRole;
   /** 新規公演の初期管理権限を、環境の現在割当と照合する。 */
   environmentRole?: 'representative' | 'manager';

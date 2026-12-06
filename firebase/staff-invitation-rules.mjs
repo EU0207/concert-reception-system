@@ -199,6 +199,7 @@ function acceptance({ before, after, postEnvironment, id, digest, uid, performan
     && ${value(role, 'environmentId')} === $environmentId && ${value(role, 'performanceId')} === ${performanceId}
     && ${value(role, 'humanUid')} === ${uid} && ${value(role, 'lastOperationId')} === ${id}
     && ${value(role, 'candidateInviteId')} === (${value(previous, 'purpose')} === 'deputyCandidate' ? ${id} : null)
+    && ${value(role, 'invitedDeputyInviteId')} === (${value(previous, 'purpose')} === 'deputyAppointment' ? ${id} : null)
     && (${value(previous, 'purpose')} !== 'deputyAppointment' || (
       !${priorAppointment}.exists() && ${authTime} + 999 >= ${value(previous, 'issuedAt')}
       && ${authTime} <= now && now - ${authTime} <= 900000

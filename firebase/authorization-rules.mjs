@@ -210,11 +210,14 @@ export function authorizationRules() {
   // 役割変更で表示名を改変させず、招待で登録した名前をそのまま引き継ぐ。
   roleRecord['.write'] = `(((${roleRecord['.write']}) || (${roleWrite}))
     && newData.child('displayName').val() === data.child('displayName').val()
-    && newData.child('candidateInviteId').val() === data.child('candidateInviteId').val() || (${invitations.roleWrite}))
+    && newData.child('candidateInviteId').val() === data.child('candidateInviteId').val()
+    && (!newData.child('invitedDeputyInviteId').exists()
+      || newData.child('invitedDeputyInviteId').val() === data.child('invitedDeputyInviteId').val()) || (${invitations.roleWrite}))
     && newData.child('environmentRole').val() === data.child('environmentRole').val()
     && newData.child('environmentRoleRevision').val() === data.child('environmentRoleRevision').val()`;
   roleRecord.displayName = { '.validate': "newData.isString() && newData.val().length <= 80" };
   roleRecord.candidateInviteId = { '.validate': 'newData.isString()' };
+  roleRecord.invitedDeputyInviteId = { '.validate': 'newData.isString()' };
   roleRecord['.write'] = `(${roleRecord['.write']}) || (${field(ownDevice, 'humanUid')} === $humanUid
     && ${activation.commit('newData.parent().parent()')})`;
   const profiles = managementRules.temporaryPermissionProfiles.$humanUid.$roleVersion;

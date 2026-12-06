@@ -16,7 +16,7 @@ import type { AppCheck } from 'firebase/app-check';
 import { onIdTokenChanged } from 'firebase/auth';
 import type { Scope } from '../../domain/seats/types.ts';
 import { checkScope, isId, nonnegative, positive, requireValue, text } from '../../domain/seats/validation.ts';
-import { authorizeOnline, createPersonSession, validUid } from '../../domain/authorization/policy.ts';
+import { authorizeOnline, createPersonSession, requireRecentAuthentication, validUid } from '../../domain/authorization/policy.ts';
 import type { ReceptionPreparationBasis } from '../../domain/authorization/reception-control.ts';
 import { planReceptionControl } from '../../domain/authorization/reception-control.ts';
 import { ownerDeviceLinkDigest } from '../../domain/authorization/device-registration.ts';
@@ -237,6 +237,7 @@ export async function createAuthorizationPort(
     readReceptionPreparationBasis(): Promise<ReceptionPreparationBasis>;
     prepareUnpublishedDeputyDevice(preparationId: string): Promise<RolePreparationManifest>;
     activateUnpublishedInvitedDeputy(preparationId: string): Promise<DeputyActivationResult>;
+    ensureInvitedDeputySession(): Promise<void>;
     confirmReceptionPreparation(basis: ReceptionPreparationBasis): Promise<void>;
     stopReception(expectedControlRevision: number, operationId: string): Promise<void>;
     readReceptionStopResult(operationId: string): Promise<ReceptionStopResult | null>;
@@ -675,8 +676,9 @@ export async function createAuthorizationPort(
           read(deviceDatabase, 'control/calendar/calendarRevision'),
         ]);
         requireValue(saved.appointmentId === appointment.invitationId
-          && saved.invitationRevision === appointment.invitationRevision && saved.roleRevision === appointment.roleRevision
-          && saved.dataVersion.calendarRevision === calendarRevision, 'ROLE_PREPARATION_BINDING_MISMATCH');
+          && saved.invitationRevision === appointment.invitationRevision && saved.roleRevision === appointment.roleRevision,
+        'ROLE_PREPARATION_BINDING_MISMATCH');
+        requireValue(saved.dataVersion.calendarRevision === calendarRevision, 'ROLE_PREPARATION_CALENDAR_CHANGED');
 
         /** 本文の再取得が必要になった場合は、呼出し側から新しい準備として明示的に始める。 */
         async function missingLocalData(): Promise<never> {
@@ -719,6 +721,22 @@ export async function createAuthorizationPort(
   /** 追加準備だけを行い、この時点では役割を切り替えない。 */
   async function prepareUnpublishedDeputyDevice(preparationId: string): Promise<RolePreparationManifest> {
     return (await loadUnpublishedDeputyPreparation(preparationId)).manifest;
+  }
+
+  /** 本人の明示操作で、現在有効な証跡を再利用し、必要な場合だけ発行する。 */
+  async function ensureInvitedDeputySession(): Promise<void> {
+    const human = await verified();
+    requireValue(human.provider === 'password', 'PASSWORD_IDENTITY_REQUIRED');
+    const now = await serverNow();
+    requireRecentAuthentication(human.authenticatedAt, now);
+    await Promise.all(metadataWatches.map(state => state.ready));
+    for (const state of metadataWatches) if (state.error) throw state.error;
+    const [role, device, session] = metadataWatches.map(state => state.value) as [RoleGrant | null, DeviceGrant | null, PersonSession | null];
+    requireValue(role?.active && role.humanUid === human.uid && device?.active && device.approved && !device.retired
+      && device.humanUid === human.uid && device.deviceUid === deviceUid, 'DEVICE_UNAVAILABLE');
+    if (session?.active && session.humanUid === human.uid && session.roleRevision === role.revision
+      && session.authProvider === 'password' && session.humanAuthTime === human.authenticatedAt && now < session.expiresAt) return;
+    await issueSession(Math.min(role.endsAt, now + 15 * 60_000));
   }
 
   /** 端末保存後、任命・端末・本人証跡と結果を一体確定し、応答喪失は同じIDで回復する。 */
@@ -937,6 +955,7 @@ export async function createAuthorizationPort(
     readReceptionPreparationBasis,
     prepareUnpublishedDeputyDevice,
     activateUnpublishedInvitedDeputy,
+    ensureInvitedDeputySession,
     confirmReceptionPreparation,
     stopReception,
     readReceptionStopResult,
