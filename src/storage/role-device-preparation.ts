@@ -20,6 +20,23 @@ export interface RolePreparationManifest extends DeviceKeyScope {
 interface StoredRolePreparation {
   binding: unknown;
   payload?: unknown;
+  manifest?: RolePreparationManifest;
+}
+
+/** 取得したUTF-8のバイト列から、照合用のSHA-256を生成する。 */
+export async function rolePreparationHash(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** 取得し直す前に、端末の暗号化済み準備結果から前回の版を確認する。 */
+export async function readRolePreparationManifest(
+  scope: DeviceKeyScope,
+  preparationId: string,
+  assertAuthorized: () => void,
+): Promise<RolePreparationManifest | null> {
+  const saved = await createRolePreparationJournal(scope).read(preparationId, assertAuthorized) as StoredRolePreparation | null;
+  return saved?.manifest ?? null;
 }
 
 /** 取得内容の長さとハッシュを確かめ、JSON配列の件数も照合する。 */
@@ -27,9 +44,7 @@ async function validatePayload(payload: string, manifest: RolePreparationManifes
   const bytes = new TextEncoder().encode(payload);
   try {
     requireValue(bytes.byteLength === manifest.byteLength, 'ROLE_PREPARATION_CONTENT_MISMATCH');
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-    const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
-    requireValue(hash === manifest.sha256, 'ROLE_PREPARATION_CONTENT_MISMATCH');
+    requireValue(await rolePreparationHash(bytes) === manifest.sha256, 'ROLE_PREPARATION_CONTENT_MISMATCH');
     const records: unknown = JSON.parse(payload);
     requireValue(Array.isArray(records) && records.length === manifest.recordCount, 'ROLE_PREPARATION_CONTENT_MISMATCH');
   } finally {
@@ -64,7 +79,7 @@ export async function prepareRoleDeviceData(
     const payload = await fetchPayload();
     assertAuthorized();
     await validatePayload(payload, expected);
-    await journal.save(preparationId, { binding, payload }, assertAuthorized);
+    await journal.save(preparationId, { binding, payload, manifest: expected }, assertAuthorized);
     saved = await journal.read(preparationId, assertAuthorized) as StoredRolePreparation | null;
   }
   requireValue(saved && JSON.stringify(saved.binding) === JSON.stringify(binding)

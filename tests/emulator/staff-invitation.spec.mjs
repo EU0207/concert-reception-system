@@ -49,6 +49,7 @@ async function mountInvitation(page, url, settings, interruptDeviceRequest = fal
     });
     document.body.replaceChildren(screen.element);
     window.invitedHumanAuth = principals.humanAuth;
+    window.invitationPrincipals = principals;
   }, { settings, interruptDeviceRequest });
 }
 
@@ -58,6 +59,20 @@ async function verifyDeputyInvitation(page, browser, existingAccount) {
   const incomingContext = await browser.newContext();
   try {
     const incoming = await incomingContext.newPage();
+    const preparationReads = [];
+    incoming.on('websocket', socket => {
+      if (new URL(socket.url()).port !== '9100') return;
+      socket.on('framesent', ({ payload }) => {
+        if (typeof payload !== 'string' || !payload.startsWith('{')) return;
+        const { d: request } = JSON.parse(payload);
+        if (request?.a !== 'g') return;
+        const path = request.b?.p;
+        if (typeof path === 'string' && /\/invitedDeputyAppointments\/[^/]+$/.test(path)) preparationReads.push('appointment');
+        for (const field of ['summary/name', 'control/calendar', 'control/calendar/calendarRevision']) {
+          if (path?.endsWith('/' + field)) preparationReads.push(field);
+        }
+      });
+    });
     const recipient = existingAccount ? await person(false) : { email: `fictional-${randomUUID()}@example.invalid`, password: 'Fictional123' };
     const summaryUrl = new URL(fixture.root);
     summaryUrl.pathname = summaryUrl.pathname.replace(/\.json$/, '/summary/name.json');
@@ -100,6 +115,9 @@ async function verifyDeputyInvitation(page, browser, existingAccount) {
     expect(resumed.deviceRegistrationRequests[request.deviceUid]).toEqual(request);
     expect(resumed.devices[request.deviceUid]).toMatchObject({ approved: false, preparedRoleRevision: 0 });
     expect(resumed.invitedDeputyAppointments[uid]).toEqual(accepted.invitedDeputyAppointments[uid]);
+    const preparationId = randomUUID();
+    await expect(prepareInvitedDevice(incoming, fixture.scope, preparationId)).rejects.toThrow(/DEVICE_UNAVAILABLE/);
+    expect(preparationReads).toEqual([]);
 
     await mountManager(page, fixture);
     await page.getByRole('button', { name: '端末管理' }).click();
@@ -111,6 +129,20 @@ async function verifyDeputyInvitation(page, browser, existingAccount) {
     expect(approved.devices[request.deviceUid]).toMatchObject({ approved: true, preparedRoleRevision: 0 });
     expect(approved.roles[uid].role).toBe('receptionist');
     await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
+
+    const prepared = await prepareInvitedDevice(incoming, fixture.scope, preparationId, true);
+    expect(prepared).toMatchObject({ preparationId, appointmentId: inviteId, humanUid: uid, deviceUid: request.deviceUid,
+      dataVersion: { layoutRevision: 0, commitRevision: 0, viewRevision: 0, calendarRevision: 1 }, recordCount: 2 });
+    const retried = await prepareInvitedDevice(incoming, fixture.scope, preparationId);
+    expect(retried).toEqual(prepared);
+    expect(preparationReads.sort()).toEqual(['appointment', 'appointment', 'control/calendar', 'control/calendar/calendarRevision', 'summary/name']);
+    if (!existingAccount) {
+      const layoutUrl = new URL(fixture.root);
+      layoutUrl.pathname = layoutUrl.pathname.replace(/\.json$/, '/head/revision.json');
+      const initialized = await fetch(layoutUrl, { method: 'PUT', headers: { authorization: 'Bearer owner' }, body: '1' });
+      expect(initialized.status).toBe(200);
+      await expect(prepareInvitedDevice(incoming, fixture.scope, preparationId)).rejects.toThrow(/permission/i);
+    }
 
     await page.evaluate(async binding => {
       const { createStaffRoleManagement } = await import('/src/app/staff-role-management.ts');
@@ -128,17 +160,32 @@ async function verifyDeputyInvitation(page, browser, existingAccount) {
     expect(cancelled.invitedDeputyAppointments?.[uid]).toBeUndefined();
     expect(cancelled.roles[uid]).toEqual(approved.roles[uid]);
     expect(cancelled.devices[request.deviceUid]).toEqual(approved.devices[request.deviceUid]);
+    await expect(prepareInvitedDevice(incoming, fixture.scope, preparationId)).rejects.toThrow(/permission/i);
   } finally {
     await incomingContext.close();
     await fixture.other.close();
   }
 }
 
-test('DA352-T01〜T03 既存アカウントで受理し、端末申請を再開して準備前に取り消す', async ({ page, browser }) => {
+/** 使用中の匿名端末と本人を既存の証跡で結び、未公開公演の準備を行う。 */
+async function prepareInvitedDevice(page, scope, preparationId, issueSession = false) {
+  return page.evaluate(async ({ scope, preparationId, issueSession }) => {
+    const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
+    const port = await createAuthorizationPort(window.invitationPrincipals, scope, { emulatorDatabasePort: 9100 });
+    try {
+      if (issueSession) await port.issueSession(Date.now() + 60_000);
+      return await port.prepareUnpublishedDeputyDevice(preparationId);
+    } finally {
+      port.dispose();
+    }
+  }, { scope, preparationId, issueSession });
+}
+
+test('DA352-T01〜T04 既存アカウントで受理し、端末保存を再利用して利用確定前に取り消す', async ({ page, browser }) => {
   await verifyDeputyInvitation(page, browser, true);
 });
 
-test('DA352-T02〜T03 初回登録で受理し、端末申請を再開して準備前に取り消す', async ({ page, browser }) => {
+test('DA352-T02〜T04 初回登録で受理し、公開済みの版を未公開扱いしない', async ({ page, browser }) => {
   await verifyDeputyInvitation(page, browser, false);
 });
 

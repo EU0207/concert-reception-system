@@ -99,6 +99,25 @@ function invitationManager(performance) {
   return `(${preparedAuthorization(performance)} && (${role} === 'owner' || ${role} === 'deputy'))`;
 }
 
+/** 未公開の公演で、任命を受けた本人の承認済み端末から準備の照会を許可する。 */
+function unpublishedDeputyPreparation() {
+  const appointment = `${root}.child('invitedDeputyAppointments').child(${field(ownDevice, 'humanUid')})`;
+  const control = `${root}.child('control')`;
+  const event = `${root}.child('event')`;
+
+  // 初期化で作る空名簿は公開済みデータとは区別する。未知の業務状態に取得許可を広げない。
+  return `(${currentAuthorization()} && ${field(ownRole, 'role')} === 'receptionist'
+    && ${field(ownSession, 'roleRevision')} === ${field(ownRole, 'revision')}
+    && ${field(ownSession, 'authProvider')} === 'password'
+    && ${field(ownSession, 'humanAuthTime')} >= now - 900000
+    && ${appointment}.exists() && now < ${field(appointment, 'endsAt')}
+    && ${field(appointment, 'invitationId')} === ${field(ownRole, 'lastOperationId')}
+    && ${field(appointment, 'roleRevision')} === ${field(ownRole, 'revision')}
+    && ${field(control, 'state')} === 'preparing' && !${root}.child('head').exists()
+    && (!${event}.exists() || (${field(event, 'commit/revision')} === 1
+      && ${field(event, 'commit/operationId')} === 'initialize' && ${field(event, 'roster/count')} === 0)))`;
+}
+
 /** 必須項目と許可・拒否の条件を持つ、厳密なレコード規則を作る。 */
 function strictRecord(fields, read, write) {
   return {
@@ -178,6 +197,9 @@ export function authorizationRules() {
     manager,
   });
   const invitations = invitationPerformanceRules({ manager, integer });
+  const appointmentRead = invitations.appointments.$humanUid;
+  appointmentRead['.read'] = `(${appointmentRead['.read']}) || (${unpublishedDeputyPreparation()}
+    && ${field(ownDevice, 'humanUid')} === $humanUid)`;
 
   const roleRecord = managementRules.roles.$humanUid;
   // 役割変更で表示名を改変させず、招待で登録した名前をそのまま引き継ぐ。
@@ -280,8 +302,8 @@ export function authorizationRules() {
 export function generateDatabaseRules() {
   const performance = authorizationRules();
   Object.assign(performance, environmentPerformanceCreationRules(performance, integer));
-  // 任命の発行時だけ管理端末が公演名を1件確認するため、概要全体は公開しない。
-  performance.summary.name['.read'] = invitationManager('$performanceId');
+  // 任命の発行と未公開公演の準備には、公演名だけを読めるようにする。
+  performance.summary.name['.read'] = `(${invitationManager('$performanceId')}) || ${unpublishedDeputyPreparation()}`;
   return {
     rules: {
       '.read': false,

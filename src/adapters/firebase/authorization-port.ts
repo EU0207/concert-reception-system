@@ -42,6 +42,15 @@ import { createDeviceRegistrationPort } from './device-registration-port.ts';
 import { createOwnerDeviceLinkPort } from './owner-device-link-port.ts';
 import { createStaffInvitationAcceptancePort, createStaffInvitationManagerPort } from './staff-invitation-port.ts';
 import { createEnvironmentPerformancePort } from './environment-performance-port.ts';
+import { prepareRoleDeviceData, readRolePreparationManifest, rolePreparationHash } from '../../storage/role-device-preparation.ts';
+import type { RolePreparationManifest } from '../../storage/role-device-preparation.ts';
+import { ensureDeviceKey } from '../../storage/device-vault.ts';
+
+interface UnpublishedDeputyAppointment {
+  invitationId: string;
+  invitationRevision: number;
+  roleRevision: number;
+}
 
 interface ConnectionOptions {
   appCheckSiteKey?: string;
@@ -213,6 +222,7 @@ export async function createAuthorizationPort(
     initializePerformanceControl(): Promise<void>;
     initializePerformanceBusiness(expectedControlRevision: number): Promise<void>;
     readReceptionPreparationBasis(): Promise<ReceptionPreparationBasis>;
+    prepareUnpublishedDeputyDevice(preparationId: string): Promise<RolePreparationManifest>;
     confirmReceptionPreparation(basis: ReceptionPreparationBasis): Promise<void>;
     stopReception(expectedControlRevision: number, operationId: string): Promise<void>;
     readReceptionStopResult(operationId: string): Promise<ReceptionStopResult | null>;
@@ -608,6 +618,87 @@ export async function createAuthorizationPort(
     return { controlRevision, dataVersion: { commitRevision, layoutRevision, viewRevision, calendarRevision } };
   }
 
+  /** 現行認可のRulesで、対象者の未確定任命を1件だけ取得する。 */
+  async function readUnpublishedDeputyAppointment(humanUid: string): Promise<UnpublishedDeputyAppointment> {
+    const appointment = await read(deviceDatabase, `invitedDeputyAppointments/${humanUid}`) as UnpublishedDeputyAppointment | null;
+    requireValue(appointment && isId(appointment.invitationId) && positive(appointment.invitationRevision)
+      && positive(appointment.roleRevision), 'INVITED_DEPUTY_APPOINTMENT_REQUIRED');
+    return appointment;
+  }
+
+  /** 承認済み端末へ未公開公演の概要と暦を暗号化保存する。 */
+  async function prepareUnpublishedDeputyDevice(preparationId: string): Promise<RolePreparationManifest> {
+    requireValue(isId(preparationId), 'INVALID_OPERATION_ID');
+    const human = await verified();
+    requireValue(human.provider === 'password', 'PASSWORD_IDENTITY_REQUIRED');
+    await serverNow();
+    const humanUid = human.uid;
+    let invalidated = false;
+    const invalidatePreparation = () => { invalidated = true; };
+    listeners.add(invalidatePreparation);
+    try {
+      const deviceState = metadataWatches[1]!;
+      await deviceState.ready;
+      if (deviceState.error) throw deviceState.error;
+      const device = deviceState.value as DeviceGrant | null;
+      requireValue(device && device.humanUid === humanUid && device.deviceUid === deviceUid
+        && device.active && device.approved && !device.retired, 'DEVICE_UNAVAILABLE');
+      checkScope(device, scope);
+      const binding = { ...scope, deviceUid, humanUid: device.humanUid, storageEpoch: device.storageEpoch };
+
+      /** 認可通知と現在の本人・端末を、鍵と保存の操作前にも確認する。 */
+      function assertCurrent() {
+        requireValue(!invalidated && !disposed && principals.humanAuth.currentUser?.uid === humanUid
+          && principals.deviceAuth.currentUser?.uid === deviceUid, 'AUTHORIZATION_RECHECK_REQUIRED');
+      }
+
+      assertCurrent();
+      const saved = await readRolePreparationManifest(binding, preparationId, assertCurrent);
+      if (saved) {
+        const [appointment, calendarRevision] = await Promise.all([
+          readUnpublishedDeputyAppointment(humanUid),
+          read(deviceDatabase, 'control/calendar/calendarRevision'),
+        ]);
+        requireValue(saved.appointmentId === appointment.invitationId
+          && saved.invitationRevision === appointment.invitationRevision && saved.roleRevision === appointment.roleRevision
+          && saved.dataVersion.calendarRevision === calendarRevision, 'ROLE_PREPARATION_BINDING_MISMATCH');
+
+        /** 本文の再取得が必要になった場合は、呼出し側から新しい準備として明示的に始める。 */
+        async function missingLocalData(): Promise<never> {
+          throw new Error('ROLE_PREPARATION_LOCAL_DATA_MISSING');
+        }
+
+        return await prepareRoleDeviceData(binding, saved, missingLocalData, assertCurrent);
+      }
+
+      const [appointment, performanceName, calendar] = await Promise.all([
+        readUnpublishedDeputyAppointment(humanUid),
+        read(deviceDatabase, 'summary/name'),
+        read(deviceDatabase, 'control/calendar') as Promise<PerformanceCalendar>,
+      ]);
+      text(performanceName, 120, 'INVITATION_PERFORMANCE_REQUIRED');
+      validatePerformanceCalendar(calendar, scope);
+      assertCurrent();
+      await ensureDeviceKey(binding, device.preparedRoleRevision === 0);
+      const payload = JSON.stringify([{ name: performanceName }, calendar]);
+      const bytes = new TextEncoder().encode(payload);
+      try {
+        const sha256 = await rolePreparationHash(bytes);
+        // 未公開データの版は0とし、公開済みの受付用データとは混同しない。
+        return await prepareRoleDeviceData(binding, {
+          ...binding, preparationId, appointmentId: appointment.invitationId,
+          invitationRevision: appointment.invitationRevision, roleRevision: appointment.roleRevision,
+          dataVersion: { commitRevision: 0, layoutRevision: 0, viewRevision: 0, calendarRevision: calendar.calendarRevision },
+          recordCount: 2, byteLength: bytes.byteLength, sha256,
+        }, async () => payload, assertCurrent);
+      } finally {
+        bytes.fill(0);
+      }
+    } finally {
+      listeners.delete(invalidatePreparation);
+    }
+  }
+
   /** 管理者が確認した版を保存する。確認中に版が変わればRulesが拒否する。 */
   async function confirmReceptionPreparation(basis: ReceptionPreparationBasis): Promise<void> {
     const { snapshot, serverNow: confirmedTime } = await fetchCurrent();
@@ -764,6 +855,7 @@ export async function createAuthorizationPort(
     initializePerformanceControl,
     initializePerformanceBusiness,
     readReceptionPreparationBasis,
+    prepareUnpublishedDeputyDevice,
     confirmReceptionPreparation,
     stopReception,
     readReceptionStopResult,
