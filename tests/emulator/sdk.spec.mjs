@@ -7,6 +7,72 @@ import { createPerformanceCalendar } from '../../src/domain/authorization/perfor
 const project = 'demo-concert-reception-product';
 const performanceId = '00000000-0000-4000-8000-000000000002';
 
+test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
+  const f = await signedIn(page);
+  const scope = { environmentId: f.environmentId, performanceId };
+  await seed(f.environmentId, f.person.uid, f.deviceUid, 'owner');
+  const rootUrl = `http://127.0.0.1:9100/environments/${f.environmentId}/performances/${performanceId}`;
+  const query = `ns=${project}-default-rtdb`;
+  const response = await fetch(`${rootUrl}/control/calendar.json?${query}`, {
+    method: 'PUT', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
+    body: JSON.stringify(createPerformanceCalendar(scope, '2099-10-10', 'UTC', 1)),
+  });
+  expect(response.status).toBe(200);
+
+  const result = await page.evaluate(async ({ scope, identity }) => {
+    const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
+    const { linkFictionalGoogle, getFictionalDeviceDatabase, get, ref, set } = await import('/tests/emulator/sdk-fixture.mjs');
+    const { createLayout, createSection, numberInitial } = await import('/src/domain/seats/layout.ts');
+    const { planSharedDraft } = await import('/src/domain/seats/shared-draft.ts');
+    const { createSeatDraftStore } = await import('/src/storage/seat-drafts.ts');
+    const { createSeatDeliveryStore } = await import('/src/storage/seat-operation-delivery.ts');
+    const { createSeatOperationController, withSeatOperationOwnership } = await import('/src/storage/seat-operation-controller.ts');
+    const { ensureDeviceKey } = await import('/src/storage/device-vault.ts');
+    await linkFictionalGoogle(window.testPrincipals, identity);
+    const port = await createAuthorizationPort(window.testPrincipals, scope, { emulatorDatabasePort: 9100 });
+    await port.issueSession(Date.now() + 3600000);
+    await port.initializePerformanceControl();
+    await port.initializePerformanceBusiness(1);
+    const actor = (await port.fetchCurrent()).snapshot;
+    const binding = { ...scope, humanUid: actor.role.humanUid, deviceUid: actor.deviceAuthUid, storageEpoch: actor.device.storageEpoch };
+    await ensureDeviceKey(binding, true);
+    const operations = createSeatDraftStore(binding, () => {}), delivery = createSeatDeliveryStore(binding, () => {});
+    const db = getFictionalDeviceDatabase(window.testPrincipals);
+    const root = `environments/${scope.environmentId}/performances/${scope.performanceId}`;
+    const transport = port.sharedSeats.initialPublication.transport;
+    const basis = await port.sharedSeats.initialPublication.basis(), operationId = crypto.randomUUID();
+    const source = createSection(createLayout(scope), { name: '架空のホール', rows: 1, columns: 18, axis: 'horizontal',
+      seatOrder: 'forward', lines: [{ name: 'A' }] }).after;
+    const section = source.sections[0].section;
+    const layout = numberInitial(source, section.sectionId, Object.fromEntries(section.cells.map((cell) => [cell.cellId, 'seat']))).after;
+    const plan = planSharedDraft({ layout }, basis, operationId, {});
+    const versions = { layoutRevision: 0, assignmentRevision: 0, ticketRevision: 0, attendeeRevision: 0,
+      controlRevision: basis.sourceControlRevision, calendarRevision: basis.calendarRevision };
+    await operations.prepareSeatOperation({ draftId: crypto.randomUUID(), baseVersions: versions, layout }, 0,
+      { operationId, kind: 'commit', expectedVersions: { ...versions, roleRevision: 1, deviceRevision: 1 },
+        command: { ...scope, eventRevision: basis.eventRevision, sharedPlan: plan } });
+    const before = (await get(ref(db, `${root}/head`))).val();
+    const incomplete = await Promise.allSettled([set(ref(db, `${root}/head`), { ...scope, schemaVersion: 2,
+      revision: 1, viewRevision: 1, generation: operationId, operationId, publicationCheckId: operationId })]);
+    const controller = createSeatOperationController({ scope: binding, operations, delivery,
+      transport: { ...transport,
+        /** 確定書込みの後に呼出し側が応答を受け取れなかった状態を再現する。 */
+        async send(op) { await transport.send(op); throw Error('FICTIONAL_RESPONSE_LOST'); } },
+      assertAuthorized() {}, withOwnership: withSeatOperationOwnership });
+    const lost = await controller.run(operationId, 'send').catch((error) => error.message);
+    const checked = await controller.run(operationId, 'check');
+    return { before, incomplete: incomplete[0].status, lost, checked, operationId };
+  }, { scope, identity: { sub: randomUUID(), email: f.person.email } });
+  expect(result).toMatchObject({ before: null, incomplete: 'rejected', lost: 'FICTIONAL_RESPONSE_LOST',
+    checked: { status: 'confirmed', receipt: { kind: 'commit', resultRevision: 1, operationId: result.operationId } } });
+  const actual = await (await fetch(`${rootUrl}.json?${query}`, { headers: { authorization: 'Bearer owner' } })).json();
+  expect(actual.head).toMatchObject({ revision: 1, viewRevision: 1, generation: result.operationId });
+  expect(actual.publicationChecks[result.operationId]).toMatchObject({ phase: 'published', sourceEventRevision: 1 });
+  expect(actual.operations[result.operationId]).toMatchObject({ kind: 'publishInitialLayout', resultRevision: 1 });
+  expect(actual.sharedHead).toBeUndefined();
+  expect(actual.event).toEqual({ commit: { revision: 1, operationId: 'initialize' }, roster: { count: 0 }, reception: { '0000000000': 1 } });
+});
+
 test('SHARE104-S01 未採番と5画像を通常SDKで共有し、応答喪失・明示再開と独立端末での復元を確認する', async ({ page, browser }) => {
   test.setTimeout(90000);
   const partReads = [];
