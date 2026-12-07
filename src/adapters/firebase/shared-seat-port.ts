@@ -121,9 +121,12 @@ export function createSharedSeatPort(context: Context) {
     checkScope(meta, scope); checkScope(gm, scope);
     const sections = await read(`generations/${operationId}/sections`) ?? {};
     requireValue(Object.keys(sections).length === meta.sectionCount, 'INCOMPLETE_SHARED_DRAFT');
+    // 部品単位の書込み検証は維持し、取得は本文だけをまとめて行う。索引は取得しない。
+    const storedParts = await read(`generations/${operationId}/parts`) ?? {};
+    requireValue(Object.keys(storedParts).length === gm.expectedParts, 'INCOMPLETE_SHARED_DRAFT');
     const parts = [];
     for (let index = 0; index < gm.expectedParts; index++) {
-      const part = await read(`generations/${operationId}/parts/p${index}`);
+      const part = storedParts[`p${index}`];
       requireValue(part && part.index === index && positive(part.count) && part.count <= 16 &&
         Object.keys(part.slots ?? {}).length === part.count && new TextEncoder().encode(JSON.stringify(part)).length <= 65536,
       'INVALID_SHARED_PART');
@@ -207,11 +210,18 @@ export function createSharedSeatPort(context: Context) {
       receivedCells: 0, sectionCellTotal: 0, revision: 1, lastSection: '', lastPart: '' };
     const liveMeta = await read(`generations/${id}/meta`);
     if (!liveMeta) await set(ref(context.deviceDatabase, `${context.root}/generations/${id}/meta`), gm);
+    const [existingSections, existingParts]: [Record<string, unknown>, Record<string, unknown>] = await Promise.all([
+      liveMeta?.sectionCursor ? read(`generations/${id}/sections`) : {},
+      liveMeta?.cursor ? read(`generations/${id}/parts`) : {},
+    ]);
+    requireValue(existingSections && existingParts &&
+      Object.keys(existingSections).length === (liveMeta?.sectionCursor ?? 0) &&
+      Object.keys(existingParts).length === (liveMeta?.cursor ?? 0), 'SHARED_CONTENT_CONFLICT');
     for (const [sectionId, section] of Object.entries(plan.sections)) {
       gm = { ...gm, revision: gm.revision + 1, sectionCursor: gm.sectionCursor + 1, lastSection: sectionId,
         sectionCellTotal: gm.sectionCellTotal + Number(section.rows) * Number(section.columns) };
-      const old = await read(`generations/${id}/sections/${sectionId}`);
-      if (old) requireValue(sharedCanonical(old) === sharedCanonical(section), 'SHARED_CONTENT_CONFLICT');
+      if (gm.sectionCursor <= (liveMeta?.sectionCursor ?? 0))
+        requireValue(sharedCanonical(existingSections[sectionId]) === sharedCanonical(section), 'SHARED_CONTENT_CONFLICT');
       else await update(ref(context.deviceDatabase, context.root), {
         [`generations/${id}/meta`]: gm, [`generations/${id}/sections/${sectionId}`]: section,
         [`generations/${id}/sectionOrder/s${gm.sectionCursor - 1}`]: sectionId });
@@ -219,8 +229,10 @@ export function createSharedSeatPort(context: Context) {
     for (const part of plan.parts) {
       const partId = `p${part.index}`;
       gm = { ...gm, revision: gm.revision + 1, cursor: gm.cursor + 1, receivedCells: gm.receivedCells + part.count, lastPart: partId };
-      const old = await read(`generations/${id}/parts/${partId}`);
-      if (old) { requireValue(sharedCanonical(old) === sharedCanonical(part), 'SHARED_CONTENT_CONFLICT'); continue; }
+      if (gm.cursor <= (liveMeta?.cursor ?? 0)) {
+        requireValue(sharedCanonical(existingParts[partId]) === sharedCanonical(part), 'SHARED_CONTENT_CONFLICT');
+        continue;
+      }
       const paths: Record<string, unknown> = { [`generations/${id}/meta`]: gm, [`generations/${id}/parts/${partId}`]: part };
       for (const [slot, item] of Object.entries(part.slots)) {
         const point = { part: partId, slot }, prefix = `generations/${id}`;

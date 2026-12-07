@@ -9,6 +9,17 @@ const performanceId = '00000000-0000-4000-8000-000000000002';
 
 test('SHARE104-S01 未採番と5画像を通常SDKで共有し、応答喪失・明示再開と独立端末での復元を確認する', async ({ page, browser }) => {
   test.setTimeout(90000);
+  const partReads = [];
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).port !== '9100') return;
+    socket.on('framesent', ({ payload }) => {
+      // 長い書込みはSDKがフレーム分割する。ここでは短い取得要求だけを集計する。
+      if (typeof payload !== 'string' || !payload.startsWith('{') || !payload.endsWith('}') || !payload.includes('"a":"g"')) return;
+      const request = JSON.parse(payload).d;
+      const path = request?.b?.p;
+      if (request?.a === 'g' && typeof path === 'string' && /\/generations\/[^/]+\/parts(?:\/p\d+)?$/.test(path)) partReads.push(path);
+    });
+  });
   const f = await signedIn(page);
   await seed(f.environmentId, f.person.uid, f.deviceUid, 'owner');
   const rootUrl = `http://127.0.0.1:9100/environments/${f.environmentId}/performances/${performanceId}`;
@@ -65,6 +76,9 @@ test('SHARE104-S01 未採番と5画像を通常SDKで共有し、応答喪失・
       initialNumbered: shared.source.layout.sections[0].initialNumbered, sharedRevision: shared.head.revision, images: shared.images.length };
   }, { scope: { environmentId: f.environmentId, performanceId }, identity: { sub: randomUUID(), email: f.person.email } });
   expect(result).toMatchObject({ outcome: { status: 'confirmed' }, unchanged: true, initialNumbered: false, sharedRevision: 1, images: 5 });
+  // 34セルの3片を送信した後、同版の結果確認と明示読込みで本文を1回ずつ取得する。
+  expect(partReads).toHaveLength(2);
+  expect(partReads.every((path) => path.endsWith('/parts'))).toBe(true);
   const resumed = await page.evaluate(async () => {
     const { port, binding, operations, delivery, controller, operationId, input, imageStore, bytes, imageHeads } = window.sharedTrial;
     const { numberInitial, editUnassignedSeat } = await import('/src/domain/seats/layout.ts');
