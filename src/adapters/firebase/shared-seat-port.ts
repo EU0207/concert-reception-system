@@ -12,7 +12,7 @@ import type { SharedDraftPlan, SharedDraftBasis } from '../../domain/seats/share
 import { checkScope, positive, nonnegative, isId, requireValue } from '../../domain/seats/validation.ts';
 import { verifyVenueImage } from '../../domain/seats/venue-image.ts';
 import type { AuthorizationSnapshot } from '../../domain/authorization/types.ts';
-import { authorizeOnline } from '../../domain/authorization/policy.ts';
+import { authorizeOnline, requireRecentAuthentication } from '../../domain/authorization/policy.ts';
 import { validatePerformanceCalendar } from '../../domain/authorization/performance-calendar.ts';
 import { createConfirmedSeatCache } from '../../storage/confirmed-seat-cache.ts';
 
@@ -51,7 +51,7 @@ export function createSharedSeatPort(context: Context) {
     checkScope(snapshot, scope);
     authorizeOnline(snapshot, 'editSeatLayout', serverNow);
 
-    return snapshot;
+    return { ...snapshot, serverNow };
   }
 
   /** 公演内の限定したパスを読む。 */
@@ -373,7 +373,9 @@ export function createSharedSeatPort(context: Context) {
   /** 構成に加えて既存業務と操作者の版も合う場合だけ初回確定を許可する。 */
   async function canPublishInitial(operation: PendingSeatOperation) {
     const { plan, eventRevision } = initialPlan(operation);
-    const actor = await authorize(), current = await basis();
+    const actor = await authorize();
+    requireRecentAuthentication(actor.session.humanAuthTime, actor.serverNow);
+    const current = await basis();
     return current.baseLayoutRevision === 0 && current.sourceControlRevision === plan.sourceControlRevision &&
       current.calendarRevision === plan.calendarRevision && current.expectedSharedRevision === plan.expectedSharedRevision &&
       actor.state === 'preparing' && actor.role.revision === operation.expectedVersions.roleRevision &&

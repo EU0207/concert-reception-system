@@ -48,7 +48,8 @@ test('EDITOR105-B01 座席編集画面の確定保存と中断復帰を通常SDK
     await page.getByRole('dialog', { name: '確定保存の確認' }).getByRole('button', { name: '確定する' }).click();
     await expect(page.getByText('確定結果を確認できませんでした。', { exact: false })).toBeVisible();
     await page.evaluate(async () => { await window.mountLiveSeatEditor(); });
-    await expect(page.getByText('前回の座席の確定結果を確認できていません。')).toBeVisible();
+    const interruption = page.getByText('前回の座席確定は結果を受け取る前に中断されました。', { exact: true });
+    await expect(interruption).toBeVisible();
     const check = page.getByRole('button', { name: '確定結果を確認', exact: true });
     const resume = page.getByRole('button', { name: '座席の確定を再開', exact: true });
     await expect(check).toHaveCSS('background-color', 'rgb(255, 255, 255)');
@@ -56,9 +57,29 @@ test('EDITOR105-B01 座席編集画面の確定保存と中断復帰を通常SDK
     await check.click();
     await expect(resume).toBeEnabled();
     await expect(resume).toHaveCSS('background-color', 'rgb(36, 89, 76)');
-    await expect(page.getByText('前回の座席の確定結果を確認できていません。')).toBeVisible();
+    await expect(interruption).toBeVisible();
+    await expect(page.getByText('確定済みの記録が見つかりませんでした。保存済みの座席で確定を再開できます。')).toBeVisible();
     const before = await (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
     expect(before.head).toBeUndefined();
+    // 本人確認だけを期限切れにして、RTDBの座席準備へ進む前に原因を案内する。
+    const sessionUrl = new URL(fixture.root);
+    sessionUrl.pathname = sessionUrl.pathname.replace(/\.json$/, `/sessions/${fixture.binding.deviceUid}/humanAuthTime.json`);
+    const oldAuthentication = Date.now() - 16 * 60_000;
+    const stale = await fetch(sessionUrl, { method: 'PUT', body: JSON.stringify(oldAuthentication),
+      headers: { authorization: 'Bearer owner', 'content-type': 'application/json' } });
+    expect(stale.ok).toBe(true);
+    await expect.poll(() => page.evaluate(async () =>
+      (await window.managementPort.fetchCurrent()).snapshot.session.humanAuthTime)).toBe(oldAuthentication);
+    await resume.click();
+    await expect(page.getByText('本人確認の有効時間が過ぎました。', { exact: false })).toBeVisible();
+    const rejected = await (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
+    expect(rejected.head).toBeUndefined();
+    expect(rejected.sharedDrafts).toBeUndefined();
+    await page.evaluate(async google => {
+      const { reauthenticateFictionalGoogle } = await import('/tests/emulator/sdk-fixture.mjs');
+      await reauthenticateFictionalGoogle(window.devicePrincipals, google);
+      await window.managementPort.issueSession(Date.now() + 10 * 60_000);
+    }, fixture.ownerGoogle);
     await resume.click();
     await expect(page.getByText('座席を確定しました。座席版 1', { exact: true })).toBeVisible();
     await expect(page.getByText(/この端末に保存済み・確定済み/)).toBeVisible();

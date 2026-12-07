@@ -669,10 +669,15 @@ export async function openSeatEditor(
         publicationStatus.textContent = '公演または座席の版が変わりました。保存済みの下書きは保持しています。';
       } else {
         retryReady = true;
-        publicationStatus.textContent = '確定結果はまだ確認できていません。保存済みの座席で確定を再開できます。';
+        publicationStatus.textContent = '確定済みの記録が見つかりませんでした。保存済みの座席で確定を再開できます。';
       }
-    } catch {
-      publicationStatus.textContent = '確定結果を確認できませんでした。通信状態を確認してから、確定結果を確認してください。';
+    } catch (cause) {
+      if (cause instanceof SeatDomainError && cause.code === 'RECENT_AUTH_REQUIRED') {
+        retryReady = true;
+        publicationStatus.textContent = '本人確認の有効時間が過ぎました。本人確認をやり直してから、座席の確定を再開してください。';
+      } else {
+        publicationStatus.textContent = '確定結果を確認できませんでした。通信状態を確認してから、確定結果を確認してください。';
+      }
     } finally {
       publishing = false;
       updateStatus();
@@ -744,7 +749,7 @@ export async function openSeatEditor(
   const resumePublication = button('座席の確定を再開', () => { void runPublication('retry'); });
   const publicationActions = el('div');
   publicationActions.append(actionGroup(checkPublication, resumePublication));
-  publicationNotice.textContent = '前回の座席の確定結果を確認できていません。';
+  publicationNotice.textContent = '前回の座席確定は結果を受け取る前に中断されました。';
   publicationPanel.append(publicationNotice, publicationStatus, publicationActions);
   actions.append(button('下書き保存', confirmDraftSave, 'button draft-save'));
   if (!publication) actions.append(button('下書きを共有', () => confirmOperation('下書きを共有'), 'button secondary'));
