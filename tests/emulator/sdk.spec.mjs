@@ -9,7 +9,7 @@ const performanceId = '00000000-0000-4000-8000-000000000002';
 
 /** 初回確定と照会を、途中までサーバーに保存されたケースでも通常SDKで確認する。 */
 async function verifyInitialSeatPublication(page, interrupted) {
-  const f = await signedIn(page);
+  const f = await signedIn(page, undefined, '/tests/emulator/device-management-fixture.html');
   const scope = { environmentId: f.environmentId, performanceId };
   await seed(f.environmentId, f.person.uid, f.deviceUid, 'owner');
   const rootUrl = `http://127.0.0.1:9100/environments/${f.environmentId}/performances/${performanceId}`;
@@ -91,7 +91,7 @@ async function verifyInitialSeatPublication(page, interrupted) {
   expect(actual.sharedHead).toBeUndefined();
   expect(actual.event).toEqual({ commit: { revision: 1, operationId: 'initialize' }, roster: { count: 0 }, reception: { '0000000000': 1 } });
 
-  return { rootUrl, query, actual };
+  return { rootUrl, query, actual, scope, settings: f.settings, deviceUid: f.deviceUid };
 }
 
 test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
@@ -102,7 +102,7 @@ test('PUBLISH104-S02 初回座席の準備中断では、同じIDの明示再開
   await verifyInitialSeatPublication(page, true);
 });
 
-test('PUBLISH104-S03 確定済みの座席だけを読み、同じ構成の新しい表示版でも本文を再取得しない', async ({ page }) => {
+test('PUBLISH104-S03 確定済み座席を暗号化保存し、再読込みと同じ構成では本文を再取得しない', async ({ page }) => {
   const layoutReads = [];
   page.on('websocket', (socket) => {
     if (new URL(socket.url()).port !== '9100') return;
@@ -113,7 +113,7 @@ test('PUBLISH104-S03 確定済みの座席だけを読み、同じ構成の新�
       if (request?.a === 'g' && match) layoutReads.push(match[1] + '/' + match[2]);
     });
   });
-  const { rootUrl, query, actual } = await verifyInitialSeatPublication(page, false);
+  const { rootUrl, query, actual, scope, settings, deviceUid } = await verifyInitialSeatPublication(page, false);
   layoutReads.length = 0;
   const first = await page.evaluate(() => window.confirmedSeatPort.readConfirmedLayout());
   expect(first).toMatchObject({ generation: actual.head.generation, layoutRevision: 1, viewRevision: 1 });
@@ -137,6 +137,48 @@ test('PUBLISH104-S03 確定済みの座席だけを読み、同じ構成の新�
   expect(latest).toEqual({ ...first, viewRevision: 2 });
   expect(layoutReads).toEqual([]);
 
+  const encrypted = await page.evaluate(async ({ scope, deviceUid }) => {
+    const { openDeviceDatabase } = await import('/src/storage/device-database.ts');
+    const db = await openDeviceDatabase();
+    const key = JSON.stringify(['confirmed-seat-layout', scope.environmentId, scope.performanceId, deviceUid]);
+    try {
+      const record = await new Promise((resolve, reject) => {
+        const request = db.transaction('seatDrafts', 'readonly').objectStore('seatDrafts').get(key);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+
+      return { algorithm: record.algorithm, version: record.dataRevision, ciphertextBytes: record.ciphertext.byteLength,
+        plaintextSections: Object.hasOwn(record, 'sections') };
+    } finally {
+      db.close();
+    }
+  }, { scope, deviceUid });
+  expect(encrypted).toMatchObject({ algorithm: 'AES-GCM', version: 1, plaintextSections: false });
+  expect(encrypted.ciphertextBytes).toBeGreaterThan(0);
+
+  await page.reload();
+  await page.waitForFunction(() => window.deviceFixtureReady === true);
+  const reopened = await page.evaluate(async ({ scope, settings }) => {
+    const { createFirebasePrincipals } = await import('/src/adapters/firebase/principals.ts');
+    const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
+    const principals = createFirebasePrincipals(settings, 9291);
+    const port = await createAuthorizationPort(principals, scope, { emulatorDatabasePort: 9100 });
+    window.confirmedSeatPort = port.sharedSeats;
+
+    return port.sharedSeats.readConfirmedLayout();
+  }, { scope, settings });
+  expect(reopened).toEqual(latest);
+  expect(layoutReads).toEqual([]);
+
+  // 公演の構成版を次へ進め、古い暗号文では版の一致を満たせないことを確認する。
+  const nextLayout = await fetch(`${rootUrl}/head/revision.json?${query}`, { method: 'PUT', headers, body: '2' });
+  expect(nextLayout.status).toBe(200);
+  const refreshed = await page.evaluate(() => window.confirmedSeatPort.readConfirmedLayout());
+  expect(refreshed).toEqual({ ...latest, layoutRevision: 2 });
+  expect(layoutReads.sort()).toEqual(['generations/meta', 'generations/parts', 'generations/sections', 'sharedDrafts/sections']);
+
+  layoutReads.length = 0;
   const ownerUid = actual.operations[actual.head.operationId].humanUid;
   const revoked = await fetch(`${rootUrl}/roles/${ownerUid}/active.json?${query}`, { method: 'PUT', headers, body: 'false' });
   expect(revoked.status).toBe(200);
@@ -440,11 +482,12 @@ function config(environmentId) {
 }
 
 /** 独立したブラウザーの本人・端末資格を作り、指定された公演環境へ接続する。 */
-async function signedIn(page, targetEnvironmentId = randomUUID()) {
+async function signedIn(page, targetEnvironmentId = randomUUID(), entry = '/') {
   const person = await createPerson(),
     environmentId = targetEnvironmentId,
     settings = config(environmentId);
-  await page.goto('http://127.0.0.1:4181/');
+  await page.goto('http://127.0.0.1:4181' + entry);
+  if (entry !== '/') await page.waitForFunction(() => window.deviceFixtureReady === true);
   const deviceUid = await page.evaluate(
     async ({ settings, person }) => {
       const module = await import('/src/adapters/firebase/principals.ts');
