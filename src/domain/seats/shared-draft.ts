@@ -109,13 +109,22 @@ export function planSharedDraft(input: SharedEditorInput, basis: SharedDraftBasi
     calendarRevision: basis.calendarRevision, schemaVersion: 1, operationId, sections, parts, editor };
 }
 
-/** 検証済みの構成と編集情報から製品型を戻す。現在の割当・券を共有案から作らない。 */
-export function restoreSharedDraft(plan: SharedDraftPlan): SharedEditorInput {
-  const scope = { environmentId: plan.environmentId, performanceId: plan.performanceId };
+/** 構成本文と採番状態から基準座席を復元する。割当と券は別の正本から扱う。 */
+export function restoreSeatGeneration(scope: Scope, sections: SharedDraftPlan['sections'], parts: SharedDraftPlan['parts'],
+  editorSections: SharedDraftPlan['editor']['sections']): SeatLayout {
+  const itemsBySection = new Map<string, Record<string, unknown>[]>();
+  for (const part of parts) {
+    for (const item of Object.values(part.slots)) {
+      requireValue(isId(item.sectionId) && Object.hasOwn(sections, item.sectionId), 'INVALID_GENERATION_SECTION');
+      const items = itemsBySection.get(item.sectionId) ?? [];
+      items.push(item);
+      itemsBySection.set(item.sectionId, items);
+    }
+  }
   const models: SectionModel[] = [];
-  for (const [sectionId, raw] of Object.entries(plan.sections)) {
+  for (const [sectionId, raw] of Object.entries(sections)) {
     const { lines, lineIndices: _indices, ...header } = raw;
-    const items = plan.parts.flatMap((part) => Object.values(part.slots)).filter((item) => item.sectionId === sectionId);
+    const items = itemsBySection.get(sectionId) ?? [];
     const cells = items.map((item) => ({ ...scope, cellId: item.cellId, row: item.row, column: item.column,
       kind: item.kind, ...(item.seatId ? { seatId: item.seatId } : {}),
       ...(item.consumedNumber === undefined ? {} : { consumedNumber: item.consumedNumber }) }));
@@ -124,14 +133,20 @@ export function restoreSharedDraft(plan: SharedDraftPlan): SharedEditorInput {
 
       return seat;
     });
-    const editor = plan.editor.sections[sectionId];
+    const editor = editorSections[sectionId];
     requireValue(editor && typeof editor.initialNumbered === 'boolean', 'SHARED_EDITOR_REQUIRED');
     models.push({ section: { ...header, ...scope, sectionId,
       lineSettings: Object.values(lines as Record<string, { index: number }>).sort((a, b) => a.index - b.index), cells },
       seats, initialNumbered: editor.initialNumbered } as unknown as SectionModel);
   }
-  const result = { layout: validateLayout({ ...scope, sections: models.sort((a, b) => a.section.displayOrder - b.section.displayOrder),
-    assignments: [], ticketProtections: [] }),
+  return validateLayout({ ...scope, sections: models.sort((a, b) => a.section.displayOrder - b.section.displayOrder),
+    assignments: [], ticketProtections: [] });
+}
+
+/** 検証済みの構成と編集情報から、共有前の状態を完全に復元する。 */
+export function restoreSharedDraft(plan: SharedDraftPlan): SharedEditorInput {
+  const scope = { environmentId: plan.environmentId, performanceId: plan.performanceId };
+  const result = { layout: restoreSeatGeneration(scope, plan.sections, plan.parts, plan.editor.sections),
     ...(plan.editor.hasEditReasons ? { editReasons: plan.editor.reasons } : {}),
     ...(plan.editor.hasImageBindings ? { imageBindings: Object.fromEntries(Object.entries(plan.editor.sections)
       .filter(([, value]) => value.imageSlot !== undefined).map(([key, value]) => [key, value.imageSlot!])) } : {}) };
