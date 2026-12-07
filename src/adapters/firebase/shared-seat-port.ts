@@ -14,12 +14,14 @@ import { verifyVenueImage } from '../../domain/seats/venue-image.ts';
 import type { AuthorizationSnapshot } from '../../domain/authorization/types.ts';
 import { authorizeOnline } from '../../domain/authorization/policy.ts';
 import { validatePerformanceCalendar } from '../../domain/authorization/performance-calendar.ts';
+import { createConfirmedSeatCache } from '../../storage/confirmed-seat-cache.ts';
 
 interface Context {
   scope: Scope;
   root: string;
   deviceDatabase: Database;
   fetchCurrent(): Promise<{ snapshot: AuthorizationSnapshot; serverNow: number }>;
+  waitForFirstConnection(): Promise<void>;
 }
 
 export interface ConfirmedSeatGeneration {
@@ -178,10 +180,17 @@ export function createSharedSeatPort(context: Context) {
 
   /** 現在の確定先を確認し、構成世代が変わったときだけ座席本文を取得し直す。 */
   async function readConfirmedLayout(): Promise<ConfirmedSeatGeneration | null> {
-    await authorize();
+    await context.waitForFirstConnection();
+    const actor = await authorize();
     const authorizationGeneration = confirmedAuthorizationGeneration;
+
+    /** 復号・保存中に本人、端末、通信の状態が変わった場合は現在の結果を返さない。 */
+    function assertCurrent() {
+      requireValue(confirmedAuthorizationGeneration === authorizationGeneration, 'AUTHORIZATION_RECHECK_REQUIRED');
+    }
+
     const head = await read('head');
-    requireValue(confirmedAuthorizationGeneration === authorizationGeneration, 'AUTHORIZATION_RECHECK_REQUIRED');
+    assertCurrent();
     if (!head) return null;
 
     checkScope(head, scope);
@@ -193,6 +202,17 @@ export function createSharedSeatPort(context: Context) {
       return structuredClone({ ...version, sections: cached.sections });
     }
 
+    const disk = createConfirmedSeatCache({ ...scope, deviceUid: actor.deviceAuthUid,
+      humanUid: actor.role.humanUid, storageEpoch: actor.device.storageEpoch }, assertCurrent);
+    // 端末保存が使えない場合も、認可を確認できたオンラインの読取りは可能とする。
+    const savedSections = await disk.read(version).catch(() => null);
+    assertCurrent();
+    if (savedSections) {
+      confirmedCache = { ...version, sections: savedSections };
+
+      return structuredClone(confirmedCache);
+    }
+
     const [{ sections, parts }, editorSections] = await Promise.all([
       readGeneration(version.generation),
       read(`sharedDrafts/${version.generation}/sections`),
@@ -201,7 +221,9 @@ export function createSharedSeatPort(context: Context) {
     const restored = restoreSeatGeneration(scope, sections, parts, editorSections);
     requireValue(sharedCanonical(head) === sharedCanonical(await read('head')), 'CONFIRMED_LAYOUT_CHANGED');
     await authorize();
-    requireValue(confirmedAuthorizationGeneration === authorizationGeneration, 'AUTHORIZATION_RECHECK_REQUIRED');
+    assertCurrent();
+    await disk.write(version, restored.sections).catch(() => {});
+    assertCurrent();
 
     confirmedCache = { ...version, sections: restored.sections };
 

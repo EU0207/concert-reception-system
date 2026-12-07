@@ -352,13 +352,31 @@ export async function createAuthorizationPort(
     watch(deviceDatabase, `${root}/sessions/${deviceUid}`),
   ];
   let connectedOnce = false;
+  let markFirstConnection!: () => void;
+  const firstConnection = new Promise<void>((resolve) => { markFirstConnection = resolve; });
 
   disposers.push(
     onValue(ref(deviceDatabase, '.info/connected'), (value) => {
-      if (value.val() === true) connectedOnce = true;
+      if (value.val() === true) {
+        connectedOnce = true;
+        markFirstConnection();
+      }
       else if (connectedOnce) invalidate('network');
     }),
   );
+
+  /** 画面を開き直した直後は、既存の監視が最初の接続を通知するまで短時間だけ待つ。 */
+  async function waitForFirstConnection(): Promise<void> {
+    if (connectedOnce) return;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([firstConnection, new Promise<void>((resolve) => { timer = setTimeout(resolve, 5000); })]);
+      requireValue(connectedOnce && !disposed, 'NETWORK_RECONFIRMATION_REQUIRED');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   let controlWatched = false;
 
@@ -722,7 +740,7 @@ export async function createAuthorizationPort(
     verify: verified,
     serverNow,
   });
-  const sharedSeats = createSharedSeatPort({ scope, root, deviceDatabase, fetchCurrent });
+  const sharedSeats = createSharedSeatPort({ scope, root, deviceDatabase, fetchCurrent, waitForFirstConnection });
   listeners.add((reason) => sharedSeats.invalidateConfirmedLayout(reason === 'network'));
 
   return {
