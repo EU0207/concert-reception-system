@@ -2,10 +2,17 @@
 
 import { changeStage, createLayout, createSection, editUnassignedSeat, extendSection, numberInitial, reconfigureSection, renameSection, slideSection } from '../domain/seats/layout.ts';
 import type { CellKind, LayoutCell, Scope, SeatChangePlan, SectionInput, SlideSeatMapCommand } from '../domain/seats/types.ts';
-import { displayNumber, SeatDomainError, validateLayout } from '../domain/seats/validation.ts';
+import { checkScope, displayNumber, SeatDomainError, validateLayout } from '../domain/seats/validation.ts';
 import { createSeatDraftStore } from '../storage/seat-drafts.ts';
+import type { SeatOperationInput } from '../storage/seat-drafts.ts';
 import { ensureDeviceKey } from '../storage/device-vault.ts';
-import { button, el, showDialog } from './dom.ts';
+import type { DeviceKeyScope } from '../storage/device-vault.ts';
+import { createSeatDeliveryStore } from '../storage/seat-operation-delivery.ts';
+import { createSeatOperationController, withSeatOperationOwnership } from '../storage/seat-operation-controller.ts';
+import type { SeatOperationTransport } from '../storage/seat-operation-controller.ts';
+import { planSharedDraft } from '../domain/seats/shared-draft.ts';
+import type { SharedDraftBasis } from '../domain/seats/shared-draft.ts';
+import { actionGroup, button, el, showDialog } from './dom.ts';
 import type { EditorSession, LeaveChoice } from './navigation.ts';
 import { createSectionForm, openSectionExtension, openSectionForm, setSeatOptions } from './seat-layout-form.ts';
 import { planSectionSettings } from './seat-section-settings.ts';
@@ -14,7 +21,7 @@ import type { SeatCanvasView } from './seat-canvas-navigation.ts';
 import { openSectionSlide } from './seat-section-slide.ts';
 import { openIndividualSeatEdit } from './seat-individual-edit.ts';
 import { createVenueImageViewer } from './venue-images.ts';
-import type { ImageSlot } from '../domain/seats/venue-image.ts';
+import type { ImageSlot, VenueImageHead } from '../domain/seats/venue-image.ts';
 
 const evaluationBinding = {
   humanUid: 'local-evaluation-human',
@@ -27,6 +34,16 @@ const evaluationVersions = {
 };
 
 const cellLabels = { unset: '未', seat: '席', gap: '欠番', space: '空間', aisle: '通路' } satisfies Record<CellKind, string>;
+
+export interface SeatEditorInitialPublication {
+  binding: DeviceKeyScope;
+  basis: (SharedDraftBasis & { eventRevision: number }) | null;
+  roleRevision: number;
+  preparedRoleRevision: number;
+  imageHeads: Partial<Record<ImageSlot, VenueImageHead>>;
+  transport: SeatOperationTransport;
+  assertAuthorized(): void;
+}
 
 /** 入力を確かめて適用する。計算が拒否したときはダイアログ内に入力を残す。 */
 function editText(
@@ -72,15 +89,23 @@ export async function openSeatEditor(
   panel: HTMLElement,
   scope: Scope,
   confirmLeave: () => Promise<LeaveChoice>,
+  publication?: SeatEditorInitialPublication,
 ): Promise<EditorSession | undefined> {
-  const binding = { ...scope, ...evaluationBinding };
+  const binding = publication?.binding ?? { ...scope, ...evaluationBinding };
+  checkScope(binding, scope);
 
   /** 公演の編集画面が閉じられた後は、端末保存の処理を継続しない。 */
   function assertActive() {
     if (!panel.isConnected) throw new Error('SEAT_EDITOR_CLOSED');
+    publication?.assertAuthorized();
   }
 
   const store = createSeatDraftStore(binding, assertActive);
+  const delivery = publication && createSeatDeliveryStore(binding, assertActive);
+  const controller = publication && delivery && createSeatOperationController({
+    scope: binding, operations: store, delivery, transport: publication.transport,
+    assertAuthorized: assertActive, withOwnership: withSeatOperationOwnership,
+  });
   const status = el('p', '', '端末の下書きを確認しています。');
   status.setAttribute('role', 'status');
   panel.append(status);
@@ -88,12 +113,15 @@ export async function openSeatEditor(
   const draft = await store.loadLocalDraft();
   if (!draft) {
     assertActive();
-    await ensureDeviceKey(binding, true);
+    await ensureDeviceKey(binding, publication === undefined);
   }
   if (!panel.isConnected) return;
 
   const draftId = draft?.draftId ?? crypto.randomUUID();
-  const baseVersions = draft?.baseVersions ?? evaluationVersions;
+  const preparedBasis = publication?.basis;
+  const baseVersions = draft?.baseVersions ?? (preparedBasis ? {
+    ...evaluationVersions, controlRevision: preparedBasis.sourceControlRevision, calendarRevision: preparedBasis.calendarRevision,
+  } : evaluationVersions);
   let layout = draft ? validateLayout(draft.layout) : createLayout(scope);
   let savedLayout = layout;
   let editReasons = draft?.editReasons ?? {};
@@ -112,6 +140,11 @@ export async function openSeatEditor(
   let movingSeatId: string | undefined;
   let saving = false;
   let switching = false;
+  let publishing = false;
+  let publicationId = draft?.pendingInitialPublicationId;
+  let publishedRevision: number | undefined;
+  let publicationDraftRevision: number | undefined;
+  let retryReady = false;
   const sections = el('div', 'seat-sections');
   const actions = el('div', 'seat-actions');
   const settings = el('section', 'seat-settings');
@@ -122,6 +155,10 @@ export async function openSeatEditor(
   const result = el('p');
   const error = el('p');
   const storageNote = el('p', 'muted');
+  const publicationPanel = el('section', 'seat-section-details');
+  const publicationNotice = el('p', 'notice');
+  const publicationStatus = el('p', '');
+  publicationStatus.setAttribute('role', 'status');
   result.setAttribute('role', 'status');
   error.setAttribute('role', 'alert');
   const images = createVenueImageViewer({
@@ -149,18 +186,27 @@ export async function openSeatEditor(
 
   /** 最後の保存時刻と、その後に変更した内容の有無を表示する。 */
   function updateStatus() {
+    const currentDraftConfirmed = publishedRevision !== undefined && localRevision === publicationDraftRevision;
     const saved = savedAt === undefined ? '端末への保存前です。' :
-      `この端末に保存済み・未確定（${new Date(savedAt).toLocaleString('ja-JP')}）`;
+      `この端末に保存済み・${currentDraftConfirmed ? '確定済み' : '未確定'}（${new Date(savedAt).toLocaleString('ja-JP')}）`;
 
     status.textContent = saving ? '端末に下書きを保存しています。' :
       pendingSettings ? '席の設定を変更しています。「設定を反映」で変更前後を確認してください。' :
         dirty ? `未保存の変更があります。 ${saved}` : saved;
-    actions.querySelectorAll('button').forEach((node) => { node.disabled = saving || !!movingSeatId || !layout.sections.length; });
-    sections.inert = saving || pendingSettings;
-    settingsForm.inert = saving || !!movingSeatId;
-    sectionDetails.inert = saving || pendingSettings || !!movingSeatId;
-    add.disabled = saving || pendingSettings || !!movingSeatId;
-    sectionChoice.disabled = saving || switching || !!movingSeatId || layout.sections.length < 2;
+    const waitingForPublication = Boolean(publicationId && publishedRevision === undefined);
+    const locked = saving || publishing || waitingForPublication;
+    actions.querySelectorAll('button').forEach((node) => { node.disabled = locked || !!movingSeatId || !layout.sections.length; });
+    if (publication && (!preparedBasis || publicationId)) publishButton.disabled = true;
+    sections.inert = locked || pendingSettings;
+    settingsForm.inert = locked || !!movingSeatId;
+    sectionDetails.inert = locked || pendingSettings || !!movingSeatId;
+    add.disabled = locked || pendingSettings || !!movingSeatId;
+    sectionChoice.disabled = locked || switching || !!movingSeatId || layout.sections.length < 2;
+    publicationPanel.hidden = !publicationId;
+    publicationNotice.hidden = !waitingForPublication || publishing;
+    checkPublication.disabled = publishing;
+    resumePublication.disabled = publishing || !retryReady;
+    publicationActions.hidden = !waitingForPublication;
   }
 
   /** 計算が完了した編集案を表示し、端末保存が必要な状態にする。 */
@@ -551,7 +597,7 @@ export async function openSeatEditor(
   }
 
   /** 最後に読んだ版を条件に保存し、失敗時は入力と直前の保存情報を維持する。 */
-  async function save() {
+  async function save(operation?: SeatOperationInput) {
     if (saving) return false;
     if (images.isSaving()) {
       error.textContent = '画像を端末に保存しています。完了してから下書き保存してください。';
@@ -573,7 +619,16 @@ export async function openSeatEditor(
 
     try {
       const fixedImageBindings = { ...imageBindings };
-      const saved = await store.saveLocalDraft({ draftId, layout, baseVersions, editReasons, imageBindings: fixedImageBindings }, localRevision);
+      const fixedPublicationId = operation?.operationId ?? publicationId;
+      const input = { draftId, layout, baseVersions, editReasons, imageBindings: fixedImageBindings,
+        ...(fixedPublicationId === undefined ? {} : { pendingInitialPublicationId: fixedPublicationId }) };
+      const saved = operation
+        ? await store.prepareSeatOperation(input, localRevision, operation)
+        : await store.saveLocalDraft(input, localRevision);
+      if (operation) {
+        publicationId = operation.operationId;
+        publicationDraftRevision = saved.localRevision;
+      }
       localRevision = saved.localRevision;
       savedAt = saved.savedAt;
       savedLayout = layout;
@@ -595,6 +650,62 @@ export async function openSeatEditor(
       saving = false;
       updateStatus();
     }
+  }
+
+  /** 同じ固定操作を送信・確認し、確定の結果が得られた場合だけ座席版を表示する。 */
+  async function runPublication(action: 'send' | 'check' | 'retry') {
+    if (!controller || !publicationId || publishing) return;
+
+    publishing = true;
+    retryReady = false;
+    publicationStatus.textContent = action === 'check' ? '確定結果を確認しています。' : '座席を確定しています。';
+    updateStatus();
+    try {
+      const outcome = await controller.run(publicationId, action);
+      if (outcome.status === 'confirmed') {
+        publishedRevision = outcome.receipt.resultRevision;
+        publicationStatus.textContent = `座席を確定しました。座席版 ${publishedRevision}`;
+      } else if (outcome.status === 'conflict') {
+        publicationStatus.textContent = '公演または座席の版が変わりました。保存済みの下書きは保持しています。';
+      } else {
+        retryReady = true;
+        publicationStatus.textContent = '確定済みの記録が見つかりませんでした。保存済みの座席で確定を再開できます。';
+      }
+    } catch (cause) {
+      if (cause instanceof SeatDomainError && cause.code === 'RECENT_AUTH_REQUIRED') {
+        retryReady = true;
+        publicationStatus.textContent = '本人確認の有効時間が過ぎました。本人確認をやり直してから、座席の確定を再開してください。';
+      } else {
+        publicationStatus.textContent = '確定結果を確認できませんでした。通信状態を確認してから、確定結果を確認してください。';
+      }
+    } finally {
+      publishing = false;
+      updateStatus();
+    }
+  }
+
+  /** 確認した区画と基準版を固定し、端末へ保存できた場合だけ初回確定を始める。 */
+  function confirmInitialPublication() {
+    if (!publication || !preparedBasis || publicationId) return;
+    const body = el('p', '', `${layout.sections.length}区画の座席を公演の確定版として保存します。`);
+    const confirm = button('確定する', async () => {
+      dialog.close();
+      try {
+        const operationId = crypto.randomUUID();
+        if (Object.values(imageBindings).some((slot) => publication.imageHeads[slot]?.active !== true)) {
+          error.textContent = '確定に使用する会場画像の最新版を確認できません。画像の状態を確認してください。';
+          return;
+        }
+        const plan = planSharedDraft({ layout, editReasons, imageBindings }, preparedBasis, operationId, publication.imageHeads);
+        const operation: SeatOperationInput = { operationId, kind: 'commit',
+          expectedVersions: { ...baseVersions, roleRevision: publication.roleRevision, deviceRevision: publication.preparedRoleRevision },
+          command: { ...scope, eventRevision: preparedBasis.eventRevision, sharedPlan: plan } };
+        if (await save(operation)) await runPublication('send');
+      } catch {
+        error.textContent = '座席を確定できません。席の設定と公演の版を確認してください。';
+      }
+    });
+    const dialog = showDialog('確定保存の確認', body, [confirm]);
   }
 
   /** 保存先を確認し、実行を選んだ場合にだけこの端末へ保存する。 */
@@ -633,14 +744,29 @@ export async function openSeatEditor(
   const sectionLabel = el('label', 'seat-field', '表示する区画');
   sectionLabel.append(sectionChoice);
   sectionChoice.addEventListener('change', () => { void switchSection(); });
-  actions.append(
-    button('下書き保存', confirmDraftSave, 'button draft-save'),
-    button('下書きを共有', () => confirmOperation('下書きを共有'), 'button secondary'),
-    button('確定保存', () => confirmOperation('確定保存')),
-  );
+  const publishButton = button('確定保存', publication ? confirmInitialPublication : () => confirmOperation('確定保存'));
+  const checkPublication = button('確定結果を確認', () => { void runPublication('check'); }, 'button secondary');
+  const resumePublication = button('座席の確定を再開', () => { void runPublication('retry'); });
+  const publicationActions = el('div');
+  publicationActions.append(actionGroup(checkPublication, resumePublication));
+  publicationNotice.textContent = '前回の座席確定は結果を受け取る前に中断されました。';
+  publicationPanel.append(publicationNotice, publicationStatus, publicationActions);
+  actions.append(button('下書き保存', confirmDraftSave, 'button draft-save'));
+  if (!publication) actions.append(button('下書きを共有', () => confirmOperation('下書きを共有'), 'button secondary'));
+  actions.append(publishButton);
   settings.append(el('h2', '', '席の設定'), sectionLabel, add, settingsForm, sectionDetails, actions, error, result, storageNote);
+  if (publication) settings.append(publicationPanel);
   workspace.append(settings, sections);
   panel.append(workspace);
+  if (publicationId && delivery) {
+    const [previous, fixedOperation] = await Promise.all([delivery.read(publicationId), store.readPendingSeatOperation(publicationId)]);
+    if (!panel.isConnected) return;
+    publicationDraftRevision = fixedOperation?.draftRevision;
+    if (previous?.outcome.status === 'confirmed') {
+      publishedRevision = previous.outcome.receipt.resultRevision;
+      publicationStatus.textContent = `座席を確定しました。座席版 ${publishedRevision}`;
+    }
+  }
   renderSections();
   updateStatus();
 
@@ -648,7 +774,7 @@ export async function openSeatEditor(
     /** 保存対象になる変更があるかを離脱確認へ伝える。 */
     isDirty: () => dirty || pendingSettings || !!movingSeatId,
     /** 保存中は画面を維持し、保存完了後に離脱できるようにする。 */
-    isSaving: () => saving || switching || images.isSaving(),
+    isSaving: () => saving || publishing || switching || images.isSaving(),
     save,
     /** 保存済み下書きを維持したまま、画面上の変更を破棄する。 */
     discard: () => { dirty = false; movingSeatId = undefined; },
