@@ -321,9 +321,22 @@ export function createSharedSeatPort(context: Context) {
   /** 同じ操作IDの不変履歴から、通信中断後も初回確定の結果を回収する。 */
   async function lookupInitial(operation: PendingSeatOperation, inputDigest: string) {
     const { plan, eventRevision } = initialPlan(operation), id = plan.operationId;
-    await authorize();
+    const actor = await authorize();
     const result = await read(`operations/${id}`);
-    if (!result) return { status: await read(`sharedDrafts/${id}/meta`) ? 'preparing' as const : 'notFound' as const };
+    if (!result) {
+      const staging = await read(`sharedDrafts/${id}/meta`);
+      if (!staging) return { status: 'notFound' as const };
+
+      checkScope(staging, scope);
+      requireValue(staging.operationId === id && staging.generation === id && staging.sourceEventRevision === eventRevision &&
+        staging.inputDigest === inputDigest && staging.draftDigest === operation.draftDigest &&
+        staging.deviceUid === actor.deviceAuthUid && staging.humanUid === actor.role.humanUid &&
+        staging.sourceControlRevision === plan.sourceControlRevision && staging.calendarRevision === plan.calendarRevision &&
+        staging.roleRevision === operation.expectedVersions.roleRevision && staging.deviceRevision === operation.expectedVersions.deviceRevision,
+      'INITIAL_LAYOUT_STAGING_MISMATCH');
+
+      return { status: 'initialLayoutStaging' as const };
+    }
     checkScope(result, scope);
     requireValue(result.kind === 'publishInitialLayout' && result.operationId === id && result.generation === id &&
       result.publicationCheckId === id && result.resultRevision === 1 && result.inputDigest === inputDigest &&
