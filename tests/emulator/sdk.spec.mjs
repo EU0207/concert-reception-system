@@ -78,6 +78,7 @@ async function verifyInitialSeatPublication(page, interrupted) {
     }
     const lost = await controller.run(operationId, interrupted ? 'retry' : 'send').catch((error) => error.message);
     const checked = await controller.run(operationId, 'check');
+    window.confirmedSeatPort = port.sharedSeats;
     return { before, incomplete: incomplete[0].status, lost, checked, operationId, waiting, wrongInput, headAfterCheck };
   }, { scope, identity: { sub: randomUUID(), email: f.person.email }, interrupted });
   expect(result).toMatchObject({ before: null, incomplete: 'rejected', lost: 'FICTIONAL_RESPONSE_LOST',
@@ -89,6 +90,8 @@ async function verifyInitialSeatPublication(page, interrupted) {
   expect(actual.operations[result.operationId]).toMatchObject({ kind: 'publishInitialLayout', resultRevision: 1 });
   expect(actual.sharedHead).toBeUndefined();
   expect(actual.event).toEqual({ commit: { revision: 1, operationId: 'initialize' }, roster: { count: 0 }, reception: { '0000000000': 1 } });
+
+  return { rootUrl, query, actual };
 }
 
 test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
@@ -97,6 +100,48 @@ test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不�
 
 test('PUBLISH104-S02 初回座席の準備中断では、同じIDの明示再開でだけ確定できる', async ({ page }) => {
   await verifyInitialSeatPublication(page, true);
+});
+
+test('PUBLISH104-S03 確定済みの座席だけを読み、同じ構成の新しい表示版でも本文を再取得しない', async ({ page }) => {
+  const layoutReads = [];
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).port !== '9100') return;
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.startsWith('{') || !payload.endsWith('}') || !payload.includes('"a":"g"')) return;
+      const request = JSON.parse(payload).d;
+      const match = /\/(generations|sharedDrafts)\/[^/]+\/(.+)$/.exec(request?.b?.p ?? '');
+      if (request?.a === 'g' && match) layoutReads.push(match[1] + '/' + match[2]);
+    });
+  });
+  const { rootUrl, query, actual } = await verifyInitialSeatPublication(page, false);
+  layoutReads.length = 0;
+  const first = await page.evaluate(() => window.confirmedSeatPort.readConfirmedLayout());
+  expect(first).toMatchObject({ generation: actual.head.generation, layoutRevision: 1, viewRevision: 1 });
+  expect(first.sections[0].seats).toHaveLength(18);
+  expect(layoutReads.sort()).toEqual(['generations/meta', 'generations/parts', 'generations/sections', 'sharedDrafts/sections']);
+
+  layoutReads.length = 0;
+  const cached = await page.evaluate(async () => {
+    const snapshot = await window.confirmedSeatPort.readConfirmedLayout();
+    snapshot.sections[0].seats.length = 0;
+    return window.confirmedSeatPort.readConfirmedLayout();
+  });
+  expect(cached).toEqual(first);
+  expect(layoutReads).toEqual([]);
+
+  const headers = { authorization: 'Bearer owner', 'content-type': 'application/json' };
+  // 既存世代の表示だけが変わった状態を作り、構成本文の読み直しがないことを確認する。
+  const nextView = await fetch(`${rootUrl}/head/viewRevision.json?${query}`, { method: 'PUT', headers, body: '2' });
+  expect(nextView.status).toBe(200);
+  const latest = await page.evaluate(() => window.confirmedSeatPort.readConfirmedLayout());
+  expect(latest).toEqual({ ...first, viewRevision: 2 });
+  expect(layoutReads).toEqual([]);
+
+  const ownerUid = actual.operations[actual.head.operationId].humanUid;
+  const revoked = await fetch(`${rootUrl}/roles/${ownerUid}/active.json?${query}`, { method: 'PUT', headers, body: 'false' });
+  expect(revoked.status).toBe(200);
+  await expect(page.evaluate(() => window.confirmedSeatPort.readConfirmedLayout())).rejects.toThrow();
+  expect(layoutReads).toEqual([]);
 });
 
 test('SHARE104-S01 未採番と5画像を通常SDKで共有し、応答喪失・明示再開と独立端末での復元を確認する', async ({ page, browser }) => {

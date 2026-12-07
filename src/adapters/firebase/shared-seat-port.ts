@@ -2,12 +2,12 @@
 
 import { get, ref, set, update, serverTimestamp, query, orderByKey, startAfter, limitToFirst } from 'firebase/database';
 import type { Database } from 'firebase/database';
-import type { Scope } from '../../domain/seats/types.ts';
+import type { Scope, SectionModel } from '../../domain/seats/types.ts';
 import type { PendingSeatOperation } from '../../storage/seat-drafts.ts';
 import type { SeatOperationTransport } from '../../storage/seat-operation-controller.ts';
 import { seatOperationDigest } from '../../storage/seat-operation-controller.ts';
 import type { SeatOperationReceipt } from '../../storage/seat-operation-delivery.ts';
-import { sharedCanonical, sharedLabelKey, restoreSharedDraft } from '../../domain/seats/shared-draft.ts';
+import { sharedCanonical, sharedLabelKey, restoreSharedDraft, restoreSeatGeneration } from '../../domain/seats/shared-draft.ts';
 import type { SharedDraftPlan, SharedDraftBasis } from '../../domain/seats/shared-draft.ts';
 import { checkScope, positive, nonnegative, isId, requireValue } from '../../domain/seats/validation.ts';
 import { verifyVenueImage } from '../../domain/seats/venue-image.ts';
@@ -22,10 +22,25 @@ interface Context {
   fetchCurrent(): Promise<{ snapshot: AuthorizationSnapshot; serverNow: number }>;
 }
 
+export interface ConfirmedSeatGeneration {
+  generation: string;
+  layoutRevision: number;
+  viewRevision: number;
+  sections: SectionModel[];
+}
+
 /** 未解決の固定操作だけを送信し、他端末の共有版を巻き戻さない窓口を作る。 */
 export function createSharedSeatPort(context: Context) {
   const scope = structuredClone(context.scope);
   requireValue(context.root === `environments/${scope.environmentId}/performances/${scope.performanceId}`, 'SHARED_SCOPE_MISMATCH');
+  let confirmedCache: ConfirmedSeatGeneration | undefined;
+  let confirmedAuthorizationGeneration = 0;
+
+  /** 認可・通信の変化を取得中の処理へ伝え、本人・端末の失効時は本文を破棄する。 */
+  function invalidateConfirmedLayout(networkOnly = false) {
+    confirmedAuthorizationGeneration++;
+    if (!networkOnly) confirmedCache = undefined;
+  }
 
   /** 現在の通常管理権限を検査する。 */
   async function authorize() {
@@ -109,21 +124,17 @@ export function createSharedSeatPort(context: Context) {
     return result;
   }
 
-  /** 不変結果が指す候補・編集情報を分割取得し、元の製品型へ往復検証する。 */
-  async function readPlan(operationId: string): Promise<SharedDraftPlan> {
-    requireValue(isId(operationId), 'INVALID_OPERATION_ID');
-    await authorize();
-    const meta = await read(`sharedDrafts/${operationId}/meta`), gm = await read(`generations/${operationId}/meta`);
-    requireValue(meta?.schemaVersion === 1 && meta.operationId === operationId && meta.generation === operationId &&
-      gm?.schemaVersion === 2 && gm.phase === 'ready' &&
-      positive(gm.expectedParts) && gm.expectedParts <= 256 && positive(meta.sectionCount) && meta.sectionCount <= 16 &&
-      nonnegative(meta.imageCount) && meta.imageCount <= 5, 'INCOMPLETE_SHARED_DRAFT');
-    checkScope(meta, scope); checkScope(gm, scope);
-    const sections = await read(`generations/${operationId}/sections`) ?? {};
-    requireValue(Object.keys(sections).length === meta.sectionCount, 'INCOMPLETE_SHARED_DRAFT');
+  /** 確定した構成本文だけを領域ごとに取得する。管理用索引や座席以外のデータは含めない。 */
+  async function readGeneration(operationId: string) {
+    const prefix = `generations/${operationId}`;
+    const gm = await read(`${prefix}/meta`);
+    requireValue(gm?.schemaVersion === 2 && gm.phase === 'ready' && positive(gm.expectedParts) && gm.expectedParts <= 256 &&
+      positive(gm.expectedSections) && gm.expectedSections <= 16, 'INCOMPLETE_SHARED_DRAFT');
+    checkScope(gm, scope);
     // 部品単位の書込み検証は維持し、取得は本文だけをまとめて行う。索引は取得しない。
-    const storedParts = await read(`generations/${operationId}/parts`) ?? {};
-    requireValue(Object.keys(storedParts).length === gm.expectedParts, 'INCOMPLETE_SHARED_DRAFT');
+    const [sections, storedParts] = await Promise.all([read(`${prefix}/sections`), read(`${prefix}/parts`)]);
+    requireValue(sections && storedParts && Object.keys(sections).length === gm.expectedSections &&
+      Object.keys(storedParts).length === gm.expectedParts, 'INCOMPLETE_SHARED_DRAFT');
     const parts = [];
     for (let index = 0; index < gm.expectedParts; index++) {
       const part = storedParts[`p${index}`];
@@ -132,6 +143,21 @@ export function createSharedSeatPort(context: Context) {
       'INVALID_SHARED_PART');
       parts.push(part);
     }
+
+    return { sections, parts };
+  }
+
+  /** 不変結果が指す候補・編集情報を取得し、元の製品型へ往復検証する。 */
+  async function readPlan(operationId: string): Promise<SharedDraftPlan> {
+    requireValue(isId(operationId), 'INVALID_OPERATION_ID');
+    await authorize();
+    const meta = await read(`sharedDrafts/${operationId}/meta`);
+    requireValue(meta?.schemaVersion === 1 && meta.operationId === operationId && meta.generation === operationId &&
+      positive(meta.sectionCount) && meta.sectionCount <= 16 && nonnegative(meta.imageCount) && meta.imageCount <= 5,
+      'INCOMPLETE_SHARED_DRAFT');
+    checkScope(meta, scope);
+    const { sections, parts } = await readGeneration(operationId);
+    requireValue(Object.keys(sections).length === meta.sectionCount, 'INCOMPLETE_SHARED_DRAFT');
     const editorSections = await read(`sharedDrafts/${operationId}/sections`) ?? {};
     // RTDBは数値キー0～4の集合を配列として返すことがある。空き枠を除いた固定キーの辞書へ戻す。
     const images = Object.fromEntries(Object.entries(await read(`sharedDrafts/${operationId}/images`) ?? {})
@@ -148,6 +174,38 @@ export function createSharedSeatPort(context: Context) {
     await authorize();
 
     return plan;
+  }
+
+  /** 現在の確定先を確認し、構成世代が変わったときだけ座席本文を取得し直す。 */
+  async function readConfirmedLayout(): Promise<ConfirmedSeatGeneration | null> {
+    await authorize();
+    const authorizationGeneration = confirmedAuthorizationGeneration;
+    const head = await read('head');
+    requireValue(confirmedAuthorizationGeneration === authorizationGeneration, 'AUTHORIZATION_RECHECK_REQUIRED');
+    if (!head) return null;
+
+    checkScope(head, scope);
+    requireValue(head.schemaVersion === 2 && isId(head.generation) && positive(head.revision) && positive(head.viewRevision),
+      'INVALID_CONFIRMED_LAYOUT_HEAD');
+    const version = { generation: head.generation, layoutRevision: head.revision, viewRevision: head.viewRevision };
+    const cached = confirmedCache;
+    if (cached && cached.generation === version.generation && cached.layoutRevision === version.layoutRevision) {
+      return structuredClone({ ...version, sections: cached.sections });
+    }
+
+    const [{ sections, parts }, editorSections] = await Promise.all([
+      readGeneration(version.generation),
+      read(`sharedDrafts/${version.generation}/sections`),
+    ]);
+    requireValue(editorSections && Object.keys(editorSections).length === Object.keys(sections).length, 'INCOMPLETE_CONFIRMED_LAYOUT');
+    const restored = restoreSeatGeneration(scope, sections, parts, editorSections);
+    requireValue(sharedCanonical(head) === sharedCanonical(await read('head')), 'CONFIRMED_LAYOUT_CHANGED');
+    await authorize();
+    requireValue(confirmedAuthorizationGeneration === authorizationGeneration, 'AUTHORIZATION_RECHECK_REQUIRED');
+
+    confirmedCache = { ...version, sections: restored.sections };
+
+    return structuredClone(confirmedCache);
   }
 
   /** 操作IDと固定入力の結果が一致する場合だけ、受領記録を返す。 */
@@ -407,5 +465,6 @@ export function createSharedSeatPort(context: Context) {
 
   const transport: SeatOperationTransport = { lookup, canSend, send, verifyApplied };
   const initialTransport: SeatOperationTransport = { lookup: lookupInitial, canSend: canPublishInitial, send: sendInitial, verifyApplied };
-  return { basis, transport, readCurrent, initialPublication: { basis: initialBasis, transport: initialTransport } };
+  return { basis, transport, readCurrent, readConfirmedLayout, invalidateConfirmedLayout,
+    initialPublication: { basis: initialBasis, transport: initialTransport } };
 }

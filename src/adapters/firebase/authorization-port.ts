@@ -722,6 +722,8 @@ export async function createAuthorizationPort(
     verify: verified,
     serverNow,
   });
+  const sharedSeats = createSharedSeatPort({ scope, root, deviceDatabase, fetchCurrent });
+  listeners.add((reason) => sharedSeats.invalidateConfirmedLayout(reason === 'network'));
 
   return {
     devices: createDeviceManagementPort({ deviceDatabase, root, verify: verified, fetchCurrent }),
@@ -759,7 +761,7 @@ export async function createAuthorizationPort(
       serverNow,
     }),
     images: createVenueImagePort({ scope, root, deviceDatabase, fetchCurrent }),
-    sharedSeats: createSharedSeatPort({ scope, root, deviceDatabase, fetchCurrent }),
+    sharedSeats,
     fetchCurrent,
     initializePerformanceControl,
     initializePerformanceBusiness,
@@ -789,6 +791,7 @@ export async function createAuthorizationPort(
     /** 認証・台帳の監視を停止し、取得済みの本人確認値を破棄する。 */
     dispose: () => {
       disposed = true;
+      sharedSeats.invalidateConfirmedLayout();
 
       for (const dispose of disposers) dispose();
 
