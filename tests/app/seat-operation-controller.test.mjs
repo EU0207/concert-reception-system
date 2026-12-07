@@ -139,6 +139,19 @@ test('SHARE104-T04 共有の準備途中は照会だけでは進めず、同じ�
   assert.equal(f.calls.filter((call) => call === 'send').length, 1);
 });
 
+test('PUBLISH104-T02 初回座席の再開直前に先行要求が確定した場合は同じ結果を照会する', async () => {
+  const f = fixture();
+  f.setRemote({ status: 'initialLayoutStaging' });
+  assert.equal((await f.controller.run(f.operation.operationId, 'check')).status, 'unknown');
+  f.transport.canSend = async () => {
+    f.setRemote({ status: 'confirmed', receipt: { operationId: f.operation.operationId,
+      kind: 'commit', inputDigest: await seatOperationDigest(f.operation), resultRevision: 1 } });
+    return false;
+  };
+  assert.equal((await f.controller.run(f.operation.operationId, 'retry')).status, 'confirmed');
+  assert(!f.calls.includes('send'));
+});
+
 for (const field of ['operationId', 'inputDigest', 'kind', 'resultRevision']) {
   test(`DD91-T41 結果の${field}不一致を確定扱いにしない`, async () => {
     const f = fixture();

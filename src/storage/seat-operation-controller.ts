@@ -9,6 +9,7 @@ import { checkScope, isId, requireValue } from '../domain/seats/validation.ts';
 export type SeatRemoteResult =
   | { status: 'notFound' }
   | { status: 'preparing' }
+  | { status: 'initialLayoutStaging' }
   | { status: 'conflict' }
   | { status: 'confirmed'; receipt: SeatOperationReceipt };
 
@@ -94,9 +95,10 @@ export function createSeatOperationController(context: ControllerContext) {
       /** 結果の照合と同じ確定版の検査を終えてから、終端状態を保存する。 */
       async function reconcile(result: SeatRemoteResult): Promise<SeatDeliveryOutcome | null> {
         context.assertAuthorized();
-        requireValue(result && ['notFound', 'preparing', 'conflict', 'confirmed'].includes(result.status), 'INVALID_SEAT_REMOTE_RESULT');
+        requireValue(result && ['notFound', 'preparing', 'initialLayoutStaging', 'conflict', 'confirmed'].includes(result.status)
+          && (result.status !== 'initialLayoutStaging' || operation.kind === 'commit'), 'INVALID_SEAT_REMOTE_RESULT');
         if (result.status === 'notFound') return null;
-        if (result.status === 'preparing') {
+        if (result.status === 'preparing' || result.status === 'initialLayoutStaging') {
           if (!local) local = await context.delivery.write(operationId, digest, 0, { status: 'unknown' });
           context.assertAuthorized();
 
@@ -114,15 +116,22 @@ export function createSeatOperationController(context: ControllerContext) {
         return structuredClone(local.outcome);
       }
 
-      const known = await reconcile(await context.transport.lookup(structuredClone(operation), digest));
-      // 構成共有の準備だけは、固定入力と全基準版を再照合した明示操作で再開できる。
-      // 確定処理のpreparingを、同じ条件で再送可能とは扱わない。
-      if (known && !(action === 'retry' && operation.kind === 'share' && known.status === 'unknown')) return known;
+      const remote = await context.transport.lookup(structuredClone(operation), digest);
+      const known = await reconcile(remote);
+      // 初回構成は同一IDの確定を一度しか許さない。固定済み候補に限り、利用者の明示操作で残りを進める。
+      const resume = action === 'retry' && (remote.status === 'initialLayoutStaging' ||
+        (operation.kind === 'share' && remote.status === 'preparing'));
+      if (known && !resume) return known;
       if (action === 'check') return local ? { status: 'unknown' } : { status: 'notFound' };
 
       const allowed = await context.transport.canSend(structuredClone(operation));
       context.assertAuthorized();
       if (!allowed) {
+        if (resume && remote.status === 'initialLayoutStaging') {
+          // 照会後に先行する確定で版が進んだ場合は、同じIDの結果で復帰する。
+          const later = await context.transport.lookup(structuredClone(operation), digest);
+          if (later.status === 'confirmed') return (await reconcile(later))!;
+        }
         // 先行要求の確定で版が進んだ可能性がある。再送不可と、サーバーの不変な拒否結果を混同しない。
         if (!local) local = await context.delivery.write(operationId, digest, 0, { status: 'unknown' });
         context.assertAuthorized();

@@ -7,7 +7,8 @@ import { createPerformanceCalendar } from '../../src/domain/authorization/perfor
 const project = 'demo-concert-reception-product';
 const performanceId = '00000000-0000-4000-8000-000000000002';
 
-test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
+/** 初回確定と照会を、途中までサーバーに保存されたケースでも通常SDKで確認する。 */
+async function verifyInitialSeatPublication(page, interrupted) {
   const f = await signedIn(page);
   const scope = { environmentId: f.environmentId, performanceId };
   await seed(f.environmentId, f.person.uid, f.deviceUid, 'owner');
@@ -19,14 +20,14 @@ test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不�
   });
   expect(response.status).toBe(200);
 
-  const result = await page.evaluate(async ({ scope, identity }) => {
+  const result = await page.evaluate(async ({ scope, identity, interrupted }) => {
     const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
     const { linkFictionalGoogle, getFictionalDeviceDatabase, get, ref, set } = await import('/tests/emulator/sdk-fixture.mjs');
     const { createLayout, createSection, numberInitial } = await import('/src/domain/seats/layout.ts');
     const { planSharedDraft } = await import('/src/domain/seats/shared-draft.ts');
     const { createSeatDraftStore } = await import('/src/storage/seat-drafts.ts');
     const { createSeatDeliveryStore } = await import('/src/storage/seat-operation-delivery.ts');
-    const { createSeatOperationController, withSeatOperationOwnership } = await import('/src/storage/seat-operation-controller.ts');
+    const { createSeatOperationController, seatOperationDigest, withSeatOperationOwnership } = await import('/src/storage/seat-operation-controller.ts');
     const { ensureDeviceKey } = await import('/src/storage/device-vault.ts');
     await linkFictionalGoogle(window.testPrincipals, identity);
     const port = await createAuthorizationPort(window.testPrincipals, scope, { emulatorDatabasePort: 9100 });
@@ -59,18 +60,43 @@ test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不�
         /** 確定書込みの後に呼出し側が応答を受け取れなかった状態を再現する。 */
         async send(op) { await transport.send(op); throw Error('FICTIONAL_RESPONSE_LOST'); } },
       assertAuthorized() {}, withOwnership: withSeatOperationOwnership });
-    const lost = await controller.run(operationId, 'send').catch((error) => error.message);
+    let waiting, wrongInput, headAfterCheck;
+    if (interrupted) {
+      // 準備要求の最初だけが受理され、確定要求に到達する前に通信が途切れた状態を作る。
+      const fixed = await operations.readPendingSeatOperation(operationId);
+      await set(ref(db, `${root}/sharedDrafts/${operationId}/meta`), {
+        ...scope, schemaVersion: 1, operationId, generation: operationId, humanUid: binding.humanUid, deviceUid: binding.deviceUid,
+        baseLayoutGeneration: '', baseLayoutRevision: 0, sourceControlRevision: versions.controlRevision,
+        calendarRevision: versions.calendarRevision, sourceEventRevision: basis.eventRevision,
+        expectedSharedRevision: basis.expectedSharedRevision, sectionCount: 1, reasonCount: 0, imageCount: 0,
+        hasEditReasons: false, hasImageBindings: false, inputDigest: await seatOperationDigest(fixed),
+        draftDigest: fixed.draftDigest, roleRevision: 1, deviceRevision: 1,
+      });
+      wrongInput = await transport.lookup(fixed, '0'.repeat(64)).catch((error) => error.message);
+      waiting = (await controller.run(operationId, 'check')).status;
+      headAfterCheck = (await get(ref(db, `${root}/head`))).val();
+    }
+    const lost = await controller.run(operationId, interrupted ? 'retry' : 'send').catch((error) => error.message);
     const checked = await controller.run(operationId, 'check');
-    return { before, incomplete: incomplete[0].status, lost, checked, operationId };
-  }, { scope, identity: { sub: randomUUID(), email: f.person.email } });
+    return { before, incomplete: incomplete[0].status, lost, checked, operationId, waiting, wrongInput, headAfterCheck };
+  }, { scope, identity: { sub: randomUUID(), email: f.person.email }, interrupted });
   expect(result).toMatchObject({ before: null, incomplete: 'rejected', lost: 'FICTIONAL_RESPONSE_LOST',
     checked: { status: 'confirmed', receipt: { kind: 'commit', resultRevision: 1, operationId: result.operationId } } });
+  if (interrupted) expect(result).toMatchObject({ waiting: 'unknown', wrongInput: 'INITIAL_LAYOUT_STAGING_MISMATCH', headAfterCheck: null });
   const actual = await (await fetch(`${rootUrl}.json?${query}`, { headers: { authorization: 'Bearer owner' } })).json();
   expect(actual.head).toMatchObject({ revision: 1, viewRevision: 1, generation: result.operationId });
   expect(actual.publicationChecks[result.operationId]).toMatchObject({ phase: 'published', sourceEventRevision: 1 });
   expect(actual.operations[result.operationId]).toMatchObject({ kind: 'publishInitialLayout', resultRevision: 1 });
   expect(actual.sharedHead).toBeUndefined();
   expect(actual.event).toEqual({ commit: { revision: 1, operationId: 'initialize' }, roster: { count: 0 }, reception: { '0000000000': 1 } });
+}
+
+test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
+  await verifyInitialSeatPublication(page, false);
+});
+
+test('PUBLISH104-S02 初回座席の準備中断では、同じIDの明示再開でだけ確定できる', async ({ page }) => {
+  await verifyInitialSeatPublication(page, true);
 });
 
 test('SHARE104-S01 未採番と5画像を通常SDKで共有し、応答喪失・明示再開と独立端末での復元を確認する', async ({ page, browser }) => {
