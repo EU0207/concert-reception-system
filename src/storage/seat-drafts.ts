@@ -16,6 +16,7 @@ interface DraftInput {
   editReasons?: Record<string, string>;
   imageBindings?: Record<string, ImageSlot>;
   pendingInitialPublicationId?: string;
+  pendingShareId?: string;
 }
 
 interface LocalDraft extends DraftInput {
@@ -47,6 +48,7 @@ const draftVersionKeys = [
 function validateDraft(scope: DeviceKeyScope, input: DraftInput): void {
   requireValue(isId(input.draftId) && input.baseVersions && input.layout, 'INVALID_SEAT_DRAFT');
   requireValue(input.pendingInitialPublicationId === undefined || isId(input.pendingInitialPublicationId), 'INVALID_SEAT_OPERATION');
+  requireValue(input.pendingShareId === undefined || isId(input.pendingShareId), 'INVALID_SEAT_OPERATION');
   requireValue(draftVersionKeys.every((key) => nonnegative(input.baseVersions[key])), 'INVALID_SEAT_VERSIONS');
   requireValue(input.baseVersions.calendarRevision === undefined || positive(input.baseVersions.calendarRevision), 'INVALID_SEAT_VERSIONS');
   checkScope(input.layout, scope);
@@ -313,8 +315,8 @@ export function createSeatDraftStore(scope: DeviceKeyScope, assertAuthorized: ()
       'INVALID_SEAT_OPERATION',
     );
     checkScope(fixedOperation.command, binding);
-    requireValue(fixedInput.pendingInitialPublicationId === undefined ||
-      (fixedOperation.kind === 'commit' && fixedInput.pendingInitialPublicationId === fixedOperation.operationId), 'INVALID_SEAT_OPERATION');
+    const pendingId = fixedOperation.kind === 'commit' ? fixedInput.pendingInitialPublicationId : fixedInput.pendingShareId;
+    requireValue(pendingId === undefined || pendingId === fixedOperation.operationId, 'INVALID_SEAT_OPERATION');
     requireValue(
       fixedInput.baseVersions &&
         draftVersionKeys.every((version) => fixedOperation.expectedVersions[version] === fixedInput.baseVersions[version]) &&
