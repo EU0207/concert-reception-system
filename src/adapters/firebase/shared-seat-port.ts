@@ -72,8 +72,8 @@ export function createSharedSeatPort(context: Context) {
   }
 
   /** 固定入力と操作ID・基準版から、送信対象の共有案を取り出す。 */
-  function fixed(operation: PendingSeatOperation): SharedDraftPlan {
-    requireValue(operation.kind === 'share' && operation.draftSnapshot && operation.command.sharedPlan, 'SHARED_PLAN_REQUIRED');
+  function fixed(operation: PendingSeatOperation, kind: 'share' | 'commit' = 'share'): SharedDraftPlan {
+    requireValue(operation.kind === kind && operation.draftSnapshot && operation.command.sharedPlan, 'SHARED_PLAN_REQUIRED');
     const plan = structuredClone(operation.command.sharedPlan) as SharedDraftPlan;
     requireValue(operation.expectedVersions.assignmentRevision === 0 && operation.expectedVersions.ticketRevision === 0 &&
       operation.expectedVersions.attendeeRevision === 0, 'SHARED_VENUE_LAYOUT_ONLY');
@@ -121,9 +121,12 @@ export function createSharedSeatPort(context: Context) {
     checkScope(meta, scope); checkScope(gm, scope);
     const sections = await read(`generations/${operationId}/sections`) ?? {};
     requireValue(Object.keys(sections).length === meta.sectionCount, 'INCOMPLETE_SHARED_DRAFT');
+    // 部品単位の書込み検証は維持し、取得は本文だけをまとめて行う。索引は取得しない。
+    const storedParts = await read(`generations/${operationId}/parts`) ?? {};
+    requireValue(Object.keys(storedParts).length === gm.expectedParts, 'INCOMPLETE_SHARED_DRAFT');
     const parts = [];
     for (let index = 0; index < gm.expectedParts; index++) {
-      const part = await read(`generations/${operationId}/parts/p${index}`);
+      const part = storedParts[`p${index}`];
       requireValue(part && part.index === index && positive(part.count) && part.count <= 16 &&
         Object.keys(part.slots ?? {}).length === part.count && new TextEncoder().encode(JSON.stringify(part)).length <= 65536,
       'INVALID_SHARED_PART');
@@ -174,10 +177,9 @@ export function createSharedSeatPort(context: Context) {
       actor.device.preparedRoleRevision === operation.expectedVersions.deviceRevision;
   }
 
-  /** 端末に固定された構成・編集情報を準備し、共有選択版と結果だけを一体更新する。 */
-  async function send(operation: PendingSeatOperation) {
-    const plan = fixed(operation), id = plan.operationId;
-    requireValue(await canSend(operation), 'STALE_SHARED_DRAFT');
+  /** 明示操作で固定した構成と索引を準備し、確定・共有の選択先はここでは変更しない。 */
+  async function stage(operation: PendingSeatOperation, plan: SharedDraftPlan, sourceEventRevision?: number) {
+    const id = plan.operationId;
     const actor = await authorize(), digest = await seatOperationDigest(operation);
     const meta = { ...scope, schemaVersion: 1, operationId: id, generation: id,
       humanUid: actor.role.humanUid, deviceUid: actor.deviceAuthUid, baseLayoutGeneration: plan.baseLayoutGeneration,
@@ -186,7 +188,8 @@ export function createSharedSeatPort(context: Context) {
       sectionCount: Object.keys(plan.sections).length, reasonCount: Object.keys(plan.editor.reasons).length,
       imageCount: Object.keys(plan.editor.images).length, hasEditReasons: plan.editor.hasEditReasons,
       hasImageBindings: plan.editor.hasImageBindings, inputDigest: digest, draftDigest: operation.draftDigest,
-      roleRevision: operation.expectedVersions.roleRevision, deviceRevision: operation.expectedVersions.deviceRevision };
+      roleRevision: operation.expectedVersions.roleRevision, deviceRevision: operation.expectedVersions.deviceRevision,
+      ...(sourceEventRevision === undefined ? {} : { sourceEventRevision }) };
     await putOnce(`sharedDrafts/${id}/meta`, meta);
     for (const [slot, image] of Object.entries(plan.editor.images)) await putOnce(`sharedDrafts/${id}/images/${slot}`, image);
     const reservation = { ...scope, schemaVersion: 4, operationId: id, generation: id, deviceUid: actor.deviceAuthUid,
@@ -207,11 +210,18 @@ export function createSharedSeatPort(context: Context) {
       receivedCells: 0, sectionCellTotal: 0, revision: 1, lastSection: '', lastPart: '' };
     const liveMeta = await read(`generations/${id}/meta`);
     if (!liveMeta) await set(ref(context.deviceDatabase, `${context.root}/generations/${id}/meta`), gm);
+    const [existingSections, existingParts]: [Record<string, unknown>, Record<string, unknown>] = await Promise.all([
+      liveMeta?.sectionCursor ? read(`generations/${id}/sections`) : {},
+      liveMeta?.cursor ? read(`generations/${id}/parts`) : {},
+    ]);
+    requireValue(existingSections && existingParts &&
+      Object.keys(existingSections).length === (liveMeta?.sectionCursor ?? 0) &&
+      Object.keys(existingParts).length === (liveMeta?.cursor ?? 0), 'SHARED_CONTENT_CONFLICT');
     for (const [sectionId, section] of Object.entries(plan.sections)) {
       gm = { ...gm, revision: gm.revision + 1, sectionCursor: gm.sectionCursor + 1, lastSection: sectionId,
         sectionCellTotal: gm.sectionCellTotal + Number(section.rows) * Number(section.columns) };
-      const old = await read(`generations/${id}/sections/${sectionId}`);
-      if (old) requireValue(sharedCanonical(old) === sharedCanonical(section), 'SHARED_CONTENT_CONFLICT');
+      if (gm.sectionCursor <= (liveMeta?.sectionCursor ?? 0))
+        requireValue(sharedCanonical(existingSections[sectionId]) === sharedCanonical(section), 'SHARED_CONTENT_CONFLICT');
       else await update(ref(context.deviceDatabase, context.root), {
         [`generations/${id}/meta`]: gm, [`generations/${id}/sections/${sectionId}`]: section,
         [`generations/${id}/sectionOrder/s${gm.sectionCursor - 1}`]: sectionId });
@@ -219,8 +229,10 @@ export function createSharedSeatPort(context: Context) {
     for (const part of plan.parts) {
       const partId = `p${part.index}`;
       gm = { ...gm, revision: gm.revision + 1, cursor: gm.cursor + 1, receivedCells: gm.receivedCells + part.count, lastPart: partId };
-      const old = await read(`generations/${id}/parts/${partId}`);
-      if (old) { requireValue(sharedCanonical(old) === sharedCanonical(part), 'SHARED_CONTENT_CONFLICT'); continue; }
+      if (gm.cursor <= (liveMeta?.cursor ?? 0)) {
+        requireValue(sharedCanonical(existingParts[partId]) === sharedCanonical(part), 'SHARED_CONTENT_CONFLICT');
+        continue;
+      }
       const paths: Record<string, unknown> = { [`generations/${id}/meta`]: gm, [`generations/${id}/parts/${partId}`]: part };
       for (const [slot, item] of Object.entries(part.slots)) {
         const point = { part: partId, slot }, prefix = `generations/${id}`;
@@ -240,6 +252,15 @@ export function createSharedSeatPort(context: Context) {
     const finalMeta = await read(`generations/${id}/meta`);
     if (finalMeta.phase !== 'ready') await set(ref(context.deviceDatabase, `${context.root}/generations/${id}/meta`), ready);
     else requireValue(sharedCanonical(finalMeta) === sharedCanonical(ready), 'SHARED_CONTENT_CONFLICT');
+
+    return { actor, digest };
+  }
+
+  /** 共有選択版と結果だけを一体更新する。 */
+  async function send(operation: PendingSeatOperation) {
+    const plan = fixed(operation), id = plan.operationId;
+    requireValue(await canSend(operation), 'STALE_SHARED_DRAFT');
+    const { actor, digest } = await stage(operation, plan);
     requireValue(await canSend(operation), 'STALE_SHARED_DRAFT');
     const resultRevision = plan.expectedSharedRevision + 1;
     await update(ref(context.deviceDatabase, context.root), {
@@ -249,6 +270,67 @@ export function createSharedSeatPort(context: Context) {
         baseLayoutGeneration: plan.baseLayoutGeneration, baseLayoutRevision: plan.baseLayoutRevision, referenceId: id,
         inputDigest: digest, humanUid: actor.role.humanUid, deviceUid: actor.deviceAuthUid, committedAt: serverTimestamp() },
     });
+  }
+
+  /** 初回確定の対象となる構成・業務・暦の版を読み取る。 */
+  async function initialBasis() {
+    const current = await basis();
+    const eventRevision: unknown = await read('event/commit/revision');
+    requireValue(current.baseLayoutRevision === 0 && positive(eventRevision), 'INITIAL_LAYOUT_BASIS_REQUIRED');
+
+    return { ...current, eventRevision };
+  }
+
+  /** 確定済みレイアウトがない時点の固定入力と、既存業務版を取り出す。 */
+  function initialPlan(operation: PendingSeatOperation) {
+    const plan = fixed(operation, 'commit'), eventRevision = operation.command.eventRevision;
+    requireValue(plan.baseLayoutRevision === 0 && plan.baseLayoutGeneration === '' && positive(eventRevision), 'INVALID_INITIAL_LAYOUT_PLAN');
+
+    return { plan, eventRevision };
+  }
+
+  /** 構成に加えて既存業務と操作者の版も合う場合だけ初回確定を許可する。 */
+  async function canPublishInitial(operation: PendingSeatOperation) {
+    const { plan, eventRevision } = initialPlan(operation);
+    const actor = await authorize(), current = await basis();
+    return current.baseLayoutRevision === 0 && current.sourceControlRevision === plan.sourceControlRevision &&
+      current.calendarRevision === plan.calendarRevision && current.expectedSharedRevision === plan.expectedSharedRevision &&
+      actor.state === 'preparing' && actor.role.revision === operation.expectedVersions.roleRevision &&
+      actor.device.preparedRoleRevision === operation.expectedVersions.deviceRevision &&
+      await read('event/commit/revision') === eventRevision;
+  }
+
+  /** 確定構成・検査結果・操作履歴を一度に書き込み、名簿や発券の現在版を保持する。 */
+  async function sendInitial(operation: PendingSeatOperation) {
+    const { plan, eventRevision } = initialPlan(operation), id = plan.operationId;
+    requireValue(await canPublishInitial(operation), 'STALE_INITIAL_LAYOUT');
+    const { actor, digest } = await stage(operation, plan, eventRevision);
+    requireValue(await canPublishInitial(operation), 'STALE_INITIAL_LAYOUT');
+    const version = { sourceControlRevision: plan.sourceControlRevision, calendarRevision: plan.calendarRevision,
+      sourceEventRevision: eventRevision };
+    await update(ref(context.deviceDatabase, context.root), {
+      head: { ...scope, schemaVersion: 2, generation: id, operationId: id, publicationCheckId: id, revision: 1, viewRevision: 1 },
+      [`publicationChecks/${id}`]: { ...scope, ...version, operationId: id, candidateGeneration: id, phase: 'published',
+        deviceUid: actor.deviceAuthUid, humanUid: actor.role.humanUid, sourceHeadRevision: 0 },
+      [`operations/${id}`]: { ...scope, ...version, operationId: id, publicationCheckId: id, generation: id,
+        kind: 'publishInitialLayout', resultRevision: 1, inputDigest: digest, deviceUid: actor.deviceAuthUid,
+        humanUid: actor.role.humanUid, committedAt: serverTimestamp() },
+    });
+  }
+
+  /** 同じ操作IDの不変履歴から、通信中断後も初回確定の結果を回収する。 */
+  async function lookupInitial(operation: PendingSeatOperation, inputDigest: string) {
+    const { plan, eventRevision } = initialPlan(operation), id = plan.operationId;
+    await authorize();
+    const result = await read(`operations/${id}`);
+    if (!result) return { status: await read(`sharedDrafts/${id}/meta`) ? 'preparing' as const : 'notFound' as const };
+    checkScope(result, scope);
+    requireValue(result.kind === 'publishInitialLayout' && result.operationId === id && result.generation === id &&
+      result.publicationCheckId === id && result.resultRevision === 1 && result.inputDigest === inputDigest &&
+      result.sourceEventRevision === eventRevision && result.sourceControlRevision === plan.sourceControlRevision &&
+      result.calendarRevision === plan.calendarRevision && positive(result.committedAt), 'INITIAL_LAYOUT_RESULT_MISMATCH');
+
+    return { status: 'confirmed' as const, receipt: { operationId: id, kind: 'commit' as const, inputDigest, resultRevision: 1 } };
   }
 
   /** 編集情報の1件と進捗を一体追記し、部分保存で完了件数だけを増やさない。 */
@@ -268,7 +350,8 @@ export function createSharedSeatPort(context: Context) {
 
   /** 過去の結果でも同じ候補本文と全画像を照合し、現共有先から成功を推測しない。 */
   async function verifyApplied(operation: PendingSeatOperation, receipt: SeatOperationReceipt) {
-    const expected = fixed(operation), found = await lookup(operation, await seatOperationDigest(operation));
+    const expected = fixed(operation, operation.kind), digest = await seatOperationDigest(operation);
+    const found = await (operation.kind === 'commit' ? lookupInitial : lookup)(operation, digest);
     requireValue(found.status === 'confirmed' && sharedCanonical(found.receipt) === sharedCanonical(receipt), 'SHARED_RESULT_MISMATCH');
     requireValue(sharedCanonical(await readPlan(operation.operationId)) === sharedCanonical(expected), 'SHARED_CONTENT_CONFLICT');
     for (const [slot, image] of Object.entries(expected.editor.images)) {
@@ -310,5 +393,6 @@ export function createSharedSeatPort(context: Context) {
   }
 
   const transport: SeatOperationTransport = { lookup, canSend, send, verifyApplied };
-  return { basis, transport, readCurrent };
+  const initialTransport: SeatOperationTransport = { lookup: lookupInitial, canSend: canPublishInitial, send: sendInitial, verifyApplied };
+  return { basis, transport, readCurrent, initialPublication: { basis: initialBasis, transport: initialTransport } };
 }
