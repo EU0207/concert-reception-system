@@ -33,7 +33,8 @@ export interface ConfirmedSeatGeneration {
 
 /** 未解決の固定操作だけを送信し、他端末の共有版を巻き戻さない窓口を作る。 */
 export function createSharedSeatPort(context: Context) {
-  const scope = structuredClone(context.scope);
+  // 端末の識別情報を持つ呼出し元からも、公演の識別子だけを確定レコードへ渡す。
+  const scope = { environmentId: context.scope.environmentId, performanceId: context.scope.performanceId };
   requireValue(context.root === `environments/${scope.environmentId}/performances/${scope.performanceId}`, 'SHARED_SCOPE_MISMATCH');
   let confirmedCache: ConfirmedSeatGeneration | undefined;
   let confirmedAuthorizationGeneration = 0;
