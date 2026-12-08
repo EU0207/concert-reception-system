@@ -45,7 +45,10 @@ function passwordError(value: string): string {
 }
 
 /** 認証操作の重複と古い応答を防ぎ、入力画面と本人確認状態を表示する。 */
-export function createAuthenticationScreen(port: AuthenticationUiPort, preview = false, invitation?: InvitationAuthentication) {
+export function createAuthenticationScreen(
+  port: AuthenticationUiPort, preview = false, invitation?: InvitationAuthentication,
+  options?: { onIdentity(identity: HumanIdentity | null): void; acceptUnverifiedPassword?: boolean },
+) {
   const root = el('section', 'panel authentication-screen');
   let identity: HumanIdentity | null = null, initialized = false, busy = false, disposed = false, version = 0;
   let email = '', password = '', displayName = '', reauth = false, error = '', notice = '';
@@ -105,6 +108,7 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
       if (disposed || current !== version) return;
       identity = result;
       invitation?.onIdentity(identity);
+      options?.onIdentity(identity);
       notice = success;
       reauth = false;
     } catch (cause) {
@@ -123,6 +127,7 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
       if (!disposed && current === version) {
         identity = result; initialized = true; reauth = false; inputError = undefined;
         invitation?.onIdentity(identity);
+        options?.onIdentity(identity);
         render();
       }
     } catch {
@@ -217,7 +222,7 @@ export function createAuthenticationScreen(port: AuthenticationUiPort, preview =
       }
       renderEmailForm(actions, registration);
     } else {
-      const needsVerification = !identity.emailVerified && (!invitation || identity.provider !== 'password');
+      const needsVerification = !identity.emailVerified && (identity.provider !== 'password' || (!invitation && !options?.acceptUnverifiedPassword));
       root.append(el('p', 'pill', needsVerification ? 'メール確認が必要です'
         : preview ? '見本：本人認証後の表示' : invitation ? 'ログイン済み' : '本人認証済み'));
       const signedInEmail = identity.provider === 'password' ? invitation?.currentEmail(identity.uid) : null;

@@ -44,6 +44,7 @@ export interface SeatEditorInitialPublication {
   preparedRoleRevision: number;
   imageHeads: Partial<Record<ImageSlot, VenueImageHead>>;
   transport: SeatOperationTransport;
+  readImageHeads?(): Promise<Partial<Record<ImageSlot, VenueImageHead>>>;
   sharing?: {
     basis: SharedDraftBasis;
     transport: SeatOperationTransport;
@@ -167,6 +168,7 @@ export async function openSeatEditor(
   let shareConflict = false;
   let sharingNow = false;
   let importing = false;
+  let readingImageHeads = false;
   let shareRetryReady = false;
   let publishedRevision: number | undefined;
   let publicationDraftRevision: number | undefined;
@@ -224,7 +226,7 @@ export async function openSeatEditor(
         dirty ? `未保存の変更があります。 ${saved}` : saved;
     const waitingForPublication = Boolean(publicationId && publishedRevision === undefined);
     const waitingForShare = Boolean(sharing && shareId && sharedRevision === undefined);
-    const locked = saving || publishing || sharingNow || importing || waitingForPublication || waitingForShare;
+    const locked = saving || publishing || sharingNow || importing || readingImageHeads || waitingForPublication || waitingForShare;
     actions.querySelectorAll('button').forEach((node) => { node.disabled = locked || !!movingSeatId || !layout.sections.length; });
     if (publication && (!preparedBasis || publicationId)) publishButton.disabled = true;
     if (openShared) openShared.disabled = locked || switching;
@@ -737,6 +739,20 @@ export async function openSeatEditor(
     }
   }
 
+  /** 明示操作の時だけ公開画像を確認し、処理中は座席と画像の編集をロックする。 */
+  async function refreshImageHeads() {
+    if (!publication?.readImageHeads) return;
+    readingImageHeads = true;
+    updateStatus();
+    try {
+      imageHeads = await publication.readImageHeads();
+      assertActive();
+    } finally {
+      readingImageHeads = false;
+      updateStatus();
+    }
+  }
+
   /** 確認した区画と基準版を固定し、端末へ保存できた場合だけ初回確定を始める。 */
   function confirmInitialPublication() {
     const basis = preparedBasis;
@@ -746,6 +762,7 @@ export async function openSeatEditor(
       dialog.close();
       try {
         const operationId = crypto.randomUUID();
+        await refreshImageHeads();
         if (Object.values(imageBindings).some((slot) => imageHeads[slot]?.active !== true)) {
           error.textContent = '確定に使用する会場画像の最新版を確認できません。画像の状態を確認してください。';
           return;
@@ -830,6 +847,7 @@ export async function openSeatEditor(
           return;
         }
         const operationId = crypto.randomUUID();
+        await refreshImageHeads();
         const plan = planSharedDraft({ layout, editReasons, imageBindings }, basis, operationId, imageHeads);
         const operation: SeatOperationInput = { operationId, kind: 'share',
           expectedVersions: { ...baseVersions, roleRevision: publication.roleRevision, deviceRevision: publication.preparedRoleRevision },
@@ -1013,7 +1031,7 @@ export async function openSeatEditor(
     /** 保存対象になる変更があるかを離脱確認へ伝える。 */
     isDirty: () => dirty || pendingSettings || !!movingSeatId,
     /** 保存中は画面を維持し、保存完了後に離脱できるようにする。 */
-    isSaving: () => saving || publishing || sharingNow || importing || switching || images.isSaving(),
+    isSaving: () => saving || publishing || sharingNow || importing || readingImageHeads || switching || images.isSaving(),
     save,
     /** 保存済み下書きを維持したまま、画面上の変更を破棄する。 */
     discard: () => { dirty = false; movingSeatId = undefined; },

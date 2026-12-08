@@ -353,13 +353,21 @@ export function createSharedSeatPort(context: Context) {
     });
   }
 
-  /** 初回確定の対象となる構成・業務・暦の版を読み取る。 */
-  async function initialBasis() {
+  /** 座席編集の開始版を取得し、確定済みなら初回確定の入口を閉じる。 */
+  async function basisForEditor() {
     const current = await basis();
-    const eventRevision: unknown = await read('event/commit/revision');
-    requireValue(current.baseLayoutRevision === 0 && positive(eventRevision), 'INITIAL_LAYOUT_BASIS_REQUIRED');
+    if (current.baseLayoutRevision !== 0) return null;
 
+    const eventRevision: unknown = await read('event/commit/revision');
+    requireValue(positive(eventRevision), 'INITIAL_LAYOUT_BASIS_REQUIRED');
     return { ...current, eventRevision };
+  }
+
+  /** 初回確定に必要な構成・業務・暦の版を取得する。 */
+  async function initialBasis() {
+    const current = await basisForEditor();
+    requireValue(current, 'INITIAL_LAYOUT_BASIS_REQUIRED');
+    return current;
   }
 
   /** 確定済みレイアウトがない時点の固定入力と、既存業務版を取り出す。 */
@@ -496,5 +504,5 @@ export function createSharedSeatPort(context: Context) {
   const transport: SeatOperationTransport = { lookup, canSend, send, verifyApplied };
   const initialTransport: SeatOperationTransport = { lookup: lookupInitial, canSend: canPublishInitial, send: sendInitial, verifyApplied };
   return { basis, transport, readCurrent, assertReadable, readConfirmedLayout, invalidateConfirmedLayout,
-    initialPublication: { basis: initialBasis, transport: initialTransport } };
+    initialPublication: { basis: initialBasis, basisForEditor, transport: initialTransport } };
 }

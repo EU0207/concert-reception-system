@@ -80,7 +80,7 @@ export class AuthorizationController {
   }
 
   /** 正本の現在認可と本人・端末を確認し、オンライン操作を再開する。 */
-  async reconnect(): Promise<void> {
+  async reconnect(): Promise<AuthorizationSnapshot> {
     requireValue(!this.disposed, 'AUTHORIZATION_DISPOSED');
     this.lock('recheck');
     this.stateValue = 'checking';
@@ -100,6 +100,7 @@ export class AuthorizationController {
       this.offlineBlocked = false;
       this.stateValue = 'online';
       this.scheduleExpiry(serverNow);
+      return snapshot;
     } catch (error) {
       // 古い要求の失敗が、後から完了した新しい確認を上書きしないようにする。
       if (version === this.version) {
