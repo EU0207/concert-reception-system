@@ -72,6 +72,7 @@ test('DEVICE308-B01 承認・停止・解除・廃止を確認し、管理端末
   await expect(owner).toContainText('使用中のこの端末は停止できません');
   await change(page, owner, '廃止');
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('同じ管理者の別端末');
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveClass(/\bform-error\b/);
   await page.getByRole('dialog').getByRole('button', { name: 'キャンセル', exact: true }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

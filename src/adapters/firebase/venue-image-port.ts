@@ -5,7 +5,7 @@ import type { Database } from 'firebase/database';
 import type { Scope } from '../../domain/seats/types.ts';
 import { checkScope, isId, positive, requireValue } from '../../domain/seats/validation.ts';
 import type { VenueImageHead, VenueImagePayload, VenueImageOperation, ImageBank, ImageSlot } from '../../domain/seats/venue-image.ts';
-import { validateImageSlot, validateImageHead, verifyVenueImage, verifyImageOperation } from '../../domain/seats/venue-image.ts';
+import { IMAGE_SLOTS, validateImageSlot, validateImageHead, verifyVenueImage, verifyImageOperation } from '../../domain/seats/venue-image.ts';
 import { authorizeOnline } from '../../domain/authorization/policy.ts';
 import type { AuthorizationSnapshot } from '../../domain/authorization/types.ts';
 import { validatePerformanceCalendar } from '../../domain/authorization/performance-calendar.ts';
@@ -49,14 +49,26 @@ export function createVenueImagePort(context: Context) {
     return snapshot;
   }
 
-  /** 画像枠の公開先を取得する。別公演と不完全な版は返さない。 */
-  async function readHead(slot: ImageSlot): Promise<VenueImageHead | null> {
+  /** 確認済みの公演内で、画像本文を含まない公開先を読む。 */
+  async function readHeadValue(slot: ImageSlot): Promise<VenueImageHead | null> {
     validateImageSlot(slot);
-    await context.fetchCurrent();
     const head = await read(`images/${slot}/head`) as VenueImageHead | null;
     if (head) validateImageHead(head, scope);
 
     return head;
+  }
+
+  /** 認可確認の後、指定枠の公開先を取得する。 */
+  async function readHead(slot: ImageSlot) {
+    await context.fetchCurrent();
+    return readHeadValue(slot);
+  }
+
+  /** 共有・確定に必要な5枠の公開先を、一度の認可確認で並行取得する。 */
+  async function readHeads() {
+    await authorizeEdit();
+    const heads = await Promise.all(IMAGE_SLOTS.map(async (slot) => [slot, await readHeadValue(slot)] as const));
+    return Object.fromEntries(heads.flatMap(([slot, head]) => head?.active ? [[slot, head]] : []));
   }
 
   /** 画像の取得前後で公開先が同じ場合だけ、実体・ハッシュを検証した本文を返す。 */
@@ -140,5 +152,5 @@ export function createVenueImagePort(context: Context) {
     await set(ref(context.deviceDatabase, `${context.root}/images/${slot}/banks/${bank}`), null);
   }
 
-  return { readHead, readCurrent, result, publish, collect };
+  return { readHead, readHeads, readCurrent, result, publish, collect };
 }

@@ -339,6 +339,7 @@ test('画像削除の保存失敗では旧画像を保持し、明示した再�
   const dialog = page.getByRole('dialog', { name: '会場画像を削除', exact: true });
   await dialog.getByRole('button', { name: '削除する', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText('元の画像を保持');
+  await expect(dialog.getByRole('alert')).toHaveClass(/\bform-error\b/);
   await expect(viewer.locator('img')).toBeVisible();
   await page.evaluate(() => { window.failImageDelete = false; });
   await dialog.getByRole('button', { name: '削除する', exact: true }).click();

@@ -59,7 +59,20 @@ test('AUTH296-B02 重複送信・機密エラー・画面終了後の応答を�
     window.authTrial.screen = screen;
     document.body.replaceChildren(screen.element);
   });
+  await page.evaluate(() => { window.authTrial.port.password = async () => {
+    throw { code: 'auth/invalid-credential', message: 'SECRET-DO-NOT-DISPLAY' };
+  }; });
+  await page.getByLabel('メールアドレス').fill('fictional@example.invalid');
+  await page.getByLabel('パスワード', { exact: true }).fill('Wrong123');
+  await page.getByRole('button', { name: 'メールでログイン', exact: true }).click();
+  const formAlert = page.locator('form').getByRole('alert', { name: '' }).filter({ hasText: 'ログインできませんでした' });
+  await expect(formAlert).toContainText('メールアドレスとパスワードを確認');
+  await expect(formAlert).toBeFocused();
+  await expect(page.getByLabel('メールアドレス')).toHaveValue('fictional@example.invalid');
+  await expect(page.getByLabel('パスワード', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('パスワード', { exact: true })).not.toHaveAttribute('aria-invalid', 'true');
   await page.getByRole('button', { name: 'Googleでログイン', exact: true }).click();
+  await expect(formAlert).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Googleでログイン', exact: true })).toBeDisabled();
   await page.evaluate(() => document.querySelector('button').click());
   expect(await page.evaluate(() => window.authTrial.calls)).toBe(1);
