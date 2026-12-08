@@ -24,14 +24,19 @@ interface InvitationAuthentication {
 }
 
 type InvitationEntry = 'register' | 'login';
+type LoginMethod = 'email' | 'google';
 
 /** 資格情報を表示・保存せず、利用者が対処できる認証エラーだけを返す。 */
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown, method?: LoginMethod): string {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
   if (['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(code)) return 'ログインをキャンセルしました。';
   if (code === 'auth/popup-blocked') return 'ポップアップを許可して、もう一度お試しください。';
   if (code === 'auth/network-request-failed') return '接続を確認して、もう一度お試しください。';
   if (code === 'auth/too-many-requests') return 'しばらく待ってから、もう一度お試しください。';
+  if (method === 'email' && ['auth/invalid-credential', 'auth/invalid-login-credentials', 'auth/user-not-found',
+    'auth/wrong-password', 'auth/user-disabled', 'auth/invalid-email'].includes(code)) {
+    return 'メールアドレスとパスワードを確認して、もう一度お試しください。';
+  }
   return '本人確認ができませんでした。入力内容や接続を確認して、もう一度お試しください。';
 }
 
@@ -53,6 +58,7 @@ export function createAuthenticationScreen(
   let identity: HumanIdentity | null = null, initialized = false, busy = false, disposed = false, version = 0;
   let email = '', password = '', displayName = '', reauth = false, error = '', notice = '';
   let invitationEntry: InvitationEntry | undefined;
+  let failedLogin: LoginMethod | undefined;
   let inputError: { field: 'email' | 'password' | 'text'; reason: string } | undefined;
 
   /** メールとパスワードをDOMの値として入力し、HTML属性や保存先へ書き出さない。 */
@@ -81,6 +87,7 @@ export function createAuthenticationScreen(
   /** 入力欄に案内を表示し、修正する欄へフォーカスを移す。 */
   function showInputError(field: 'email' | 'password' | 'text', reason: string) {
     error = notice = '';
+    failedLogin = undefined;
     inputError = { field, reason };
     render();
     root.querySelector<HTMLInputElement>(`input[type="${field}"]`)?.focus();
@@ -97,10 +104,10 @@ export function createAuthenticationScreen(
   }
 
   /** 処理中は操作を止め、完了後の現在の本人だけを表示する。 */
-  async function act(action: () => Promise<void>, success = '') {
+  async function act(action: () => Promise<void>, success = '', method?: LoginMethod) {
     if (busy || disposed) return;
     const current = ++version;
-    busy = true; error = notice = ''; password = ''; inputError = undefined;
+    busy = true; error = notice = ''; password = ''; inputError = undefined; failedLogin = undefined;
     render();
     try {
       await action();
@@ -112,9 +119,16 @@ export function createAuthenticationScreen(
       notice = success;
       reauth = false;
     } catch (cause) {
-      if (!disposed && current === version) error = invitationFeedback(cause) ?? errorMessage(cause);
+      if (!disposed && current === version) {
+        error = invitationFeedback(cause) ?? errorMessage(cause, method);
+        failedLogin = method;
+      }
     } finally {
-      if (!disposed && current === version) { busy = false; render(); }
+      if (!disposed && current === version) {
+        busy = false;
+        render();
+        if (failedLogin) root.querySelector<HTMLElement>('[data-login-feedback]')?.focus();
+      }
     }
   }
 
@@ -140,8 +154,18 @@ export function createAuthenticationScreen(
     invitationEntry = entry;
     password = error = notice = '';
     inputError = undefined;
+    failedLogin = undefined;
     render();
     root.querySelector('h2')?.focus();
+  }
+
+  /** ログイン全体の失敗を、実行したボタンの近くで案内する。 */
+  function loginFeedback() {
+    const feedback = formError('ログインできませんでした');
+    feedback.element.tabIndex = -1;
+    feedback.element.dataset.loginFeedback = '';
+    feedback.show(error);
+    return feedback.element;
   }
 
   /** 選択した手続きの入力欄と送信ボタンだけを表示する。 */
@@ -162,6 +186,7 @@ export function createAuthenticationScreen(
       void act(() => port.resetPassword(address), '該当するアカウントがある場合、再設定メールを送信しました。メールをご確認ください。');
     }, 'button secondary'));
     if (invitation?.register) actions.append(button('戻る', () => chooseInvitationEntry(), 'button secondary'));
+    if (failedLogin === 'email' && error) form.append(loginFeedback());
     form.append(actions);
     if (registration && error) {
       const feedback = formError('登録を確認してください');
@@ -180,7 +205,7 @@ export function createAuthenticationScreen(
         if (!name) { showInputError('text', '表示名を入力してください。'); return; }
         void act(() => registration(address, credential, name), 'アカウントを作成しました。');
       } else {
-        void act(() => port.password(address, credential));
+        void act(() => port.password(address, credential), '', 'email');
       }
     });
   }
@@ -201,7 +226,7 @@ export function createAuthenticationScreen(
     root.replaceChildren(heading);
     if (preview) root.append(el('p', 'notice', '画面確認用の見本です。実際のGoogleログインやメール送信は行いません。'));
     const status = el('p', 'muted', busy || !initialized ? '確認しています…' : notice);
-    if (!registration || identity) {
+    if (error && !failedLogin && (!registration || identity)) {
       const alert = el('p', 'field-error', error);
       alert.setAttribute('role', 'alert');
       root.append(alert);
@@ -217,8 +242,9 @@ export function createAuthenticationScreen(
       if (invitation) root.append(el('p', '', invitation.register
         ? '招待されたメールアドレスを入力してください。' : 'この公演に参加したメールアドレスを入力してください。'));
       else {
-        const google = button('Googleでログイン', () => { void act(() => port.google()); });
+        const google = button('Googleでログイン', () => { void act(() => port.google(), '', 'google'); });
         root.append(el('p', '', '代表者・管理者はGoogleでログインします。スタッフ登録済みの方は、登録したメールアドレスとパスワードを使用できます。'), google);
+        if (failedLogin === 'google' && error) root.append(loginFeedback());
       }
       renderEmailForm(actions, registration);
     } else {
