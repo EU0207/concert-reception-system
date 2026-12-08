@@ -44,6 +44,7 @@ ADRは、重要な判断について「なぜその方法を選んだか」を�
 
 | ADR | 判断対象 | 状態 | 関連Issue |
 |---|---|---|---|
+| [ADR-027](ADR-027-operation-reauthentication.md) | 操作の影響に応じた本人確認 | Approved | [#234](https://github.com/EU0207/concert-reception-system/issues/234)、[#263](https://github.com/EU0207/concert-reception-system/issues/263) |
 | [ADR-026](ADR-026-deputy-candidate-invitation.md) | 公演作成直後の代理管理者候補の招待 | Approved | [#343](https://github.com/EU0207/concert-reception-system/issues/343) |
 | [ADR-025](ADR-025-environment-role-and-performance-creation.md) | 代表者と管理者の公演作成・初期割当 | Approved | [#344](https://github.com/EU0207/concert-reception-system/issues/344) |
 | [ADR-024](ADR-024-deputy-password-authentication.md) | 代理管理者の既存メール・パスワード認証 | Approved | [#341](https://github.com/EU0207/concert-reception-system/issues/341) |

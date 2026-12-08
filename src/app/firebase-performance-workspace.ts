@@ -129,7 +129,6 @@ export function createFirebasePerformanceWorkspace(
             if (!isCurrent() || principals.humanAuth.currentUser?.uid !== uid) throw Error('PERFORMANCE_PAGE_CHANGED');
             return port.create(performanceId, input);
           },
-          renewVerification: () => authentication.reauthenticate(),
         }, environmentId, (created) => {
           if (!isCurrent() || principals.humanAuth.currentUser?.uid !== uid) return;
           directory = Promise.resolve([...rows.filter(row => row.performanceId !== created.performanceId), created]);

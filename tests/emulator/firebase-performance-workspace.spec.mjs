@@ -174,6 +174,9 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
     await expect(dialog.getByLabel('公演名', { exact: true })).toHaveValue('架空の新規公演');
     expect(reads).toHaveLength(initialReads);
     await dialog.getByLabel('公演日', { exact: true }).fill('2099-12-08');
+
+    // 割当と認証が有効なら、最後の本人確認から15分を超えていても作成できる。
+    await manager.clock.setFixedTime(new Date(Date.now() + 16 * 60_000));
     await submit.click();
     await expect(manager.getByRole('heading', { name: '架空の新規公演' })).toBeVisible();
     const performanceId = new URL(manager.url()).hash.split('/').at(-1);

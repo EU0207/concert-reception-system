@@ -9,7 +9,6 @@ import type { NewPerformance, PerformanceSummary } from '../domain/authorization
 type CreatedPerformance = PerformanceSummary & { performanceId: string };
 export interface PerformanceCreationPort {
   create(performanceId: string, input: NewPerformance): Promise<CreatedPerformance>;
-  renewVerification?(): Promise<void>;
 }
 
 const defaultTimeZone = 'Asia/Tokyo';
@@ -117,35 +116,13 @@ export function openPerformanceCreation(
         for (const field of [name, date, venue, zone]) field.disabled = false;
         save.textContent = '公演を作成';
         error.show('公演日を確認してください。スタッフの利用期限を過ぎています。', [date]);
-      } else if (port.renewVerification && cause instanceof SeatDomainError && cause.code === 'RECENT_AUTH_REQUIRED') {
-        error.show('本人確認の有効時間が過ぎました。「本人確認を更新」を押してください。');
-        renew.hidden = false;
-        renew.focus();
       } else {
         error.show('公演の作成結果を確認できませんでした。同じ入力で確認し直してください。');
         save.textContent = '同じ公演の結果を確認';
       }
-    }).finally(() => { save.disabled = !renew.hidden; close.disabled = false; pending = false; });
+    }).finally(() => { save.disabled = false; close.disabled = false; pending = false; });
   });
-  const renew = button('本人確認を更新', async () => {
-    if (pending || !port.renewVerification) return;
-    pending = true;
-    renew.disabled = close.disabled = true;
-    try {
-      await port.renewVerification();
-      if (!dialog.open) return;
-      renew.hidden = true;
-      save.disabled = false;
-      error.show('');
-      save.focus();
-    } catch {
-      if (dialog.open) error.show('本人確認を更新できませんでした。もう一度お試しください。');
-    } finally {
-      renew.disabled = close.disabled = pending = false;
-    }
-  }, 'button secondary');
-  renew.hidden = true;
-  const dialog = showDialog('新しい公演', body, [save, renew], '閉じる');
+  const dialog = showDialog('新しい公演', body, [save], '閉じる');
   const close = dialog.querySelector<HTMLButtonElement>('.dialog-actions button:last-child')!;
   dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
   dialog.addEventListener('click', event => {

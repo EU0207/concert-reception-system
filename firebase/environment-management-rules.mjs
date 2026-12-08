@@ -33,7 +33,7 @@ export function environmentPerformanceCreationRules(existing, integer) {
   const creatorRevision = `(auth.uid === ${representative} ? '1' : ${f(authManager, 'revision')} + '')`;
   const repRow = `${post}.child('performanceByUser').child(${representative}).child('1').child($performanceId)`;
   const creatorRow = `${post}.child('performanceByUser').child(auth.uid).child(${creatorRevision}).child($performanceId)`;
-  const creator = `(${recent} && (${representative} === auth.uid || ${f(authManager, 'active')} === true))`;
+  const creator = `(${google} && (${representative} === auth.uid || ${f(authManager, 'active')} === true))`;
   const roleKeys = ['environmentId', 'performanceId', 'humanUid', 'role', 'active', 'revision', 'startsAt', 'endsAt', 'environmentRole', 'environmentRoleRevision'];
 
   /** 新規公演の役割1件を、本人と現在の環境割当へ固定する。 */
@@ -135,7 +135,7 @@ export function environmentManagementRules(integer) {
         $revision: {
           '.read': `${google} && auth.uid === $humanUid && ${listBinding}`,
           $performanceId: {
-            '.write': `${recent} && !data.exists() && newData.exists() && ${listBinding}
+            '.write': `${google} && !data.exists() && newData.exists() && ${listBinding}
               && ($humanUid === auth.uid || $humanUid === ${representative}) && ${f(summary, 'createdBy')} === auth.uid
               && !${environment}.child('performances').child($performanceId).exists()
               && ${summary}.exists() && newData.hasChildren(${JSON.stringify(summaryFields)}) && ${sameSummary('newData', summary)}`,
