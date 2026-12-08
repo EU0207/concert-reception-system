@@ -488,8 +488,13 @@ export function createSharedSeatPort(context: Context) {
     return { head, source, images, baseVersions };
   }
 
+  /** 内容を再取得せず、共有下書きを扱える現在の管理権限を確認する。 */
+  async function assertReadable() {
+    await authorize();
+  }
+
   const transport: SeatOperationTransport = { lookup, canSend, send, verifyApplied };
   const initialTransport: SeatOperationTransport = { lookup: lookupInitial, canSend: canPublishInitial, send: sendInitial, verifyApplied };
-  return { basis, transport, readCurrent, readConfirmedLayout, invalidateConfirmedLayout,
+  return { basis, transport, readCurrent, assertReadable, readConfirmedLayout, invalidateConfirmedLayout,
     initialPublication: { basis: initialBasis, transport: initialTransport } };
 }
