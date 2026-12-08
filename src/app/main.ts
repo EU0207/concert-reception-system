@@ -3,6 +3,8 @@
 import './styles.css';
 import { startApplication } from './bootstrap.ts';
 import type { StartupResult } from './bootstrap.ts';
+import { evaluationFirebasePorts } from './firebase-evaluation-options.ts';
+import type { createFirebasePerformanceWorkspace } from './firebase-performance-workspace.ts';
 import { APP_VERSION, StartupError } from './config.ts';
 import { actionGroup, button, el, showDialog } from './dom.ts';
 import { NavigationGate } from './navigation.ts';
@@ -62,6 +64,7 @@ let previewUser = previewUsers[1]!;
 const previewDeviceRegistration = new Set<string>();
 let performanceCreationDialog: HTMLDialogElement | undefined;
 let startup: StartupResult;
+let firebaseWorkspace: ReturnType<typeof createFirebasePerformanceWorkspace> | undefined;
 let currentRoute: string;
 let main: HTMLElement, statusButton: HTMLButtonElement, updateBanner: HTMLElement;
 let headerActions: HTMLElement;
@@ -329,8 +332,14 @@ function renderPage() {
   authenticationScreen?.dispose();
   authenticationScreen = undefined;
   gate.editor = undefined;
+  firebaseWorkspace?.disposePage();
   main.classList.remove('seat-editor-page');
   main.replaceChildren();
+
+  if (firebaseWorkspace && currentRoute !== '/about') {
+    void firebaseWorkspace.render(main, currentRoute);
+    return;
+  }
 
   const performanceId = currentRoute.split('/')[2];
   const assignedPreview = performanceId ? newPreviewEvents.get(performanceId) : undefined;
@@ -731,7 +740,20 @@ async function runApplication(): Promise<void> {
 
   // 起動確認が成功した後だけ画面を作り、オフライン起動の準備を進める。
   try {
-    startup = await startApplication();
+    const env = (import.meta as ImportMeta & { env?: Record<string, string> }).env;
+    const authPort = env?.VITE_REVIEW_FIREBASE_AUTH_PORT, databasePort = env?.VITE_REVIEW_FIREBASE_DATABASE_PORT;
+    startup = await startApplication(config => !!evaluationFirebasePorts(config, location.hostname, authPort, databasePort));
+    const ports = evaluationFirebasePorts(startup.config, location.hostname, authPort, databasePort);
+    if (ports) {
+      const [{ createFirebasePrincipals }, { createFirebasePerformanceWorkspace: createWorkspace }] = await Promise.all([
+        import('../adapters/firebase/principals.ts'), import('./firebase-performance-workspace.ts'),
+      ]);
+      const principals = createFirebasePrincipals(startup.config, ports.emulatorAuthPort);
+      firebaseWorkspace = createWorkspace(principals, startup.config.environmentId, ports.emulatorDatabasePort, {
+        routeLink, confirmLeave: leaveDialog,
+        setEditor(editor) { gate.editor = editor; },
+      });
+    }
     if (incomingOwnerLink?.environmentId !== startup.config.environmentId) incomingOwnerLink = undefined;
     renderShell();
     void registerPwa(

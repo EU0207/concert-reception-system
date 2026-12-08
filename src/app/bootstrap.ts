@@ -85,7 +85,7 @@ export interface StartupResult {
 }
 
 /** 設定取得→形式検証→環境照合・保存の順に処理し、起動可能な設定を返す。 */
-export async function startApplication(): Promise<StartupResult> {
+export async function startApplication(allowFirebase?: (config: AppConfig) => boolean): Promise<StartupResult> {
   if (!isSecureContext || !globalThis.crypto?.subtle || !globalThis.indexedDB)
     throw new StartupError('SECURE_STORAGE_REQUIRED');
 
@@ -133,8 +133,8 @@ export async function startApplication(): Promise<StartupResult> {
 
   const config = parseConfig(candidate);
 
-  // 現在認可の接続口は#110で実装する。未実装の環境で接続・認証を成功扱いにしない。
-  if (config.environmentType !== 'evaluation-local')
+  // 呼出側が対応する接続まで確認した評価環境だけを、端末との結付きに進める。
+  if (config.environmentType !== 'evaluation-local' && !allowFirebase?.(config))
     throw new StartupError('AUTH_ADAPTER_REQUIRED');
 
   // 照合だけでなく保存完了まで待ち、成功した場合だけ画面側へ返す。

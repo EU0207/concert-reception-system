@@ -429,6 +429,8 @@ export async function createAuthorizationPort(
   async function fetchCurrent() {
     const human = await verified();
 
+    // 新しい画面ではSDKの初回接続を待ってから、現在の接続状態を確認する。
+    await waitForFirstConnection();
     // 切断中のgetは応答待ちになり得るため、キャッシュ照合より先に接続を確かめる。
     await serverNow();
     // 初回通知を読み飛ばしたまま有効化すると、その間の停止を見落とすため先に待つ。
