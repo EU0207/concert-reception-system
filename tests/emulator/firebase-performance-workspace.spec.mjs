@@ -161,6 +161,9 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
     await manager.getByRole('button', { name: '新しい公演を作成' }).click();
     const dialog = manager.getByRole('dialog', { name: '新しい公演' });
     const submit = dialog.getByRole('button', { name: '公演を作成', exact: true });
+    const zone = dialog.getByRole('combobox', { name: '会場のタイムゾーン' });
+    await expect(zone).toHaveValue('Asia/Tokyo');
+    await zone.selectOption('Europe/Paris');
     await submit.click();
     await expect(dialog.getByText('公演名と会場名を入力してください。')).toBeVisible();
     await dialog.getByLabel('公演名', { exact: true }).fill('架空の新規公演');
@@ -190,8 +193,11 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
       headers: { authorization: 'Bearer owner' },
     });
     expect(stored.ok()).toBe(true);
-    const { control, roles, devices } = await stored.json();
+    const { control, roles, devices, summary } = await stored.json();
     expect(control.state).toBe('preparing');
+    expect(control.calendar.venueTimeZone).toBe('Europe/Paris');
+    expect(control.calendar.dayStartsAt).toBe(Date.parse('2099-12-07T23:00:00Z'));
+    expect(summary.venueTimeZone).toBe('Europe/Paris');
     expect(roles[representativeUid].environmentRole).toBe('representative');
     expect(roles[managerUid].environmentRole).toBe('manager');
     expect(devices).toBeUndefined();

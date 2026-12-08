@@ -12,6 +12,45 @@ export interface PerformanceCreationPort {
   renewVerification?(): Promise<void>;
 }
 
+const defaultTimeZone = 'Asia/Tokyo';
+const regionLabels: Record<string, string> = {
+  Africa: 'アフリカ',
+  America: 'アメリカ大陸',
+  Antarctica: '南極',
+  Arctic: '北極',
+  Asia: 'アジア',
+  Atlantic: '大西洋',
+  Australia: 'オーストラリア',
+  Europe: 'ヨーロッパ',
+  Indian: 'インド洋',
+  Pacific: '太平洋',
+};
+
+/** 日本時間を先頭に置き、会場に応じて地域別のタイムゾーンを選べるようにする。 */
+function createVenueTimeZoneSelect() {
+  const select = el('select');
+  select.add(new Option('日本（東京）', defaultTimeZone));
+  select.add(new Option('協定世界時（UTC）', 'UTC'));
+
+  const groups = new Map<string, HTMLOptGroupElement>();
+  for (const zone of Intl.supportedValuesOf('timeZone')) {
+    if (zone === defaultTimeZone || zone === 'UTC') continue;
+    const [region, ...places] = zone.split('/');
+    const key = region ?? '';
+    let group = groups.get(key);
+    if (!group) {
+      group = el('optgroup');
+      group.label = regionLabels[key] ?? 'その他';
+      groups.set(key, group);
+      select.append(group);
+    }
+    const name = places.length ? places.join(' / ').replaceAll('_', ' ') : zone;
+    group.append(new Option(name, zone));
+  }
+  select.value = defaultTimeZone;
+  return select;
+}
+
 /** 入力を確認し、通信結果が不明な場合も同じ公演IDで確認し直す。 */
 export function openPerformanceCreation(
   port: PerformanceCreationPort, environmentId: string, onCreated: (event: CreatedPerformance) => void,
@@ -34,15 +73,17 @@ export function openPerformanceCreation(
   }
 
   const name = addField('公演名'), date = addField('公演日', 'date');
-  const venue = addField('会場名'), zone = addField('会場のタイムゾーン');
+  const venue = addField('会場名');
   name.maxLength = venue.maxLength = 120;
-  zone.maxLength = 100;
-  zone.value = 'Asia/Tokyo';
+  const zoneLabel = el('label', 'seat-field', '会場のタイムゾーン');
+  const zone = createVenueTimeZoneSelect();
+  zoneLabel.append(zone);
+  fields.append(zoneLabel);
   body.append(fields, error.element);
   const save = button('公演を作成', () => {
     if (pending) return;
     const input = fixed ?? {
-      name: name.value.trim(), performanceDate: date.value, venueName: venue.value.trim(), venueTimeZone: zone.value.trim(),
+      name: name.value.trim(), performanceDate: date.value, venueName: venue.value.trim(), venueTimeZone: zone.value,
     };
     if (!input.name || !input.venueName) {
       error.show('公演名と会場名を入力してください。', [name, venue].filter(field => !field.value.trim()));
