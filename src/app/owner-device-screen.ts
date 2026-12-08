@@ -170,10 +170,11 @@ export function createOwnerDeviceScreen(port: OwnerDeviceUiPort, preview = false
   function render() {
     root.replaceChildren(el('h2', '', '管理者の追加端末'));
     if (preview) root.append(el('p', 'notice', '架空データの見本です。実際の端末は承認されません。'));
-    const alert = el('p', 'device-error', error); alert.setAttribute('role', 'alert');
+    const alert = formError('追加端末の状態を確認してください');
+    alert.show(error);
     const status = el('p', 'muted', busy ? '確認中…' : notice); status.setAttribute('role', 'status');
     const toolbar = actionGroup(button('最新の状態を確認', () => { void load(); }, 'button secondary'));
-    toolbar.classList.add('management-toolbar'); root.append(alert, status, toolbar);
+    toolbar.classList.add('management-toolbar'); root.append(toolbar, alert.element, status);
     if (view?.mode === 'issuer') {
       renderIssuer(view);
     } else if (view?.mode === 'receiver') {

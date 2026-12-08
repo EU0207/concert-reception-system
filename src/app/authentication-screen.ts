@@ -227,9 +227,9 @@ export function createAuthenticationScreen(
     if (preview) root.append(el('p', 'notice', '画面確認用の見本です。実際のGoogleログインやメール送信は行いません。'));
     const status = el('p', 'muted', busy || !initialized ? '確認しています…' : notice);
     if (error && !failedLogin && (!registration || identity)) {
-      const alert = el('p', 'field-error', error);
-      alert.setAttribute('role', 'alert');
-      root.append(alert);
+      const feedback = formError('本人確認の状態を確認してください');
+      feedback.show(error);
+      root.append(feedback.element);
     }
     status.setAttribute('role', 'status');
     root.append(status);

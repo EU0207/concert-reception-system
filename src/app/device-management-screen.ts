@@ -1,6 +1,6 @@
 // 端末台帳と確認ダイアログを表示し、固定入力の保全・結果照会と明示操作を接続する。
 
-import { actionGroup, button, el, showDialog } from './dom.ts';
+import { actionGroup, button, el, formError, showDialog } from './dom.ts';
 import { createRoleDisplayClock, staffRoleDisplayName } from './staff-role-display.ts';
 import type { DeviceManagementUiPort, DeviceManagementView } from './device-management-types.ts';
 import type { DeviceGrant, RoleGrant } from '../domain/authorization/types.ts';
@@ -182,7 +182,9 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
         wrapper.append(select); body.append(wrapper);
       }
     }
-    const validation = el('p', 'device-error'); validation.setAttribute('role', 'alert'); body.append(validation);
+    const validation = formError('端末の操作を確認してください');
+    body.append(validation.element);
+    select.addEventListener('change', () => validation.show(''));
     const input: DeviceChangeInput = { operationId: crypto.randomUUID(), targetDeviceUid: device.deviceUid,
       expectedRevision: device.revision ?? 1, kind, replacementDeviceUid: '' };
     const needsFinalConfirmation = kind === 'stop' && targetRole === 'owner';
@@ -190,7 +192,10 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
       if (locked || disposed) return;
       input.replacementDeviceUid = select.value;
       try { createDeviceChangePlan(basis.snapshot, basis.inventory, input, basis.serverNow); }
-      catch (cause) { validation.textContent = errorMessage(cause); return; }
+      catch (cause) {
+        validation.show(errorMessage(cause), needsReplacement && targetRole === 'owner' && !select.value ? [select] : []);
+        return;
+      }
       dialog?.close();
       if (needsFinalConfirmation) {
         const finalBody = el('div');
@@ -218,10 +223,12 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
     if (disposed) return;
     root.replaceChildren(el('h2', '', 'スタッフ・端末'));
     if (preview) root.append(el('p', 'notice', '画面確認用の見本です。実際の端末登録や権限は変更しません。'));
-    const alert = el('p', 'device-error', error), status = el('p', 'muted', busy ? '確認しています…' : notice);
-    alert.setAttribute('role', 'alert'); status.setAttribute('role', 'status'); root.append(alert, status);
+    const alert = formError('端末管理の状態を確認してください');
+    alert.show(error);
+    const status = el('p', 'muted', busy ? '確認しています…' : notice);
+    status.setAttribute('role', 'status');
     const toolbar = actionGroup(button('最新の状態を確認', () => { void load(); }, 'button secondary'));
-    toolbar.classList.add('management-toolbar'); root.append(toolbar);
+    toolbar.classList.add('management-toolbar'); root.append(toolbar, alert.element, status);
     if (locked) root.append(el('p', 'notice', '端末管理は最新の認可確認が必要です。確認が終わるまで変更できません。'));
     for (const item of pending) {
       const box = el('section', 'panel device-operation-pending'), actions = actionGroup(button('結果を確認', () => { void query(item); }, 'button secondary'));
