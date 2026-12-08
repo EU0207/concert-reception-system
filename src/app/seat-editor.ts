@@ -726,13 +726,8 @@ export async function openSeatEditor(
         retryReady = true;
         publicationStatus.textContent = '確定済みの記録が見つかりませんでした。保存済みの座席で確定を再開できます。';
       }
-    } catch (cause) {
-      if (cause instanceof SeatDomainError && cause.code === 'RECENT_AUTH_REQUIRED') {
-        retryReady = true;
-        publicationStatus.textContent = '本人確認の有効時間が過ぎました。本人確認をやり直してから、座席の確定を再開してください。';
-      } else {
-        publicationStatus.textContent = '確定結果を確認できませんでした。通信状態を確認してから、確定結果を確認してください。';
-      }
+    } catch {
+      publicationStatus.textContent = '確定結果を確認できませんでした。通信状態を確認してから、確定結果を確認してください。';
     } finally {
       publishing = false;
       updateStatus();

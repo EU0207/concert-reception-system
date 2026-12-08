@@ -12,7 +12,7 @@ import type { SharedDraftPlan, SharedDraftBasis } from '../../domain/seats/share
 import { checkScope, positive, nonnegative, isId, requireValue } from '../../domain/seats/validation.ts';
 import { verifyVenueImage } from '../../domain/seats/venue-image.ts';
 import type { AuthorizationSnapshot } from '../../domain/authorization/types.ts';
-import { authorizeOnline, requireRecentAuthentication } from '../../domain/authorization/policy.ts';
+import { authorizeOnline } from '../../domain/authorization/policy.ts';
 import { validatePerformanceCalendar } from '../../domain/authorization/performance-calendar.ts';
 import { createConfirmedSeatCache } from '../../storage/confirmed-seat-cache.ts';
 
@@ -382,7 +382,6 @@ export function createSharedSeatPort(context: Context) {
   async function canPublishInitial(operation: PendingSeatOperation) {
     const { plan, eventRevision } = initialPlan(operation);
     const actor = await authorize();
-    requireRecentAuthentication(actor.session.humanAuthTime, actor.serverNow);
     const current = await basis();
     return current.baseLayoutRevision === 0 && current.sourceControlRevision === plan.sourceControlRevision &&
       current.calendarRevision === plan.calendarRevision && current.expectedSharedRevision === plan.expectedSharedRevision &&

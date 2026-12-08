@@ -62,7 +62,7 @@ test('EDITOR105-B01 座席編集画面の確定保存と中断復帰を通常SDK
     await expect(page.getByText('確定済みの記録が見つかりませんでした。保存済みの座席で確定を再開できます。')).toBeVisible();
     const before = await (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
     expect(before.head).toBeUndefined();
-    // 本人確認だけを期限切れにして、RTDBの座席準備へ進む前に原因を案内する。
+    // 本人確認から15分を超えても、同じ承認済み端末と保存済み操作で確定を再開できる。
     const sessionUrl = new URL(fixture.root);
     sessionUrl.pathname = sessionUrl.pathname.replace(/\.json$/, `/sessions/${fixture.binding.deviceUid}/humanAuthTime.json`);
     const oldAuthentication = Date.now() - 16 * 60_000;
@@ -71,16 +71,6 @@ test('EDITOR105-B01 座席編集画面の確定保存と中断復帰を通常SDK
     expect(stale.ok).toBe(true);
     await expect.poll(() => page.evaluate(async () =>
       (await window.managementPort.fetchCurrent()).snapshot.session.humanAuthTime)).toBe(oldAuthentication);
-    await resume.click();
-    await expect(page.getByText('本人確認の有効時間が過ぎました。', { exact: false })).toBeVisible();
-    const rejected = await (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
-    expect(rejected.head).toBeUndefined();
-    expect(rejected.sharedDrafts).toBeUndefined();
-    await page.evaluate(async google => {
-      const { reauthenticateFictionalGoogle } = await import('/tests/emulator/sdk-fixture.mjs');
-      await reauthenticateFictionalGoogle(window.devicePrincipals, google);
-      await window.managementPort.issueSession(Date.now() + 10 * 60_000);
-    }, fixture.ownerGoogle);
     await resume.click();
     await expect(page.getByText('座席を確定しました。座席版 1', { exact: true })).toBeVisible();
     await expect(page.getByText(/この端末に保存済み・確定済み/)).toBeVisible();

@@ -106,3 +106,114 @@ test('APP258-B11 起動から担当公演だけを表示し、承認済み端末
     await second.close();
   }
 });
+
+
+// 公演一覧から通常の管理者権限で公演を作り、代表者への自動割当も確認する。
+test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映する', async ({ page, browser }) => {
+  const environmentId = randomUUID();
+  const config = { schemaVersion: 1, appVersion: '0.1.0', environmentType: 'evaluation-firebase', environmentId,
+    environmentName: '架空の公演作成', firebase: { apiKey: 'demo-key', authDomain: 'localhost', projectId: project, appId: 'demo-web',
+      databaseURL: 'https://' + project + '-default-rtdb.firebaseio.com/' } };
+  const manager = await browser.newPage();
+  const reads = [];
+  manager.on('websocket', socket => {
+    if (new URL(socket.url()).port !== '9100') return;
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.startsWith('{')) return;
+      const { d: message } = JSON.parse(payload);
+      if (message?.a === 'g' && typeof message.b?.p === 'string') reads.push(message.b.p);
+    });
+  });
+
+  try {
+    const identities = [];
+    for (const person of [page, manager]) {
+      await person.route('**/app-config.json', route => route.fulfill({ json: config }));
+      await person.goto(origin + '/tests/emulator/device-management-fixture.html');
+      await person.waitForFunction(() => window.deviceFixtureReady);
+      identities.push(await person.evaluate(async config => {
+        const { createFirebasePrincipals } = await import('/src/adapters/firebase/principals.ts');
+        const { signInFictionalGoogle } = await import('/tests/emulator/sdk-fixture.mjs');
+        const principals = createFirebasePrincipals(config, 9291);
+        return (await signInFictionalGoogle(principals, { sub: crypto.randomUUID(), email: crypto.randomUUID() + '@example.invalid' })).user.uid;
+      }, config));
+    }
+    const [representativeUid, managerUid] = identities;
+    const db = 'http://127.0.0.1:9100/environments/' + environmentId;
+    const ns = '?ns=' + project + '-default-rtdb';
+    const seeded = await page.request.put(db + '/administration/representativeUid.json' + ns, {
+      headers: { authorization: 'Bearer owner' }, data: JSON.stringify(representativeUid),
+    });
+    expect(seeded.ok()).toBe(true);
+    await page.evaluate(async ({ config, managerUid }) => {
+      const { createFirebasePrincipals } = await import('/src/adapters/firebase/principals.ts');
+      const { createFirebasePerformanceDirectory } = await import('/src/adapters/firebase/authorization-port.ts');
+      const principals = createFirebasePrincipals(config, 9291);
+      await (await createFirebasePerformanceDirectory(principals, config.environmentId, { emulatorDatabasePort: 9100 })).setManager(managerUid, true);
+    }, { config, managerUid });
+
+    await page.goto(origin + '/#/events');
+    await expect(page.getByText('担当する公演はありません。')).toBeVisible();
+    await manager.goto(origin + '/#/events');
+    await expect(manager.getByText('担当する公演はありません。')).toBeVisible();
+    expect(reads.filter(path => path.includes('/performanceByUser/'))).toHaveLength(1);
+    const initialReads = reads.length;
+    await manager.getByRole('button', { name: '新しい公演を作成' }).click();
+    const dialog = manager.getByRole('dialog', { name: '新しい公演' });
+    const submit = dialog.getByRole('button', { name: '公演を作成', exact: true });
+    const zone = dialog.getByRole('combobox', { name: '会場のタイムゾーン' });
+    await expect(zone).toHaveValue('Asia/Tokyo');
+    await expect(zone.locator('option')).toHaveCount(13);
+    for (const [label, value] of [
+      ['シンガポール', 'Asia/Singapore'],
+      ['インド（コルカタ）', 'Asia/Kolkata'],
+      ['ハワイ（ホノルル）', 'Pacific/Honolulu'],
+    ]) {
+      await zone.selectOption({ label });
+      await expect(zone).toHaveValue(value);
+    }
+    await zone.selectOption({ label: 'フランス（パリ）' });
+    await submit.click();
+    await expect(dialog.getByText('公演名と会場名を入力してください。')).toBeVisible();
+    await dialog.getByLabel('公演名', { exact: true }).fill('架空の新規公演');
+    await dialog.getByLabel('会場名', { exact: true }).fill('架空のコンサートホール');
+    await dialog.getByLabel('公演日', { exact: true }).fill('2020-12-08');
+    await submit.click();
+    await expect(dialog.getByText('公演日を確認してください。スタッフの利用期限を過ぎています。')).toBeVisible();
+    await expect(dialog.getByLabel('公演名', { exact: true })).toHaveValue('架空の新規公演');
+    expect(reads).toHaveLength(initialReads);
+    await dialog.getByLabel('公演日', { exact: true }).fill('2099-12-08');
+
+    // 割当と認証が有効なら、最後の本人確認から15分を超えていても作成できる。
+    await manager.clock.setFixedTime(new Date(Date.now() + 16 * 60_000));
+    await submit.click();
+    await expect(manager.getByRole('heading', { name: '架空の新規公演' })).toBeVisible();
+    const performanceId = new URL(manager.url()).hash.split('/').at(-1);
+    await manager.getByRole('link', { name: '← 公演一覧へ' }).click();
+    await expect(manager.getByRole('link', { name: /架空の新規公演/ })).toHaveCount(1);
+    expect(reads.slice(initialReads)).toEqual([
+      '/environments/' + environmentId + '/administration/representativeUid',
+      '/environments/' + environmentId + '/administration/managers/' + managerUid,
+      '/environments/' + environmentId + '/performanceByUser/' + managerUid + '/1/' + performanceId,
+    ]);
+
+    await expect(page.getByText('担当する公演はありません。')).toBeVisible();
+    await page.getByRole('button', { name: '最新の公演を確認' }).click();
+    await expect(page.getByRole('link', { name: /架空の新規公演/ })).toHaveCount(1);
+
+    const stored = await page.request.get(db + '/performances/' + performanceId + '.json' + ns, {
+      headers: { authorization: 'Bearer owner' },
+    });
+    expect(stored.ok()).toBe(true);
+    const { control, roles, devices, summary } = await stored.json();
+    expect(control.state).toBe('preparing');
+    expect(control.calendar.venueTimeZone).toBe('Europe/Paris');
+    expect(control.calendar.dayStartsAt).toBe(Date.parse('2099-12-07T23:00:00Z'));
+    expect(summary.venueTimeZone).toBe('Europe/Paris');
+    expect(roles[representativeUid].environmentRole).toBe('representative');
+    expect(roles[managerUid].environmentRole).toBe('manager');
+    expect(devices).toBeUndefined();
+  } finally {
+    await manager.close();
+  }
+});

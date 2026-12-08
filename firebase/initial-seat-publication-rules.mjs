@@ -31,8 +31,7 @@ export function initialSeatPublicationRules({ root, manager, integer, strictReco
     const sameVersions = versionKeys.map((key) => `${value(result, key)} === ${value(proof, key)}`).join(' && ');
 
     // 初回は検査すべき旧座席がない。既存の構成検査と現在版の照合を確定要求で再利用する。
-    return `${manager} && ${value(session, 'humanAuthTime')} >= now - 900000
-      && ${value(control, 'state')} === 'preparing' && !${control}.child('firstReceptionStartedAt').exists()
+    return `${manager} && ${value(control, 'state')} === 'preparing' && !${control}.child('firstReceptionStartedAt').exists()
       && ${value(control, 'layoutSchemaVersion')} === 2 && ${value(control, 'businessSchemaVersion')} === 3
       && !${root}.child('head').exists() && !${root}.child('publicationChecks').child(${id}).exists()
       && !${root}.child('operations').child(${id}).exists()

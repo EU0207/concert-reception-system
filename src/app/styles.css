@@ -1170,7 +1170,7 @@ select:not([multiple], [size]):enabled {
 .permission-period { display: grid; gap: 12px; margin-top: 16px; }
 .permission-period[hidden] { display: none; }
 .permission-period .seat-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.permission-period input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #c8d5cd; border-radius: 8px; font: inherit; }
+.permission-period :is(input, select) { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #c8d5cd; border-radius: 8px; font: inherit; }
 .permission-row { margin: 8px 0; }
 .permission-mark { display: inline-block; font-size: 1.3rem; font-weight: 700; vertical-align: middle; line-height: 1; }
 .permission-mark-on { color: #24594c; }
@@ -1249,7 +1249,7 @@ select:not([multiple], [size]):enabled {
 .deputy-handoff { display: grid; gap: 16px; }
 .deputy-panel { display: grid; gap: 12px; }
 .deputy-badge[hidden], .deputy-notification-menu[hidden] { display: none; }
-.permission-period input:focus-visible { outline-offset: 2px; }
+.permission-period :is(input, select):focus-visible { outline-offset: 2px; }
 .staff-deputy-details { margin-top: 12px; }
 .staff-deputy-details summary { cursor: pointer; width: fit-content; padding: 10px 4px; font-weight: 700; }
 .staff-deputy-status { margin-inline-start: 8px; }
