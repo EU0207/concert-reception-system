@@ -11,7 +11,7 @@ import type { SharedEditorInput } from '../domain/seats/shared-draft.ts';
 import type { SeatVersions } from '../domain/seats/types.ts';
 import { checkScope, isId, requireValue, validateLayout } from '../domain/seats/validation.ts';
 
-interface ImportInput {
+export interface SharedDraftImportInput {
   head: { operationId: string };
   source: SharedEditorInput;
   baseVersions: SeatVersions & { attendeeRevision: number };
@@ -59,7 +59,7 @@ export function createSharedDraftImporter(scope: DeviceKeyScope, assertAuthorize
   }
 
   /** 全検証・暗号化の後、下書きと画像の比較交換を一つのトランザクションで実行する。 */
-  async function replace(input: ImportInput, expectedLocalRevision: number, confirmedReplacement: boolean) {
+  async function replace(input: SharedDraftImportInput, expectedLocalRevision: number, confirmedReplacement: boolean) {
     requireValue(confirmedReplacement === true, 'SHARED_REPLACEMENT_CONFIRMATION_REQUIRED');
     const fixed = structuredClone(input);
     requireValue(isId(fixed.head?.operationId) && fixed.images.length <= 5, 'INVALID_SHARED_IMPORT');
@@ -90,7 +90,8 @@ export function createSharedDraftImporter(scope: DeviceKeyScope, assertAuthorize
       } finally { bytes.fill(0); }
     }
     // 明示した共有案への置換では旧理由と空の任意設定も形式3で保持し、形式を降格させない。
-    const prepared = await drafts.prepareLocalDraft({ draftId: prior?.draftId ?? crypto.randomUUID(), baseVersions: fixed.baseVersions,
+    const draftId = prior?.draftId ?? crypto.randomUUID();
+    const prepared = await drafts.prepareLocalDraft({ draftId, baseVersions: fixed.baseVersions,
       layout: fixed.source.layout, editReasons: fixed.source.editReasons ?? {}, imageBindings: fixed.source.imageBindings ?? {} }, expectedLocalRevision);
     replacements.set(draftKey, prepared.draft);
     const database = await openDeviceDatabase();
@@ -117,7 +118,7 @@ export function createSharedDraftImporter(scope: DeviceKeyScope, assertAuthorize
       });
       assertAuthorized();
 
-      return { localRevision: prepared.localRevision, savedAt: prepared.savedAt, operationId: fixed.head.operationId };
+      return { draftId, localRevision: prepared.localRevision, savedAt: prepared.savedAt, operationId: fixed.head.operationId };
     } finally { database.close(); }
   }
 

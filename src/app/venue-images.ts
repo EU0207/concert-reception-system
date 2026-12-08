@@ -49,6 +49,7 @@ export function createVenueImageViewer(context: Context) {
   // 未指定は全体表示。数値は画像の原寸に対する倍率として保持する。
   let zoom: number | undefined;
   let loading = true;
+  let restoreGeneration = 0;
   let writing = false;
   let converting: AbortController | undefined;
   let photoDialog: HTMLDialogElement | undefined;
@@ -475,11 +476,26 @@ export function createVenueImageViewer(context: Context) {
 
   /** 復号・実体検査は1画像ずつ背景で行い、大きい画像の同時復号を避ける。 */
   async function restoreImages() {
+    const generation = ++restoreGeneration;
+    const restored = new Map<ImageSlot, ImageValue>();
+    const unreadable = new Set<ImageSlot>();
+    loading = true;
+    images.clear();
+    failed.clear();
+    previewSlot = undefined;
+    previousSection = undefined;
+    previousBinding = undefined;
+    refresh();
+
     for (const slot of IMAGE_SLOTS) {
-      if (!context.isActive()) return;
-      try { images.set(slot, await store.readImage(slot)); }
-      catch { failed.add(slot); }
+      if (!context.isActive() || generation !== restoreGeneration) return;
+      try { restored.set(slot, await store.readImage(slot)); }
+      catch { unreadable.add(slot); }
     }
+
+    if (!context.isActive() || generation !== restoreGeneration) return;
+    for (const [slot, value] of restored) images.set(slot, value);
+    for (const slot of unreadable) failed.add(slot);
     loading = false;
     refresh();
   }
@@ -487,5 +503,5 @@ export function createVenueImageViewer(context: Context) {
   // 初回読込み：席の表示・操作を待たずに、画像の復元を開始する。
   void restoreImages();
 
-  return { element: root, refresh, isSaving: () => writing };
+  return { element: root, refresh, restoreImages, isSaving: () => writing };
 }

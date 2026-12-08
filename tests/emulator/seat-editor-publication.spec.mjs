@@ -1,6 +1,7 @@
 // 認可済みの座席編集画面から、中断した初回確定・下書き共有を同じ操作で再開する。
 
 import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { setup } from './management-fixture.mjs';
 
 test('EDITOR105-B01 座席編集画面の確定保存と中断復帰を通常SDKで行う', async ({ page, browser }) => {
@@ -94,16 +95,24 @@ test('EDITOR105-B01 座席編集画面の確定保存と中断復帰を通常SDK
   }
 });
 
-test('EDITOR105-B02 座席編集画面で共有結果を照会し、未確定の下書きを同じIDで共有する', async ({ page, browser }) => {
+test('EDITOR105-B02 座席編集画面で同じIDの共有を再開し、別端末の下書きへ取り込む', async ({ page, browser }) => {
   const fixture = await setup(page, browser);
   try {
     await page.evaluate(async ({ scope, binding }) => {
       const { openSeatEditor } = await import('/src/app/seat-editor.ts');
       const { createSeatDraftStore } = await import('/src/storage/seat-drafts.ts');
       const { createLayout, createSection } = await import('/src/domain/seats/layout.ts');
+      const { createVenueImageStore } = await import('/src/storage/venue-images.ts');
+      const { prepareVenueImage } = await import('/src/domain/seats/venue-image.ts');
       const port = window.managementPort;
       await port.initializePerformanceControl();
       await port.initializePerformanceBusiness(1);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 2;
+      const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      const payload = await prepareVenueImage(scope, new Uint8Array(await png.arrayBuffer()), 'image/png', 0, crypto.randomUUID());
+      await port.images.publish('0', 'a', payload, createVenueImageStore(binding, () => {}));
+      const imageHeads = { '0': (await port.images.readCurrent('0')).head };
       const initial = port.sharedSeats.initialPublication;
       const basis = await initial.basis();
       const layout = createSection(createLayout(scope), { name: '共有する架空区画', rows: 1, columns: 4,
@@ -131,7 +140,7 @@ test('EDITOR105-B02 座席編集画面で共有結果を照会し、未確定の
         panel.className = 'seat-editor-page';
         document.body.replaceChildren(panel);
         return openSeatEditor(panel, scope, async () => 'continue', { binding, basis, sharing, transport: initial.transport,
-          roleRevision: 1, preparedRoleRevision: 1, imageHeads: {}, assertAuthorized() {} });
+          roleRevision: 1, preparedRoleRevision: 1, imageHeads, assertAuthorized() {} });
       };
       await window.mountLiveSeatEditor();
     }, { scope: fixture.scope, binding: fixture.binding });
@@ -162,7 +171,92 @@ test('EDITOR105-B02 座席編集画面で共有結果を照会し、未確定の
     await expect(page.getByText('下書きを共有しました。共有版 1（未確定）')).toBeVisible();
     await share.click();
     await expect(page.getByRole('dialog')).toContainText('共有版 1 を更新します。');
+    await verifySharedReceiver(fixture, operationId);
   } finally {
     await fixture.other.close();
   }
 });
+
+/** 別の本人・端末の編集画面で、確認と暗号化取込みを実行する。 */
+async function verifySharedReceiver(fixture, operationId) {
+  const { target, scope, staff, staffDevice } = fixture;
+  const now = Date.now();
+  const binding = { ...scope, humanUid: staff.uid, deviceUid: staffDevice, storageEpoch: randomUUID() };
+  const headers = { authorization: 'Bearer owner', 'content-type': 'application/json' };
+  const added = await fetch(fixture.root, { method: 'PATCH', headers, body: JSON.stringify({
+    ['roles/' + staff.uid]: { ...scope, humanUid: staff.uid, role: 'deputy', revision: 1, active: true,
+      startsAt: now - 1000, endsAt: now + 10 * 60_000 },
+    ['devices/' + staffDevice]: { ...binding, schemaVersion: 2, active: true, approved: true, retired: false,
+      preparedRole: 'deputy', preparedRoleRevision: 1, revision: 1 },
+  }) });
+  expect(added.ok).toBe(true);
+
+  await target.evaluate(async ({ scope, binding }) => {
+    const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
+    const { createSeatDraftStore } = await import('/src/storage/seat-drafts.ts');
+    const { createVenueImageStore } = await import('/src/storage/venue-images.ts');
+    const { ensureDeviceKey } = await import('/src/storage/device-vault.ts');
+    const { openSeatEditor } = await import('/src/app/seat-editor.ts');
+    const { createLayout, createSection } = await import('/src/domain/seats/layout.ts');
+    const port = await createAuthorizationPort(window.devicePrincipals, scope, { emulatorDatabasePort: 9100 });
+    await port.issueSession(Date.now() + 5 * 60_000);
+    await ensureDeviceKey(binding, true);
+    const shared = port.sharedSeats;
+    const basis = await shared.initialPublication.basis();
+    const layout = createSection(createLayout(scope), { name: 'この端末の架空区画', rows: 1, columns: 2,
+      axis: 'horizontal', seatOrder: 'forward', lines: [{ name: 'L' }] }).after;
+    const store = createSeatDraftStore(binding, () => {});
+    const baseVersions = { layoutRevision: 0, controlRevision: basis.sourceControlRevision, calendarRevision: basis.calendarRevision,
+      assignmentRevision: 0, attendeeRevision: 0, ticketRevision: 0 };
+    await store.saveLocalDraft({ draftId: crypto.randomUUID(), layout, baseVersions }, 0);
+
+    window.sharedBodyReads = 0;
+    const receiver = {
+      /** 利用者の操作で共有下書き本文を取得した回数を数える。 */
+      async readCurrent() {
+        window.sharedBodyReads++;
+        return shared.readCurrent();
+      },
+      assertReadable: shared.assertReadable,
+    };
+    const publication = { binding, basis, sharing: { basis, transport: shared.transport, receiver },
+      transport: shared.initialPublication.transport, roleRevision: 1, preparedRoleRevision: 1, imageHeads: {}, assertAuthorized() {} };
+    /** 同じ端末保存領域を利用して編集画面を開く。 */
+    window.mountReceiver = async () => {
+      const panel = document.createElement('main');
+      document.body.replaceChildren(panel);
+      await openSeatEditor(panel, scope, async () => 'continue', publication);
+    };
+    /** 取込み済みの下書きと画像を暗号化領域から読み戻す。 */
+    window.receiverStorage = async () => {
+      const restored = await store.loadLocalDraft();
+      const image = await createVenueImageStore(binding, () => {}).readImage('0');
+      return { name: restored.layout.sections[0].section.name, revision: restored.localRevision, hasImage: !!image?.blob };
+    };
+    await window.mountReceiver();
+  }, { scope, binding });
+
+  await target.getByRole('button', { name: '区画名を変更' }).click();
+  await target.getByRole('dialog').getByRole('textbox').fill('未保存の架空区画');
+  await target.getByRole('dialog').getByRole('button', { name: '変更を反映' }).click();
+  const open = target.getByRole('button', { name: '共有下書きを開く', exact: true });
+  const dialog = target.getByRole('dialog', { name: '共有下書きを開く' });
+  await open.click();
+  await expect(dialog).toContainText('未保存の変更も失われます。');
+  await dialog.getByRole('button', { name: 'キャンセル' }).click();
+  await expect(target.getByRole('heading', { name: '未保存の架空区画' })).toBeVisible();
+  expect(await target.evaluate(() => window.receiverStorage())).toMatchObject({ name: 'この端末の架空区画', revision: 1 });
+
+  await open.click();
+  await expect(dialog).toContainText('共有版 1');
+  await dialog.getByRole('button', { name: 'この下書きを開く' }).click();
+  await expect(target.getByText('共有版 1 を開きました。', { exact: false })).toBeVisible();
+  await expect(target.getByRole('heading', { name: '共有する架空区画' })).toBeVisible();
+  expect(await target.evaluate(() => window.receiverStorage())).toEqual({ name: '共有する架空区画', revision: 2, hasImage: true });
+  await target.evaluate(() => window.mountReceiver());
+  await expect(target.getByRole('heading', { name: '共有する架空区画' })).toBeVisible();
+  expect(await target.evaluate(() => window.sharedBodyReads)).toBe(2);
+  const latest = await (await fetch(fixture.root, { headers })).json();
+  expect(latest.sharedHead).toMatchObject({ operationId, revision: 1 });
+  expect(latest.head).toBeUndefined();
+}

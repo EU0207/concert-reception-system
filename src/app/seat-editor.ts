@@ -4,6 +4,8 @@ import { changeStage, createLayout, createSection, editUnassignedSeat, extendSec
 import type { CellKind, LayoutCell, Scope, SeatChangePlan, SeatVersions, SectionInput, SlideSeatMapCommand } from '../domain/seats/types.ts';
 import { checkScope, displayNumber, SeatDomainError, validateLayout } from '../domain/seats/validation.ts';
 import { createSeatDraftStore } from '../storage/seat-drafts.ts';
+import { createSharedDraftImporter } from '../storage/shared-draft-import.ts';
+import type { SharedDraftImportInput } from '../storage/shared-draft-import.ts';
 import type { SeatOperationInput } from '../storage/seat-drafts.ts';
 import { ensureDeviceKey } from '../storage/device-vault.ts';
 import type { DeviceKeyScope } from '../storage/device-vault.ts';
@@ -42,7 +44,14 @@ export interface SeatEditorInitialPublication {
   preparedRoleRevision: number;
   imageHeads: Partial<Record<ImageSlot, VenueImageHead>>;
   transport: SeatOperationTransport;
-  sharing?: { basis: SharedDraftBasis; transport: SeatOperationTransport };
+  sharing?: {
+    basis: SharedDraftBasis;
+    transport: SeatOperationTransport;
+    receiver?: {
+      readCurrent(): Promise<(SharedDraftImportInput & { head: { revision: number } }) | null>;
+      assertReadable(): Promise<void>;
+    };
+  };
   assertAuthorized(): void;
 }
 
@@ -123,11 +132,12 @@ export async function openSeatEditor(
   }
   if (!panel.isConnected) return;
 
-  const draftId = draft?.draftId ?? crypto.randomUUID();
+  let draftId = draft?.draftId ?? crypto.randomUUID();
+  let imageHeads = publication?.imageHeads ?? {};
   let preparedBasis = publication?.basis;
   let shareBasis = sharing?.basis;
   const editorBasis = preparedBasis ?? sharing?.basis;
-  const baseVersions: SeatVersions & { attendeeRevision: number } = draft?.baseVersions ?? (editorBasis ? {
+  let baseVersions: SeatVersions & { attendeeRevision: number } = draft?.baseVersions ?? (editorBasis ? {
     ...evaluationVersions, layoutRevision: editorBasis.baseLayoutRevision,
     controlRevision: editorBasis.sourceControlRevision, calendarRevision: editorBasis.calendarRevision,
   } : evaluationVersions);
@@ -156,6 +166,7 @@ export async function openSeatEditor(
   let sharedDraftRevision: number | undefined;
   let shareConflict = false;
   let sharingNow = false;
+  let importing = false;
   let shareRetryReady = false;
   let publishedRevision: number | undefined;
   let publicationDraftRevision: number | undefined;
@@ -213,9 +224,10 @@ export async function openSeatEditor(
         dirty ? `未保存の変更があります。 ${saved}` : saved;
     const waitingForPublication = Boolean(publicationId && publishedRevision === undefined);
     const waitingForShare = Boolean(sharing && shareId && sharedRevision === undefined);
-    const locked = saving || publishing || sharingNow || waitingForPublication || waitingForShare;
+    const locked = saving || publishing || sharingNow || importing || waitingForPublication || waitingForShare;
     actions.querySelectorAll('button').forEach((node) => { node.disabled = locked || !!movingSeatId || !layout.sections.length; });
     if (publication && (!preparedBasis || publicationId)) publishButton.disabled = true;
+    if (openShared) openShared.disabled = locked || switching;
     sections.inert = locked || pendingSettings;
     settingsForm.inert = locked || !!movingSeatId;
     sectionDetails.inert = locked || pendingSettings || !!movingSeatId;
@@ -628,7 +640,7 @@ export async function openSeatEditor(
 
   /** 最後に読んだ版を条件に保存し、失敗時は入力と直前の保存情報を維持する。 */
   async function save(operation?: SeatOperationInput, clearShare = false) {
-    if (saving) return false;
+    if (saving || importing) return false;
     if (images.isSaving()) {
       error.textContent = '画像を端末に保存しています。完了してから下書き保存してください。';
       return false;
@@ -734,11 +746,11 @@ export async function openSeatEditor(
       dialog.close();
       try {
         const operationId = crypto.randomUUID();
-        if (Object.values(imageBindings).some((slot) => publication.imageHeads[slot]?.active !== true)) {
+        if (Object.values(imageBindings).some((slot) => imageHeads[slot]?.active !== true)) {
           error.textContent = '確定に使用する会場画像の最新版を確認できません。画像の状態を確認してください。';
           return;
         }
-        const plan = planSharedDraft({ layout, editReasons, imageBindings }, basis, operationId, publication.imageHeads);
+        const plan = planSharedDraft({ layout, editReasons, imageBindings }, basis, operationId, imageHeads);
         const operation: SeatOperationInput = { operationId, kind: 'commit',
           expectedVersions: { ...baseVersions, roleRevision: publication.roleRevision, deviceRevision: publication.preparedRoleRevision },
           command: { ...scope, eventRevision: basis.eventRevision, sharedPlan: plan } };
@@ -818,7 +830,7 @@ export async function openSeatEditor(
           return;
         }
         const operationId = crypto.randomUUID();
-        const plan = planSharedDraft({ layout, editReasons, imageBindings }, basis, operationId, publication.imageHeads);
+        const plan = planSharedDraft({ layout, editReasons, imageBindings }, basis, operationId, imageHeads);
         const operation: SeatOperationInput = { operationId, kind: 'share',
           expectedVersions: { ...baseVersions, roleRevision: publication.roleRevision, deviceRevision: publication.preparedRoleRevision },
           command: { ...scope, sharedPlan: plan } };
@@ -828,6 +840,104 @@ export async function openSeatEditor(
       }
     });
     const dialog = showDialog('下書きを共有の確認', body, [confirm]);
+  }
+
+  /** 選んだ共有版を端末へ保存し、成功した場合だけ編集画面をその内容へ切り替える。 */
+  async function importSharedDraft(shared: SharedDraftImportInput & { head: { revision: number } }, assertReadable: () => Promise<void>) {
+    try {
+      await assertReadable();
+      const imported = await createSharedDraftImporter(binding, assertActive).replace(shared, localRevision, true);
+      assertActive();
+      draftId = imported.draftId;
+      localRevision = imported.localRevision;
+      savedAt = imported.savedAt;
+      baseVersions = shared.baseVersions;
+      layout = savedLayout = shared.source.layout;
+      editReasons = savedReasons = shared.source.editReasons ?? {};
+      imageBindings = savedImageBindings = shared.source.imageBindings ?? {};
+      imageHeads = Object.fromEntries(shared.images.map(({ slot, head }) => [slot, head]));
+      const expectedSharedRevision = shared.head.revision;
+      if (shareBasis) shareBasis = { ...shareBasis, expectedSharedRevision };
+      if (preparedBasis) preparedBasis = { ...preparedBasis, expectedSharedRevision };
+
+      publicationId = undefined;
+      publishedRevision = undefined;
+      shareId = undefined;
+      sharedRevision = undefined;
+      shareConflict = false;
+      dirty = false;
+      pendingSettings = false;
+      movingSeatId = undefined;
+      activeId = layout.sections[0]?.section.sectionId;
+      selected.clear();
+      rangeStart = undefined;
+      canvasViews.clear();
+      renderSections();
+      void images.restoreImages();
+      result.textContent = `共有版 ${expectedSharedRevision} を開きました。この端末に未確定の下書きとして保存しました。`;
+    } catch (cause) {
+      const changed = cause instanceof SeatDomainError && ['STALE_SEAT_DRAFT', 'STALE_SHARED_IMPORT', 'STALE_VENUE_IMAGE'].includes(cause.code);
+      error.textContent = changed
+        ? '別タブで端末の下書きや画像が変更されました。画面を開き直して確認してください。'
+        : '共有下書きを端末に保存できませんでした。現在の下書きを確認してください。';
+    } finally {
+      importing = false;
+      updateStatus();
+      openShared?.focus();
+    }
+  }
+
+  /** 利用者が開くときだけ共有版を取得し、端末下書きの置換を確認する。 */
+  async function selectSharedDraft() {
+    const receiver = sharing?.receiver;
+    if (!receiver || importing || images.isSaving()) return;
+
+    importing = true;
+    error.textContent = '';
+    result.textContent = '共有下書きを確認しています。';
+    updateStatus();
+
+    let awaitingConfirmation = false;
+    try {
+      const shared = await receiver.readCurrent();
+      assertActive();
+      if (!shared) {
+        result.textContent = '共有された下書きはありません。';
+        return;
+      }
+
+      result.textContent = '';
+      const body = el('div');
+      body.append(el('p', '', `共有版 ${shared.head.revision}（${shared.source.layout.sections.length}区画）を、この端末に未確定の下書きとして保存します。`));
+      if (dirty || pendingSettings || movingSeatId) {
+        body.append(el('p', 'notice', 'この端末の下書きを置き換えます。未保存の変更も失われます。'));
+      } else if (localRevision > 0) {
+        body.append(el('p', 'notice', 'この端末に保存した下書きを置き換えます。'));
+      }
+      let replacing = false;
+      const open = button('この下書きを開く', () => {
+        replacing = true;
+        dialog.close();
+        void importSharedDraft(shared, receiver.assertReadable);
+      });
+      const dialog = showDialog('共有下書きを開く', body, [open], 'キャンセル');
+      dialog.addEventListener('close', () => {
+        if (!replacing) {
+          importing = false;
+          updateStatus();
+          openShared?.focus();
+        }
+      }, { once: true });
+      awaitingConfirmation = true;
+    } catch {
+      result.textContent = '';
+      error.textContent = '共有下書きを取得できませんでした。通信状態と現在の権限を確認してください。';
+    } finally {
+      if (!awaitingConfirmation) {
+        importing = false;
+        updateStatus();
+      }
+    }
   }
 
   /** 確認を経た明示操作だけを、保存完了後に試験用の操作先へ渡す。 */
@@ -867,6 +977,8 @@ export async function openSeatEditor(
   if (sharing || !publication) {
     actions.append(button('下書きを共有', sharing ? confirmShare : () => confirmOperation('下書きを共有'), 'button secondary'));
   }
+  const openShared = sharing?.receiver ? button('共有下書きを開く', () => { void selectSharedDraft(); }, 'button secondary') : undefined;
+  if (openShared) actions.append(openShared);
   const checkShare = button('共有結果を確認', () => { void runShare('check'); }, 'button secondary');
   const resumeShare = button('下書きの共有を再開', () => { void runShare('retry'); });
   const leaveShare = button('端末の下書きに戻る', () => { void save(undefined, true); }, 'button secondary');
@@ -901,7 +1013,7 @@ export async function openSeatEditor(
     /** 保存対象になる変更があるかを離脱確認へ伝える。 */
     isDirty: () => dirty || pendingSettings || !!movingSeatId,
     /** 保存中は画面を維持し、保存完了後に離脱できるようにする。 */
-    isSaving: () => saving || publishing || sharingNow || switching || images.isSaving(),
+    isSaving: () => saving || publishing || sharingNow || importing || switching || images.isSaving(),
     save,
     /** 保存済み下書きを維持したまま、画面上の変更を破棄する。 */
     discard: () => { dirty = false; movingSeatId = undefined; },
