@@ -22,7 +22,7 @@ test('APP258-B11 起動から担当公演だけを表示し、承認済み端末
     await page.goto(origin + '/tests/emulator/device-management-fixture.html');
     await page.waitForFunction(() => window.deviceFixtureReady);
     await page.evaluate(async ({ config, performanceId, otherPerformanceId }) => {
-      const { createFirebasePrincipals, ensureDeviceIdentity } = await import('/src/adapters/firebase/principals.ts');
+      const { createFirebasePrincipals, ensureDeviceIdentity, setPreparedPersistence } = await import('/src/adapters/firebase/principals.ts');
       const { createAuthorizationPort, createFirebasePerformanceDirectory } = await import('/src/adapters/firebase/authorization-port.ts');
       const { ensureDeviceKey } = await import('/src/storage/device-vault.ts');
       const { createSeatDraftStore } = await import('/src/storage/seat-drafts.ts');
@@ -57,6 +57,7 @@ test('APP258-B11 起動から担当公演だけを表示し、承認済み端末
       const layout = createSection(createLayout(scope), { name: '準備済みの架空座席', rows: 2, columns: 3,
         axis: 'horizontal', seatOrder: 'forward', lines: [{ name: 'A' }, { name: 'B' }] }).after;
       await createSeatDraftStore(binding, () => {}).saveLocalDraft({ draftId: crypto.randomUUID(), layout, baseVersions: versions }, 0);
+      await setPreparedPersistence(principals, true);
       port.dispose();
     }, { config, performanceId, otherPerformanceId });
 
@@ -76,6 +77,31 @@ test('APP258-B11 起動から担当公演だけを表示し、承認済み端末
     await unauthorized.goto(origin + '/#/events/' + performanceId + '/seats');
     await expect(unauthorized.getByRole('button', { name: 'Googleでログイン' })).toBeVisible();
     await expect(unauthorized.getByText('準備済みの架空座席')).toBeHidden();
+
+    // 同じブラウザーの別タブでログアウトし、表示済みの一覧・座席編集・公演名が閉じることを確認する。
+    const listTab = await page.context().newPage();
+    const logoutTab = await page.context().newPage();
+    try {
+      await page.getByRole('link', { name: '← 公演一覧へ' }).click();
+      await ready.click();
+      await page.getByRole('link', { name: '座席編集を開く' }).click();
+      await expect(page.getByRole('heading', { name: '準備済みの架空座席' })).toBeVisible();
+      for (const peer of [listTab, logoutTab]) {
+        await peer.route('**/app-config.json', route => route.fulfill({ json: config }));
+        await peer.goto(origin + '/#/events');
+        await expect(peer.getByRole('button', { name: 'ログアウト' })).toBeVisible();
+      }
+      await expect(listTab.getByText('準備済みの架空公演')).toBeVisible();
+      await logoutTab.getByRole('button', { name: 'ログアウト' }).click();
+      for (const peer of [page, listTab]) {
+        await expect(peer.getByRole('button', { name: 'Googleでログイン' })).toBeVisible();
+        await expect(peer.getByText('準備済みの架空公演')).toBeHidden();
+        await expect(peer.getByText('準備済みの架空座席')).toBeHidden();
+        await expect(peer).toHaveTitle('公演一覧 | コンサート受付');
+      }
+    } finally {
+      await Promise.all([listTab.close(), logoutTab.close()]);
+    }
   } finally {
     await second.close();
   }

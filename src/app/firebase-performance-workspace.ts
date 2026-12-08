@@ -24,6 +24,8 @@ export function createFirebasePerformanceWorkspace(
   const authentication = createAuthenticationUiPort(principals);
   const options = { emulatorDatabasePort };
   let version = 0;
+  let observedUid = principals.humanAuth.currentUser?.uid;
+  let activePage: { host: HTMLElement; route: string } | undefined;
   let directoryUid: string | undefined;
   let directory: Promise<(PerformanceSummary & { performanceId: string })[]> | undefined;
   let login: ReturnType<typeof createAuthenticationScreen> | undefined;
@@ -33,6 +35,7 @@ export function createFirebasePerformanceWorkspace(
   /** 離れた画面の処理・認可が後から反映されないよう接続を閉じる。 */
   function disposePage() {
     version++;
+    activePage = undefined;
     login?.dispose();
     login = undefined;
     management?.dispose();
@@ -61,6 +64,8 @@ export function createFirebasePerformanceWorkspace(
   /** ログイン・担当公演の一覧・選択公演の各画面を、同じ認可経路で表示する。 */
   async function render(host: HTMLElement, route: string) {
     disposePage();
+    activePage = { host, route };
+    document.title = '公演一覧 | コンサート受付';
     const request = version;
     const body = el('section', 'stack');
     host.replaceChildren(body);
@@ -104,6 +109,8 @@ export function createFirebasePerformanceWorkspace(
         return;
       }
 
+      if (principals.humanAuth.currentUser?.uid !== identity.uid) return;
+      observedUid = identity.uid;
       const rows = await loadDirectory(identity.uid);
       if (!isCurrent() || principals.humanAuth.currentUser?.uid !== identity.uid) return;
       const [, , performanceId, screen] = route.split('/');
@@ -155,6 +162,20 @@ export function createFirebasePerformanceWorkspace(
       if (isCurrent()) failure('公演を開けませんでした。通信状態と、環境の公演管理権限を確認してください。');
     }
   }
+
+  // アプリ起動中は本人の切替を監視し、別タブのログアウトでも公演名や座席を閉じる。
+  authentication.onChange(() => {
+    const uid = principals.humanAuth.currentUser?.uid;
+    if (uid === observedUid) return;
+    observedUid = uid;
+    directory = undefined;
+    directoryUid = undefined;
+
+    if (activePage) {
+      const { host, route } = activePage;
+      void render(host, route);
+    }
+  });
 
   return { render, disposePage };
 }
