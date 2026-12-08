@@ -16,12 +16,15 @@ const venueTimeZones = [
   ['日本（東京）', 'Asia/Tokyo'],
   ['韓国（ソウル）', 'Asia/Seoul'],
   ['中国（上海）', 'Asia/Shanghai'],
+  ['シンガポール', 'Asia/Singapore'],
   ['タイ（バンコク）', 'Asia/Bangkok'],
+  ['インド（コルカタ）', 'Asia/Kolkata'],
   ['オーストラリア（シドニー）', 'Australia/Sydney'],
   ['イギリス（ロンドン）', 'Europe/London'],
   ['フランス（パリ）', 'Europe/Paris'],
   ['アメリカ東部（ニューヨーク）', 'America/New_York'],
   ['アメリカ西部（ロサンゼルス）', 'America/Los_Angeles'],
+  ['ハワイ（ホノルル）', 'Pacific/Honolulu'],
   ['協定世界時（UTC）', 'UTC'],
 ] as const;
 

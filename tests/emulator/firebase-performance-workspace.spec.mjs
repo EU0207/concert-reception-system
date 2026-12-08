@@ -163,7 +163,15 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
     const submit = dialog.getByRole('button', { name: '公演を作成', exact: true });
     const zone = dialog.getByRole('combobox', { name: '会場のタイムゾーン' });
     await expect(zone).toHaveValue('Asia/Tokyo');
-    await expect(zone.locator('option')).toHaveCount(10);
+    await expect(zone.locator('option')).toHaveCount(13);
+    for (const [label, value] of [
+      ['シンガポール', 'Asia/Singapore'],
+      ['インド（コルカタ）', 'Asia/Kolkata'],
+      ['ハワイ（ホノルル）', 'Pacific/Honolulu'],
+    ]) {
+      await zone.selectOption({ label });
+      await expect(zone).toHaveValue(value);
+    }
     await zone.selectOption({ label: 'フランス（パリ）' });
     await submit.click();
     await expect(dialog.getByText('公演名と会場名を入力してください。')).toBeVisible();
