@@ -9,11 +9,13 @@ import { createAuthenticationScreen } from './authentication-screen.ts';
 import { APP_VERSION } from './config.ts';
 import { actionGroup, button, el, formError } from './dom.ts';
 import type { EditorSession, LeaveChoice } from './navigation.ts';
+import { openPerformanceCreation } from './performance-creation-screen.ts';
 import { createSeatEditorManagement } from './seat-editor-management.ts';
 
 interface View {
   routeLink(label: string, route: string, className?: string): HTMLAnchorElement;
   confirmLeave(): Promise<LeaveChoice>;
+  navigate(route: string): Promise<void>;
   setEditor(editor: EditorSession | undefined): void;
 }
 
@@ -31,11 +33,14 @@ export function createFirebasePerformanceWorkspace(
   let login: ReturnType<typeof createAuthenticationScreen> | undefined;
   let authorization: Awaited<ReturnType<typeof createAuthorizationPort>> | undefined;
   let management: ReturnType<typeof createSeatEditorManagement> | undefined;
+  let creation: HTMLDialogElement | undefined;
 
   /** 離れた画面の処理・認可が後から反映されないよう接続を閉じる。 */
   function disposePage() {
     version++;
     activePage = undefined;
+    creation?.close();
+    creation = undefined;
     login?.dispose();
     login = undefined;
     management?.dispose();
@@ -109,13 +114,30 @@ export function createFirebasePerformanceWorkspace(
         return;
       }
 
-      if (principals.humanAuth.currentUser?.uid !== identity.uid) return;
-      observedUid = identity.uid;
-      const rows = await loadDirectory(identity.uid);
-      if (!isCurrent() || principals.humanAuth.currentUser?.uid !== identity.uid) return;
+      const uid = identity.uid;
+      if (principals.humanAuth.currentUser?.uid !== uid) return;
+      observedUid = uid;
+      const rows = await loadDirectory(uid);
+      if (!isCurrent() || principals.humanAuth.currentUser?.uid !== uid) return;
       const [, , performanceId, screen] = route.split('/');
+      /** 最新の作成資格は保存窓口に委ね、確定結果だけを表示済みの一覧へ加える。 */
+      function startCreation() {
+        if (!isCurrent() || principals.humanAuth.currentUser?.uid !== uid) return;
+        creation = openPerformanceCreation({
+          async create(performanceId, input) {
+            const port = await createFirebasePerformanceDirectory(principals, environmentId, options);
+            if (!isCurrent() || principals.humanAuth.currentUser?.uid !== uid) throw Error('PERFORMANCE_PAGE_CHANGED');
+            return port.create(performanceId, input);
+          },
+          renewVerification: () => authentication.reauthenticate(),
+        }, environmentId, (created) => {
+          if (!isCurrent() || principals.humanAuth.currentUser?.uid !== uid) return;
+          directory = Promise.resolve([...rows.filter(row => row.performanceId !== created.performanceId), created]);
+          void view.navigate('/events/' + created.performanceId);
+        });
+      }
+
       if (route === '/events') {
-        document.title = '公演一覧 | コンサート受付';
         const list = el('div', 'event-list');
         for (const row of rows.filter((row) => isId(row.performanceId))) {
           const card = view.routeLink('', '/events/' + row.performanceId, 'event-card');
@@ -124,6 +146,7 @@ export function createFirebasePerformanceWorkspace(
           list.append(card);
         }
         body.replaceChildren(el('h1', '', '公演一覧'), actionGroup(
+          button('新しい公演を作成', startCreation),
           button('最新の公演を確認', () => { directory = undefined; void render(host, route); }, 'button secondary'),
           button('ログアウト', () => { void signOut(); }, 'button secondary'),
         ), list.childElementCount ? list : el('p', '', '担当する公演はありません。'));

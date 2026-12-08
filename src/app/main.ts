@@ -750,7 +750,7 @@ async function runApplication(): Promise<void> {
       ]);
       const principals = createFirebasePrincipals(startup.config, ports.emulatorAuthPort);
       firebaseWorkspace = createWorkspace(principals, startup.config.environmentId, ports.emulatorDatabasePort, {
-        routeLink, confirmLeave: leaveDialog,
+        routeLink, confirmLeave: leaveDialog, navigate,
         setEditor(editor) { gate.editor = editor; },
       });
     }
