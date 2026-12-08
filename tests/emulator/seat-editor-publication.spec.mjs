@@ -1,4 +1,4 @@
-// 認可済みの座席編集画面から、途中で止まった初回確定を同じ下書きで再開する。
+// 認可済みの座席編集画面から、中断した初回確定・下書き共有を同じ操作で再開する。
 
 import { expect, test } from '@playwright/test';
 import { setup } from './management-fixture.mjs';
@@ -89,6 +89,79 @@ test('EDITOR105-B01 座席編集画面の確定保存と中断復帰を通常SDK
     await page.evaluate(async () => { await window.mountLiveSeatEditor(); });
     await expect(page.getByText('座席を確定しました。座席版 1', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: '確定保存', exact: true })).toBeDisabled();
+  } finally {
+    await fixture.other.close();
+  }
+});
+
+test('EDITOR105-B02 座席編集画面で共有結果を照会し、未確定の下書きを同じIDで共有する', async ({ page, browser }) => {
+  const fixture = await setup(page, browser);
+  try {
+    await page.evaluate(async ({ scope, binding }) => {
+      const { openSeatEditor } = await import('/src/app/seat-editor.ts');
+      const { createSeatDraftStore } = await import('/src/storage/seat-drafts.ts');
+      const { createLayout, createSection } = await import('/src/domain/seats/layout.ts');
+      const port = window.managementPort;
+      await port.initializePerformanceControl();
+      await port.initializePerformanceBusiness(1);
+      const initial = port.sharedSeats.initialPublication;
+      const basis = await initial.basis();
+      const layout = createSection(createLayout(scope), { name: '共有する架空区画', rows: 1, columns: 4,
+        axis: 'horizontal', seatOrder: 'forward', lines: [{ name: 'A' }] }).after;
+      const baseVersions = { layoutRevision: 0, controlRevision: basis.sourceControlRevision, calendarRevision: basis.calendarRevision,
+        assignmentRevision: 0, attendeeRevision: 0, ticketRevision: 0 };
+      const store = createSeatDraftStore(binding, () => {});
+      await store.saveLocalDraft({ draftId: crypto.randomUUID(), layout, baseVersions }, 0);
+
+      let interrupt = true;
+      const transport = port.sharedSeats.transport;
+      const sharing = { basis, transport: { ...transport,
+        /** 最初の共有は送信前に中断し、保留したIDを確認できるようにする。 */
+        async send(operation) {
+          if (interrupt) {
+            interrupt = false;
+            throw Error('FICTIONAL_CONNECTION_INTERRUPTED');
+          }
+          return transport.send(operation);
+        } } };
+      window.getPendingShareId = async () => (await store.loadLocalDraft()).pendingShareId;
+      /** 画面を作り直し、端末保存された共有操作から再開する。 */
+      window.mountLiveSeatEditor = async () => {
+        const panel = document.createElement('main');
+        panel.className = 'seat-editor-page';
+        document.body.replaceChildren(panel);
+        return openSeatEditor(panel, scope, async () => 'continue', { binding, basis, sharing, transport: initial.transport,
+          roleRevision: 1, preparedRoleRevision: 1, imageHeads: {}, assertAuthorized() {} });
+      };
+      await window.mountLiveSeatEditor();
+    }, { scope: fixture.scope, binding: fixture.binding });
+
+    const share = page.getByRole('button', { name: '下書きを共有', exact: true });
+    await share.click();
+    await page.getByRole('dialog').getByRole('button', { name: '共有する', exact: true }).click();
+    await expect(page.getByText('共有結果を確認できませんでした。', { exact: false })).toBeVisible();
+    const operationId = await page.evaluate(() => window.getPendingShareId());
+    expect(operationId).toBeTruthy();
+
+    await page.evaluate(async () => { await window.mountLiveSeatEditor(); });
+    await expect(page.getByText('前回の下書き共有は結果を受け取る前に中断されました。')).toBeVisible();
+    const resume = page.getByRole('button', { name: '下書きの共有を再開', exact: true });
+    await expect(resume).toBeDisabled();
+    await page.getByRole('button', { name: '共有結果を確認', exact: true }).click();
+    await expect(resume).toBeEnabled();
+    const before = await (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
+    expect(before.sharedHead).toBeUndefined();
+
+    await resume.click();
+    await expect(page.getByText('下書きを共有しました。共有版 1（未確定）')).toBeVisible();
+    const after = await (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
+    expect(after.sharedHead).toMatchObject({ operationId, revision: 1 });
+    expect(Object.keys(after.sharedOperations)).toEqual([operationId]);
+    expect(after.head).toBeUndefined();
+    await page.evaluate(async () => { await window.mountLiveSeatEditor(); });
+    await expect(page.getByText('下書きを共有しました。共有版 1（未確定）')).toBeVisible();
+    await share.click();
+    await expect(page.getByRole('dialog')).toContainText('共有版 1 を更新します。');
   } finally {
     await fixture.other.close();
   }
