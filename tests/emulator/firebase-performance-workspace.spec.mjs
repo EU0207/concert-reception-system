@@ -163,7 +163,8 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
     const submit = dialog.getByRole('button', { name: '公演を作成', exact: true });
     const zone = dialog.getByRole('combobox', { name: '会場のタイムゾーン' });
     await expect(zone).toHaveValue('Asia/Tokyo');
-    await zone.selectOption('Europe/Paris');
+    await expect(zone.locator('option')).toHaveCount(10);
+    await zone.selectOption({ label: 'フランス（パリ）' });
     await submit.click();
     await expect(dialog.getByText('公演名と会場名を入力してください。')).toBeVisible();
     await dialog.getByLabel('公演名', { exact: true }).fill('架空の新規公演');

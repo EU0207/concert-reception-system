@@ -11,42 +11,24 @@ export interface PerformanceCreationPort {
   create(performanceId: string, input: NewPerformance): Promise<CreatedPerformance>;
 }
 
-const defaultTimeZone = 'Asia/Tokyo';
-const regionLabels: Record<string, string> = {
-  Africa: 'アフリカ',
-  America: 'アメリカ大陸',
-  Antarctica: '南極',
-  Arctic: '北極',
-  Asia: 'アジア',
-  Atlantic: '大西洋',
-  Australia: 'オーストラリア',
-  Europe: 'ヨーロッパ',
-  Indian: 'インド洋',
-  Pacific: '太平洋',
-};
+// 開催地の時刻規則はIANA識別子で保持し、選択欄には代表的な都市だけを表示する。
+const venueTimeZones = [
+  ['日本（東京）', 'Asia/Tokyo'],
+  ['韓国（ソウル）', 'Asia/Seoul'],
+  ['中国（上海）', 'Asia/Shanghai'],
+  ['タイ（バンコク）', 'Asia/Bangkok'],
+  ['オーストラリア（シドニー）', 'Australia/Sydney'],
+  ['イギリス（ロンドン）', 'Europe/London'],
+  ['フランス（パリ）', 'Europe/Paris'],
+  ['アメリカ東部（ニューヨーク）', 'America/New_York'],
+  ['アメリカ西部（ロサンゼルス）', 'America/Los_Angeles'],
+  ['協定世界時（UTC）', 'UTC'],
+] as const;
 
-/** 日本時間を先頭に置き、会場に応じて地域別のタイムゾーンを選べるようにする。 */
+/** 代表的な会場タイムゾーンを並べ、先頭の日本時間を初期値にする。 */
 function createVenueTimeZoneSelect() {
   const select = el('select');
-  select.add(new Option('日本（東京）', defaultTimeZone));
-  select.add(new Option('協定世界時（UTC）', 'UTC'));
-
-  const groups = new Map<string, HTMLOptGroupElement>();
-  for (const zone of Intl.supportedValuesOf('timeZone')) {
-    if (zone === defaultTimeZone || zone === 'UTC') continue;
-    const [region, ...places] = zone.split('/');
-    const key = region ?? '';
-    let group = groups.get(key);
-    if (!group) {
-      group = el('optgroup');
-      group.label = regionLabels[key] ?? 'その他';
-      groups.set(key, group);
-      select.append(group);
-    }
-    const name = places.length ? places.join(' / ').replaceAll('_', ' ') : zone;
-    group.append(new Option(name, zone));
-  }
-  select.value = defaultTimeZone;
+  for (const [label, value] of venueTimeZones) select.add(new Option(label, value));
   return select;
 }
 
