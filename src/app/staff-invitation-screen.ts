@@ -132,7 +132,7 @@ export function createStaffInvitationScreen(
       panel.append(el('h2', '', '公演スタッフとして参加しました'));
       if (device === 'pending') {
         panel.append(el('p', 'notice', '端末の承認待ちです。'),
-          el('p', '', '申請が承認されない場合は、管理者に直接連絡してください。'));
+          el('p', '', 'しばらく待っても申請が承認されない場合は、管理者に直接連絡してください。'));
         actions.append(button('承認状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));
       } else if (device === 'approved') panel.append(el('p', 'notice', '端末承認済みです。公演の事前準備に進めます。'));
       else {

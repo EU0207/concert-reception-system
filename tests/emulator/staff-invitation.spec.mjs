@@ -239,14 +239,14 @@ test('INV330-S02 確認メールなしで初回登録から受諾・端末承認
     await expect(incoming.getByRole('heading', { name: '公演スタッフとして参加しました' })).toBeVisible();
     await expect(incoming.getByRole('heading', { name: '端末の承認申請', exact: true })).toBeVisible();
     await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
-    await expect(incoming.getByText('申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
+    await expect(incoming.getByText('しばらく待っても申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
     const before = await readPerformance(fixture);
     expect(before.roles[humanUid]).toMatchObject({ role: 'receptionist', candidateInviteId: invitation.inviteId });
     const deviceUid = Object.keys(before.devices).find(uid => before.devices[uid].humanUid === humanUid);
     expect(before.devices[deviceUid]).toMatchObject({ active: false, approved: false, preparedRoleRevision: 0 });
 
     await incoming.getByRole('button', { name: '承認状況を確認' }).click();
-    await expect(incoming.getByText('申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
+    await expect(incoming.getByText('しばらく待っても申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
     expect((await readPerformance(fixture)).deviceRegistrationRequests[deviceUid]).toEqual(before.deviceRegistrationRequests[deviceUid]);
 
     await incoming.getByRole('button', { name: 'ログアウト' }).click();
@@ -402,7 +402,7 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     await incoming.getByLabel('表示名').fill('管理確認スタッフ');
     await incoming.getByRole('button', { name: '公演スタッフとして参加する' }).click();
     await incoming.getByRole('button', { name: 'この端末の承認を申請' }).click();
-    await expect(incoming.getByText('申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
+    await expect(incoming.getByText('しばらく待っても申請が承認されない場合は、管理者に直接連絡してください。')).toBeVisible();
 
     await page.getByRole('button', { name: '最新の状態を確認' }).click();
     await expect(page.getByText('0件を表示しています。')).toBeVisible();
