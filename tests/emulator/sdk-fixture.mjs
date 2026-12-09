@@ -8,7 +8,7 @@ import {
 import { getDatabase, goOffline, goOnline, onValue, ref } from 'firebase/database';
 export { initializeApp, getApps } from 'firebase/app';
 export { connectAuthEmulator, indexedDBLocalPersistence, initializeAuth, signInAnonymously } from 'firebase/auth';
-export { connectDatabaseEmulator, getDatabase, ref, get, set, onValue } from 'firebase/database';
+export { connectDatabaseEmulator, getDatabase, ref, get, set, onValue, update, serverTimestamp } from 'firebase/database';
 
 /** ローカルの既存Google資格で別ブラウザーの同じ架空本人にログインする。 */
 export async function signInFictionalGoogle(principals, identity) {
