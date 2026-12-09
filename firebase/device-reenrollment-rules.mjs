@@ -1,5 +1,7 @@
 // 廃止端末の再申請の許可、申請の関連付け、既存端末承認との一体確定を検査する。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 const intentCollection = 'deviceReenrollmentIntents';
 const permitCollection = 'permits';
 const targetCollection = 'targets';
@@ -38,7 +40,7 @@ export function addDeviceReenrollmentRules(performance, { root: performanceRoot,
   const oldDevice = deviceAt(performanceRoot, '$oldUid');
   const actor = deviceAt(performanceRoot, 'auth.uid');
   const session = `${performanceRoot}.child('sessions').child(auth.uid)`;
-  const recentManager = `${manager} && ${field(session, 'humanAuthTime')} <= now && now - ${field(session, 'humanAuthTime')} <= 900000`;
+  const recentManager = `${manager} && ${field(session, 'humanAuthTime')} <= now && now - ${field(session, 'humanAuthTime')} <= ${RECENT_AUTH_WINDOW}`;
   const oldOwner = `auth != null && auth.token.firebase.sign_in_provider === 'anonymous' && auth.uid === $oldUid`;
   const post = 'newData.parent().parent().parent()';
   const oldRegistration = `${oldDevice}.exists() && ${field(oldDevice, 'retired')} === true

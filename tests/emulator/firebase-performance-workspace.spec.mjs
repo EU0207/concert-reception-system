@@ -195,10 +195,10 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
     expect(reads).toHaveLength(initialReads);
     await dialog.getByLabel('公演日', { exact: true }).fill('2099-12-08');
 
-    // 割当と認証が有効なら、最後の本人確認から15分を超えていても作成できる。
+    // 割当と認証が有効なら、最後の本人確認から30分を超えていても作成できる。
     await manager.evaluate(() => {
       const actual = Date.now;
-      Date.now = () => actual() + 16 * 60_000;
+      Date.now = () => actual() + 31 * 60_000;
       window.restoreReviewClock = () => { Date.now = actual; };
     });
     await submit.click();

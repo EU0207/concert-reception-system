@@ -514,9 +514,10 @@ test('INV330-R01 管理者が発行し、本人だけが招待を読み、再発
   const linkPath = `${env}/staffInvitationLinks/${invitation.digest}`;
   assert.equal((await request(env, 'PATCH', invitation.writes, ordinary.device.token)).status, 401);
   const sessionPath = `${root}/sessions/${manager.device.uid}/humanAuthTime`;
-  assert.equal((await request(sessionPath, 'PUT', Date.now() - 901000)).status, 200);
+  assert.equal((await request(sessionPath, 'PUT', Date.now() - 31 * 60_000)).status, 200);
   assert.equal((await request(env, 'PATCH', invitation.writes, manager.device.token)).status, 401);
-  assert.equal((await request(sessionPath, 'PUT', manager.session.humanAuthTime)).status, 200);
+  // 30分への延長を、従来の15分を超えた本人確認時刻で直接検証する。
+  assert.equal((await request(sessionPath, 'PUT', Date.now() - 29 * 60_000)).status, 200);
   assert.equal((await request(linkPath, 'PUT', invitation.link, manager.device.token)).status, 401);
   assert.equal((await request(env, 'PATCH', invitation.writes, manager.device.token)).status, 200);
   assert.equal((await request(env, 'PATCH', inviteWrites(manager, human.email).writes, manager.device.token)).status, 401);

@@ -1,5 +1,7 @@
 // 公演ごとの会場情報を保存し、権限を持つ別公演から独立コピーする。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 /** RTDB Rulesの子項目の値を参照する。 */
 const field = (node, key) => `${node}.child('${key}').val()`;
 
@@ -30,7 +32,7 @@ export function performanceVenueRules({ root, manager, preparedAuthorization, in
 
   return {
     '.read': manager,
-    '.write': `${manager} && ${field(session, 'humanAuthTime')} >= now - 900000
+    '.write': `${manager} && ${field(session, 'humanAuthTime')} >= now - ${RECENT_AUTH_WINDOW}
       && ${field(`${root}.child('control')`, 'state')} === 'preparing'
       && ${n}.hasChildren(${JSON.stringify(required)})
       && ${field(n, 'environmentId')} === $environmentId && ${field(n, 'performanceId')} === $performanceId

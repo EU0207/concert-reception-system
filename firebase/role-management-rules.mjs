@@ -1,5 +1,7 @@
 // 役割と臨時権限の変更について、固定入力・結果と監査のRTDB規則を生成する。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 /** 指定した子キーの値を参照するRules式を作る。 */
 const f = (node, key) => `${node}.child('${key}').val()`;
 
@@ -130,7 +132,7 @@ export function roleManagementRules({ root, preparedAuthorization, currentAuthor
   const ownRole = `${root}.child('roles').child(${f(ownDevice, 'humanUid')})`;
   const manager = `(${preparedAuthorization()} && (${f(ownRole, 'role')} === 'owner' || ${f(ownRole, 'role')} === 'deputy'))`;
   const recent = `(${manager} && ${f(ownSession, 'humanAuthTime')} <= now
-    && now - ${f(ownSession, 'humanAuthTime')} <= 900000)`;
+    && now - ${f(ownSession, 'humanAuthTime')} <= ${RECENT_AUTH_WINDOW})`;
 
   /** 指定した本人の役割台帳を参照する式を作る。 */
   const role = (base, uid) => `${base}.child('roles').child(${uid})`;
@@ -269,7 +271,7 @@ export function roleManagementRules({ root, preparedAuthorization, currentAuthor
       && ${f(acceptance, 'expectedRevision')} === ${f(before, 'revision')}
       && (${f(acceptance, 'provider')} === 'password' || ${f(acceptance, 'provider')} === 'google.com')
       && ${f(acceptance, 'authenticatedAt')} <= now
-      && now - ${f(acceptance, 'authenticatedAt')} <= 900000))`;
+      && now - ${f(acceptance, 'authenticatedAt')} <= ${RECENT_AUTH_WINDOW}))`;
     const changed =
       kind === 'roleChange'
         ? `${requestValid(request, operationId, before)} && ${confirmed}
@@ -415,7 +417,7 @@ export function roleManagementRules({ root, preparedAuthorization, currentAuthor
       && !${root}.child('roleChangeResults').child($operationId).exists()
       && newData.child('authenticatedAt').val() === auth.token.auth_time * 1000
       && auth.token.auth_time * 1000 + 999 >= ${f(acceptanceRequest, 'requestedAt')}
-      && auth.token.auth_time * 1000 <= now && now - auth.token.auth_time * 1000 <= 900000`,
+      && auth.token.auth_time * 1000 <= now && now - auth.token.auth_time * 1000 <= ${RECENT_AUTH_WINDOW}`,
   );
   const newProfile = record(
     profileFields,

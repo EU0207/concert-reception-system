@@ -71,11 +71,11 @@ test('AUTH110-T09 管理者の登録にはGoogleの最近の本人確認を必�
     uid: current.role.humanUid,
     emailVerified: true,
     provider: 'google.com',
-    authenticatedAt: now - 900000,
+    authenticatedAt: now - 1_800_000,
   };
   bindRegisteredHuman(request, identity, current.role, now);
   assert.throws(() =>
-    bindRegisteredHuman(request, { ...identity, authenticatedAt: now - 900001 }, current.role, now),
+    bindRegisteredHuman(request, { ...identity, authenticatedAt: now - 1_800_001 }, current.role, now),
   );
   assert.throws(() => bindRegisteredHuman(request, { ...identity, emailVerified: false }, current.role, now));
 });

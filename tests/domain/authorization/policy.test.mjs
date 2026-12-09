@@ -92,8 +92,8 @@ test('AUTH110-T11 公演後の紙入力・訂正を古いオフライン許可�
   }
   current.state = 'ended';
   authorizeOffline(current, permit, current.role.humanUid, 'ownResultRead', now, '0.1.0');
-  current.session.humanAuthTime = now - 900001;
-  current.session.issuedAt = now - 900001;
+  current.session.humanAuthTime = now - 1_800_001;
+  current.session.issuedAt = now - 1_800_001;
   assert.throws(() => authorizeOnline(current, 'correctClosedActuals', now));
 });
 
@@ -159,13 +159,13 @@ test('AUTH110-T01 本人・端末を分け、別環境・別公演・自己申�
   }
 });
 
-test('AUTH110-T02 再認証15分ちょうどは有効。超過と未来を拒否する', () => {
-  requireRecentAuthentication(now - 900000, now);
-  assert.throws(() => requireRecentAuthentication(now - 900001, now));
+test('AUTH110-T02 再認証30分ちょうどは有効。超過と未来を拒否する', () => {
+  requireRecentAuthentication(now - 1_800_000, now);
+  assert.throws(() => requireRecentAuthentication(now - 1_800_001, now));
   assert.throws(() => requireRecentAuthentication(now + 1, now));
   const stale = snapshot();
-  stale.session.humanAuthTime = now - 900001;
-  stale.session.issuedAt = now - 900001;
+  stale.session.humanAuthTime = now - 1_800_001;
+  stale.session.issuedAt = now - 1_800_001;
   assert.throws(() => authorizeOnline(stale, 'manageRoles', now));
   authorizeOnline(stale, 'receptionRead', now);
 });
@@ -189,7 +189,7 @@ test('LS-06 受付中の1時間は本人確認を更新せずQR受付できる',
     }
 
     if (role === 'owner' || role === 'deputy') {
-      authorizeOnline(current, 'manageRoles', now + 15 * 60_000);
+      authorizeOnline(current, 'manageRoles', now + 30 * 60_000);
       assert.throws(() => authorizeOnline(current, 'manageRoles', now + hour), {
         code: 'RECENT_AUTH_REQUIRED',
       });
