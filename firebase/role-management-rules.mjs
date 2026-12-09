@@ -473,6 +473,7 @@ export function roleManagementRules({ root, preparedAuthorization, currentAuthor
   const newRequest = `${post}.child('roleChangeRequests').child(${newId})`;
   const terminal = `${post}.child('roleChangeResults').child(${oldId})`;
   const currentRequest = `${root}.child('roleChangeRequests').child(${oldId})`;
+  const invitedAppointment = `${root}.child('invitedDeputyAppointments').child(${f('newData', 'targetUid')})`;
   const pointerRead = `${manager} || (${currentAuthorization()} && ${f(ownDevice, 'humanUid')} === $humanUid)`;
   const deputyPointer = {
     ...record(deputyFields, pointerRead, 'false'),
@@ -501,6 +502,8 @@ export function roleManagementRules({ root, preparedAuthorization, currentAuthor
         requestFields,
         requestRead,
         `!data.exists() && ${requestValid('newData', '$operationId')}
+        && (!${invitedAppointment}.exists() || ${f(invitedAppointment, 'endsAt')} <= now
+          || ${f(invitedAppointment, 'roleRevision')} !== ${f('newData', 'expectedRevision')})
         && (newData.child('nextRole').val() !== 'deputy'
           || ${equalFields(pointer(post, f('newData', 'targetUid')), 'newData', deputyFields)})
         && newData.child('requestedAt').val() === now

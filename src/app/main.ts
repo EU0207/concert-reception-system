@@ -419,7 +419,8 @@ function renderPage() {
         invitationPreviews.set(performanceId, port);
       }
       staffInvitationManagerScreen = createStaffInvitationManagerScreen(port, location.href,
-        () => { void navigate(`/events/${performanceId}/devices`); });
+        () => { void navigate(`/events/${performanceId}/devices`); },
+        events.find(event => event.id === performanceId)?.name);
       main.append(el('p', 'notice', '架空の招待操作です。発行したリンクは実際の招待には使えません。'),
         staffInvitationManagerScreen.element);
     } else {
@@ -600,7 +601,7 @@ function renderPage() {
       if (localEvaluation) {
         const staffing = actionGroup(routeLink('代理管理者を任命', `/events/${event.id}/roles`, 'button secondary'));
         if (previewUser === previewUsers[0] || previewUser === previewUsers[1]) {
-          staffing.append(routeLink('代理管理者候補の招待へ', `/events/${event.id}/staff-invitations`, 'button secondary'));
+          staffing.append(routeLink('代理管理者の招待へ', `/events/${event.id}/staff-invitations`, 'button secondary'));
         }
         staffing.classList.add('management-toolbar');
         card.append(staffing);

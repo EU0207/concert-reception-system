@@ -15,6 +15,7 @@ import { sharedSeatRules } from './shared-seat-rules.mjs';
 import { initialSeatPublicationRules } from './initial-seat-publication-rules.mjs';
 import { invitationEnvironmentRules, invitationPerformanceRules } from './staff-invitation-rules.mjs';
 import { environmentManagementBound, environmentManagementRules, environmentPerformanceCreationRules, initialManagementDeviceRules } from './environment-management-rules.mjs';
+import { invitedDeputyActivationRules } from './invited-deputy-activation-rules.mjs';
 
 /** 指定した子キーの値を参照するRules式を作る。 */
 const field = (node, key) => `${node}.child('${key}').val()`;
@@ -100,6 +101,25 @@ function invitationManager(performance) {
   return `(${preparedAuthorization(performance)} && (${role} === 'owner' || ${role} === 'deputy'))`;
 }
 
+/** 未公開の公演で、任命を受けた本人の承認済み端末から準備の照会を許可する。 */
+function unpublishedDeputyPreparation() {
+  const appointment = `${root}.child('invitedDeputyAppointments').child(${field(ownDevice, 'humanUid')})`;
+  const control = `${root}.child('control')`;
+  const event = `${root}.child('event')`;
+
+  // 初期化で作る空名簿は公開済みデータとは区別する。未知の業務状態に取得許可を広げない。
+  return `(${currentAuthorization()} && ${field(ownRole, 'role')} === 'receptionist'
+    && ${field(ownSession, 'roleRevision')} === ${field(ownRole, 'revision')}
+    && ${field(ownSession, 'authProvider')} === 'password'
+    && ${field(ownSession, 'humanAuthTime')} >= now - 900000
+    && ${appointment}.exists() && now < ${field(appointment, 'endsAt')}
+    && ${field(appointment, 'invitationId')} === ${field(ownRole, 'lastOperationId')}
+    && ${field(appointment, 'roleRevision')} === ${field(ownRole, 'revision')}
+    && ${field(control, 'state')} === 'preparing' && !${root}.child('head').exists()
+    && (!${event}.exists() || (${field(event, 'commit/revision')} === 1
+      && ${field(event, 'commit/operationId')} === 'initialize' && ${field(event, 'roster/count')} === 0)))`;
+}
+
 /** 必須項目と許可・拒否の条件を持つ、厳密なレコード規則を作る。 */
 function strictRecord(fields, read, write) {
   return {
@@ -179,16 +199,28 @@ export function authorizationRules() {
     manager,
   });
   const invitations = invitationPerformanceRules({ manager, integer });
+  const activation = invitedDeputyActivationRules({ root, manager, integer, strictRecord,
+    eligible: unpublishedDeputyPreparation(), ownDevice, ownSession, ownRole });
+  const appointmentRead = invitations.appointments.$humanUid;
+  appointmentRead['.read'] = `(${appointmentRead['.read']}) || (${unpublishedDeputyPreparation()}
+    && ${field(ownDevice, 'humanUid')} === $humanUid)`;
+  appointmentRead['.write'] = `(${appointmentRead['.write']}) || (!newData.exists()
+    && ${field(ownDevice, 'humanUid')} === $humanUid && ${activation.commit('newData.parent().parent()')})`;
 
   const roleRecord = managementRules.roles.$humanUid;
   // 役割変更で表示名を改変させず、招待で登録した名前をそのまま引き継ぐ。
   roleRecord['.write'] = `(((${roleRecord['.write']}) || (${roleWrite}))
     && newData.child('displayName').val() === data.child('displayName').val()
-    && newData.child('candidateInviteId').val() === data.child('candidateInviteId').val() || (${invitations.roleWrite}))
+    && newData.child('candidateInviteId').val() === data.child('candidateInviteId').val()
+    && (!newData.child('invitedDeputyInviteId').exists()
+      || newData.child('invitedDeputyInviteId').val() === data.child('invitedDeputyInviteId').val()) || (${invitations.roleWrite}))
     && newData.child('environmentRole').val() === data.child('environmentRole').val()
     && newData.child('environmentRoleRevision').val() === data.child('environmentRoleRevision').val()`;
   roleRecord.displayName = { '.validate': "newData.isString() && newData.val().length <= 80" };
   roleRecord.candidateInviteId = { '.validate': 'newData.isString()' };
+  roleRecord.invitedDeputyInviteId = { '.validate': 'newData.isString()' };
+  roleRecord['.write'] = `(${roleRecord['.write']}) || (${field(ownDevice, 'humanUid')} === $humanUid
+    && ${activation.commit('newData.parent().parent()')})`;
   const profiles = managementRules.temporaryPermissionProfiles.$humanUid.$roleVersion;
   profiles['.write'] = `(${profiles['.write']}) || (${invitations.profileWrite})`;
 
@@ -219,7 +251,8 @@ export function authorizationRules() {
   });
 
   deviceRules.devices.$deviceUid['.write'] =
-    `(${deviceRules.devices.$deviceUid['.write']}) || (${approveDeviceWrite})`;
+    `(${deviceRules.devices.$deviceUid['.write']}) || (${approveDeviceWrite})
+    || (auth.uid === $deviceUid && ${activation.commit('newData.parent().parent()')})`;
 
   const initialization = performanceInitializationRules({ root, preparedAuthorization, integer });
   const preparation = receptionPreparationRules({ root, manager, integer, strictRecord });
@@ -246,6 +279,8 @@ export function authorizationRules() {
     staffInvitationKeys: invitations.keys,
     staffInvitationRecipients: invitations.recipients,
     staffInvitationHead: invitations.head,
+    invitedDeputyAppointments: invitations.appointments,
+    invitedDeputyActivationResults: activation.results,
     performanceVenue: performanceVenueRules({ root, manager, preparedAuthorization, integer }),
     images: venueImages.images,
     ...sharedSeats.seatRules,
@@ -260,7 +295,8 @@ export function authorizationRules() {
     },
     receptionStopAudits,
     sessions: {
-      $deviceUid: strictRecord(fields, ownMetadata, `(${issue}) || (${revoke})`),
+      $deviceUid: strictRecord(fields, ownMetadata, `(${issue}) || (${revoke})
+        || (auth.uid === $deviceUid && ${activation.commit('newData.parent().parent()')})`),
     },
     control: {
       '.read': currentAuthorization(),
@@ -281,6 +317,8 @@ export function authorizationRules() {
 export function generateDatabaseRules() {
   const performance = authorizationRules();
   Object.assign(performance, environmentPerformanceCreationRules(performance, integer));
+  // 任命の発行と未公開公演の準備には、公演名だけを読めるようにする。
+  performance.summary.name['.read'] = `(${invitationManager('$performanceId')}) || ${unpublishedDeputyPreparation()}`;
   return {
     rules: {
       '.read': false,

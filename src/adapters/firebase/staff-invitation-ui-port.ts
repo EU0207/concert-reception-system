@@ -2,7 +2,7 @@
 
 import { createUserWithEmailAndPassword, updateProfile } from 'firebase/auth';
 import type { StaffInvitationUiPort } from '../../app/staff-invitation-screen.ts';
-import { requireValue } from '../../domain/seats/validation.ts';
+import { isId, requireValue, SeatDomainError } from '../../domain/seats/validation.ts';
 import { createAuthenticationUiPort } from './authentication-ui-port.ts';
 import { createAuthorizationPort, createFirebaseInvitationAcceptance, verifyStaffInvitationForRegistration } from './authorization-port.ts';
 import type { FirebasePrincipals } from './principals.ts';
@@ -72,9 +72,33 @@ export function createStaffInvitationUiPort(
         const status = await authorization.registration.status();
         if (status !== 'unregistered') return status;
 
-        await authorization.registration.request();
+        await authorization.registration.request(true);
         await authorization.registration.bindHuman();
         return 'pending';
+      } finally {
+        authorization.dispose();
+      }
+    },
+
+    /** 同じ端末で準備を再開し、利用確定までは処理結果を成功として表示させない。 */
+    async startDeputy(receipt) {
+      requireValue(receipt.deputyAppointment && principals.humanAuth.currentUser?.uid === receipt.humanUid,
+        'INVITED_DEPUTY_APPOINTMENT_REQUIRED');
+      const authorization = await createAuthorizationPort(principals, { environmentId, performanceId: receipt.performanceId }, options);
+      try {
+        if (!receipt.deputyAppointment.preparationId) await authorization.ensureInvitedDeputySession();
+        const retryKey = `deputy-preparation:${environmentId}:${receipt.performanceId}:${receipt.inviteId}`;
+        const previous = localStorage.getItem(retryKey);
+        const preparationId = receipt.deputyAppointment.preparationId ?? (isId(previous) ? previous : receipt.inviteId);
+        try {
+          await authorization.activateUnpublishedInvitedDeputy(preparationId);
+          localStorage.removeItem(retryKey);
+        } catch (cause) {
+          if (!(cause instanceof SeatDomainError) || cause.code !== 'ROLE_PREPARATION_CALENDAR_CHANGED') throw cause;
+          // 版が変わった場合は別の準備IDを固定し、次の本人操作で取得し直す。
+          localStorage.setItem(retryKey, crypto.randomUUID());
+          throw cause;
+        }
       } finally {
         authorization.dispose();
       }

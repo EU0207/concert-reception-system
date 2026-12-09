@@ -315,6 +315,7 @@ export function commitRoleChange(
     endsAt: request.endsAt,
     lastOperationId: request.operationId,
   };
+  delete role.invitedDeputyInviteId;
   const profile: TemporaryProfile | null =
     role.role === 'temporary'
       ? {

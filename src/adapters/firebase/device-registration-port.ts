@@ -45,7 +45,7 @@ export function createDeviceRegistrationPort(context: Context) {
   }
 
   /** 本人と保存領域を結んだ仮登録を作成・更新する。 */
-  async function request(): Promise<DeviceRegistrationRequest> {
+  async function request(reusePending = false): Promise<DeviceRegistrationRequest> {
     const human = await context.verify();
     const [device, previous] = (await Promise.all([
       read(context.deviceDatabase, `devices/${context.deviceUid}`),
@@ -68,6 +68,8 @@ export function createDeviceRegistrationPort(context: Context) {
       now,
       previous,
     );
+    // 端末の申請を再開するときは、同じ本人と端末で有効な仮登録があれば本人証明から続ける。
+    if (reusePending && !device && previous && previous.requestedAt <= now && now < previous.expiresAt) return previous;
 
     await set(
       ref(
