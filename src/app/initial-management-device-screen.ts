@@ -37,6 +37,13 @@ export function createInitialManagementDeviceScreen(
         showRegistered();
         return;
       }
+      if (registered === 'retired' || registered === 'stopped') {
+        feedback.show(registered === 'retired'
+          ? 'この端末は、この公演で廃止されています。利用できる別の管理端末から公演を開いてください。'
+          : 'この端末は、この公演で停止されています。別の管理端末から停止を解除してください。');
+        return;
+      }
+
       status.textContent = '登録を進めると、Googleの本人確認画面が開きます。';
       check.hidden = true;
       register.hidden = false;

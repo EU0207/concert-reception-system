@@ -450,6 +450,20 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
     expect(confirmed).toEqual({ name: '管理確認スタッフ', emailVerified: false });
 
     await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
+    for (const [operation, expected] of [
+      ['停止', 'この端末は、この公演で停止されています。'],
+      ['停止解除', '端末承認済みです。公演の事前準備に進めます。'],
+      ['廃止', 'この端末は、この公演で廃止されています。'],
+    ]) {
+      await card.getByRole('button', { name: operation, exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: operation + 'する', exact: true }).click();
+      await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
+      await incoming.getByRole('button', { name: '承認状況を確認' }).click();
+      await expect(incoming.getByText(expected, { exact: true })).toBeVisible();
+    }
+    await expect(incoming.getByRole('button', { name: 'この端末の承認を申請' })).toHaveCount(0);
+    await expect(incoming.getByText(/別の端末でこのページを開き/)).toBeVisible();
+    await expect(page.getByText('廃止済み端末一覧（1台）')).toBeVisible();
     await page.getByRole('button', { name: 'スタッフ招待に戻る' }).click();
     const sessionUrl = new URL(fixture.root);
     sessionUrl.pathname = sessionUrl.pathname.replace(/\.json$/, `/sessions/${fixture.binding.deviceUid}/humanAuthTime.json`);

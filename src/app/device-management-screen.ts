@@ -152,7 +152,7 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
       el('p', '', `承認：${device.approved ? '承認済み' : '承認待ち'} → ${kind === 'approve' || device.approved ? '承認済み' : '承認待ち'}`),
       el('p', '', `状態：${beforeState} → ${afterState}`),
       el('p', '', kind === 'approve' ? '承認しても、端末ごとの事前準備が完了するまで業務には使えません。' :
-        kind === 'retire' ? '廃止は元に戻せません。端末内の記録や暗号鍵は、この操作では削除しません。' :
+        kind === 'retire' ? '廃止すると、この公演ではこの端末を再承認できません。一時的に利用を止める場合は「停止」を選んでください。端末内の記録や暗号鍵は保持します。' :
         kind === 'stop' ? '端末の業務操作を止めます。保存済みの記録は保持します。' : '停止を解除します。準備状態と現在の権限は別途確認されます。'));
     if (kind === 'approve') {
       body.append(el('p', 'notice', '申請者が承認対象の本人であることを確認してから、承認してください。'));

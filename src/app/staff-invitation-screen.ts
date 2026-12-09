@@ -11,6 +11,8 @@ export type StaffInvitationState =
   | { kind: 'available'; link: StaffInvitationLink; hasProfile: boolean }
   | { kind: 'accepted'; receipt: StaffInvitationReceipt };
 
+type StaffDeviceState = 'pending' | 'approved' | 'stopped' | 'retired';
+
 export interface StaffInvitationUiPort {
   authentication: AuthenticationUiPort;
   currentEmail(uid: string): string | null;
@@ -18,7 +20,7 @@ export interface StaffInvitationUiPort {
   inspect(token: string): Promise<StaffInvitationState>;
   accept(token: string, link: StaffInvitationLink, displayName?: string): Promise<StaffInvitationReceipt>;
   resume(performanceId: string): Promise<StaffInvitationReceipt>;
-  requestDevice(performanceId: string): Promise<'pending' | 'approved'>;
+  requestDevice(performanceId: string): Promise<StaffDeviceState>;
 }
 
 /** 未確認の本人へ公演情報を出さず、受諾後にこの端末の申請だけを案内する。 */
@@ -31,7 +33,7 @@ export function createStaffInvitationScreen(
   const panel = el('section', 'panel stack');
   let identity: HumanIdentity | null = null;
   let invitation: StaffInvitationState | undefined;
-  let device: 'pending' | 'approved' | undefined;
+  let device: StaffDeviceState | undefined;
   let busy = false, disposed = false, version = 0, error = '', displayName = '';
 
   /** 本人が変わったときは以前の招待表示と応答を破棄する。 */
@@ -134,8 +136,17 @@ export function createStaffInvitationScreen(
         panel.append(el('p', 'notice', '端末の承認待ちです。'),
           el('p', '', 'しばらく待っても申請が承認されない場合は、管理者に直接連絡してください。'));
         actions.append(button('承認状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));
-      } else if (device === 'approved') panel.append(el('p', 'notice', '端末承認済みです。公演の事前準備に進めます。'));
-      else {
+      } else if (device === 'approved') {
+        panel.append(el('p', 'notice', '端末承認済みです。公演の事前準備に進めます。'));
+        actions.append(button('承認状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));
+      } else if (device === 'stopped') {
+        panel.append(el('p', 'notice', 'この端末は、この公演で停止されています。'),
+          el('p', '', 'この端末を使うには、管理者に停止解除を依頼してください。'));
+        actions.append(button('承認状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));
+      } else if (device === 'retired') {
+        panel.append(el('p', 'notice', 'この端末は、この公演で廃止されています。'),
+          el('p', '', '別の端末でこのページを開き、同じアカウントでログインして端末の承認を申請してください。'));
+      } else {
         const guidance = el('p', '', '続いて「この端末の承認を申請」を押してください。');
         guidance.append(el('br'), '管理者の承認後、この端末で公演の事前準備に進めます。');
         panel.append(el('h3', '', '端末の承認申請'), guidance);
