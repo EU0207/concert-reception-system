@@ -1,6 +1,6 @@
 // 会場画像をモックの折畳み・下部操作で表示し、端末確認用の登録と区画の対応付けを扱う。
 
-import { el, button, showDialog } from './dom.ts';
+import { el, button, formError, showDialog } from './dom.ts';
 import { createPhotoSession } from './photo-conversion.ts';
 import { createVenueImageGestures } from './venue-image-gestures.ts';
 import { createVenueImageStore } from '../storage/venue-images.ts';
@@ -31,7 +31,7 @@ export function createVenueImageViewer(context: Context) {
   const fallback = el('p', 'muted', '会場画像は未設定です。座席表で確認できます。');
   const status = el('p', 'muted');
   const count = el('p', 'muted');
-  const error = el('p', 'field-error');
+  const error = formError('会場画像の操作を確認してください');
   const controls = el('div', 'venue-image-controls');
   const pageLabel = el('span', '', '0/0');
   const zoomLabel = el('span', '', '100%');
@@ -49,6 +49,7 @@ export function createVenueImageViewer(context: Context) {
   // 未指定は全体表示。数値は画像の原寸に対する倍率として保持する。
   let zoom: number | undefined;
   let loading = true;
+  let restoreGeneration = 0;
   let writing = false;
   let converting: AbortController | undefined;
   let photoDialog: HTMLDialogElement | undefined;
@@ -58,7 +59,6 @@ export function createVenueImageViewer(context: Context) {
   image.draggable = false;
   viewport.tabIndex = 0;
   viewport.setAttribute('aria-label', '会場画像の表示領域');
-  error.setAttribute('role', 'alert');
   status.setAttribute('role', 'status');
   choice.setAttribute('aria-label', bindingName);
   file.type = 'file';
@@ -171,7 +171,7 @@ export function createVenueImageViewer(context: Context) {
   controls.append(pages, scale);
   const manage = el('div', 'venue-image-manage');
   manage.append(bindingLabel, add, replace, remove, file);
-  root.append(summary, count, fallback, viewport, controls, manage, error, status);
+  root.append(summary, count, fallback, viewport, controls, error.element, manage, status);
   const gestures = createVenueImageGestures(viewport, image, {
     scale: () => zoom ?? fitScale(), fit: fitScale, navigate,
     resize: (value) => { zoom = value; sizeImage(); },
@@ -235,10 +235,10 @@ export function createVenueImageViewer(context: Context) {
     const selected = file.files?.[0];
     file.value = '';
     if (!selected || writing || converting || photoDialog?.open) return;
-    error.textContent = '';
+    error.show('');
     const sectionId = context.section();
     const slot = replacing ? currentSlot() : IMAGE_SLOTS.find((item) => !images.get(item)?.blob && !failed.has(item));
-    if (!slot) { error.textContent = '画像は公演全体で5枚までです。表示中の画像を差し替えてください。'; return; }
+    if (!slot) { error.show('画像は公演全体で5枚までです。表示中の画像を差し替えてください。'); return; }
     const prior = images.get(slot);
     const isReplacing = replacing;
     const controller = new AbortController();
@@ -309,9 +309,8 @@ export function createVenueImageViewer(context: Context) {
       body.append(el('p', '', '区画との対応は任意です。設定した場合は「下書き保存」で保存します。'));
       const affected = context.sections().filter((section) => context.bindings()[section.id] === slot).length;
       if (affected > 1) body.append(el('p', '', `この画像を使用中の${affected}区画に反映されます。`));
-      const message = el('p');
-      message.setAttribute('role', 'alert');
-      body.append(message);
+      const message = formError('画像の調整・保存を確認してください');
+      body.append(message.element);
       const confirm = button('端末に保存する', async () => {
         if (writing || rotating) return;
         writing = true;
@@ -331,8 +330,8 @@ export function createVenueImageViewer(context: Context) {
           status.textContent = '確認用画像をこの端末に保存しました。';
           dialog.close();
         } catch {
-          message.textContent = savedToDevice ? '画像は端末に保存しました。画面を開き直して確認してください。' :
-            '保存できませんでした。元の画像を保持しています。別タブの変更や保存容量を確認してください。';
+          message.show(savedToDevice ? '画像は端末に保存しました。画面を開き直して確認してください。' :
+            '保存できませんでした。元の画像を保持しています。別タブの変更や保存容量を確認してください。');
         } finally {
           writing = false;
           confirm.disabled = false;
@@ -349,7 +348,7 @@ export function createVenueImageViewer(context: Context) {
         rotating = true;
         zoom.disabled = rotateLeft.disabled = rotateRight.disabled = confirm.disabled = true;
         rotationStatus.textContent = '回転しています…';
-        message.textContent = '';
+        message.show('');
         try {
           context.assertAuthorized();
           const cached = rotations.get(target);
@@ -369,7 +368,7 @@ export function createVenueImageViewer(context: Context) {
           preview.scrollLeft = preview.scrollTop = 0;
           updateInformation();
         } catch {
-          if (dialog.open && !controller.signal.aborted) message.textContent = '回転できませんでした。確認中の画像は変更していません。';
+          if (dialog.open && !controller.signal.aborted) message.show('回転できませんでした。確認中の画像は変更していません。');
         } finally {
           rotating = false;
           rotationStatus.textContent = '';
@@ -388,9 +387,9 @@ export function createVenueImageViewer(context: Context) {
       session?.close();
       const reason = cause instanceof Error ? cause.message : '';
       if (reason !== 'PHOTO_CANCELLED' && context.isActive()) {
-        error.textContent = reason === 'PHOTO_INPUT_SIZE' ? '元写真は1枚20MB以下で選んでください。保存後は1枚1MB以下に調整します。' :
+        error.show(reason === 'PHOTO_INPUT_SIZE' ? '元写真は1枚20MB以下で選んでください。保存後は1枚1MB以下に調整します。' :
           reason === 'PHOTO_CANNOT_FIT' ? '画質を保ったまま1MB以下にできませんでした。必要な範囲を切り取るか、分けて撮影してください。' :
-          '画像を調整できませんでした。PNG・JPEG・WebP・HEIC／HEIFの写真を選び直してください。元の画像は保持しています。';
+          '画像を調整できませんでした。PNG・JPEG・WebP・HEIC／HEIFの写真を選び直してください。元の画像は保持しています。');
       }
     } finally {
       if (converting === controller) converting = undefined;
@@ -408,9 +407,8 @@ export function createVenueImageViewer(context: Context) {
     body.append(el('p', '', '全ての区画で、この画像を表示できなくなります。座席は変更しません。'));
     if (affected) body.append(el('p', '', `最初に表示する画像に設定している区画は${affected}区画です。`));
     body.append(el('p', '', '共有先の画像は削除しません。'));
-    const message = el('p');
-    message.setAttribute('role', 'alert');
-    body.append(message);
+    const message = formError('画像の削除を確認してください');
+    body.append(message.element);
     const confirm = button('削除する', async () => {
       if (writing) return;
       writing = true;
@@ -429,7 +427,7 @@ export function createVenueImageViewer(context: Context) {
         status.textContent = 'この端末の確認用画像を削除しました。';
         dialog.close();
       } catch {
-        message.textContent = '削除できませんでした。元の画像を保持しています。未完了の送信や別タブの変更を確認してください。';
+        message.show('削除できませんでした。元の画像を保持しています。未完了の送信や別タブの変更を確認してください。');
       } finally {
         writing = false;
         confirm.disabled = false;
@@ -453,7 +451,7 @@ export function createVenueImageViewer(context: Context) {
   image.addEventListener('error', () => {
     if (!url || !image.getAttribute('src')) return;
     gestures.reset();
-    error.textContent = '画像を表示できません。座席表で確認してください。';
+    error.show('画像を表示できません。座席表で確認してください。');
     viewport.hidden = controls.hidden = true;
     fallback.hidden = false;
   });
@@ -475,11 +473,26 @@ export function createVenueImageViewer(context: Context) {
 
   /** 復号・実体検査は1画像ずつ背景で行い、大きい画像の同時復号を避ける。 */
   async function restoreImages() {
+    const generation = ++restoreGeneration;
+    const restored = new Map<ImageSlot, ImageValue>();
+    const unreadable = new Set<ImageSlot>();
+    loading = true;
+    images.clear();
+    failed.clear();
+    previewSlot = undefined;
+    previousSection = undefined;
+    previousBinding = undefined;
+    refresh();
+
     for (const slot of IMAGE_SLOTS) {
-      if (!context.isActive()) return;
-      try { images.set(slot, await store.readImage(slot)); }
-      catch { failed.add(slot); }
+      if (!context.isActive() || generation !== restoreGeneration) return;
+      try { restored.set(slot, await store.readImage(slot)); }
+      catch { unreadable.add(slot); }
     }
+
+    if (!context.isActive() || generation !== restoreGeneration) return;
+    for (const [slot, value] of restored) images.set(slot, value);
+    for (const slot of unreadable) failed.add(slot);
     loading = false;
     refresh();
   }
@@ -487,5 +500,5 @@ export function createVenueImageViewer(context: Context) {
   // 初回読込み：席の表示・操作を待たずに、画像の復元を開始する。
   void restoreImages();
 
-  return { element: root, refresh, isSaving: () => writing };
+  return { element: root, refresh, restoreImages, isSaving: () => writing };
 }

@@ -15,6 +15,8 @@ interface DraftInput {
   // 旧版の未確定理由を復元するために保持する。確定済みの業務履歴ではない。
   editReasons?: Record<string, string>;
   imageBindings?: Record<string, ImageSlot>;
+  pendingInitialPublicationId?: string;
+  pendingShareId?: string;
 }
 
 interface LocalDraft extends DraftInput {
@@ -45,6 +47,8 @@ const draftVersionKeys = [
 /** 所属と版を検査する。保存したい編集案には業務確定前の入力も含まれる。 */
 function validateDraft(scope: DeviceKeyScope, input: DraftInput): void {
   requireValue(isId(input.draftId) && input.baseVersions && input.layout, 'INVALID_SEAT_DRAFT');
+  requireValue(input.pendingInitialPublicationId === undefined || isId(input.pendingInitialPublicationId), 'INVALID_SEAT_OPERATION');
+  requireValue(input.pendingShareId === undefined || isId(input.pendingShareId), 'INVALID_SEAT_OPERATION');
   requireValue(draftVersionKeys.every((key) => nonnegative(input.baseVersions[key])), 'INVALID_SEAT_VERSIONS');
   requireValue(input.baseVersions.calendarRevision === undefined || positive(input.baseVersions.calendarRevision), 'INVALID_SEAT_VERSIONS');
   checkScope(input.layout, scope);
@@ -311,13 +315,15 @@ export function createSeatDraftStore(scope: DeviceKeyScope, assertAuthorized: ()
       'INVALID_SEAT_OPERATION',
     );
     checkScope(fixedOperation.command, binding);
+    const pendingId = fixedOperation.kind === 'commit' ? fixedInput.pendingInitialPublicationId : fixedInput.pendingShareId;
+    requireValue(pendingId === undefined || pendingId === fixedOperation.operationId, 'INVALID_SEAT_OPERATION');
     requireValue(
       fixedInput.baseVersions &&
         draftVersionKeys.every((version) => fixedOperation.expectedVersions[version] === fixedInput.baseVersions[version]) &&
         fixedOperation.expectedVersions.calendarRevision === fixedInput.baseVersions.calendarRevision,
       'SEAT_OPERATION_VERSION_MISMATCH',
     );
-    const { draft, localRevision } = await makeDraft(fixedInput, expectedRevision);
+    const { draft, localRevision, savedAt } = await makeDraft(fixedInput, expectedRevision);
     const bytes = new TextEncoder().encode(JSON.stringify(fixedInput));
     let digest: ArrayBuffer;
     try {
@@ -344,7 +350,7 @@ export function createSeatDraftStore(scope: DeviceKeyScope, assertAuthorized: ()
     const persistence = !prior && expectedRevision === 0 ? await requestPersistence() : undefined;
     assertAuthorized();
 
-    return { localRevision, operationId: fixedOperation.operationId, persistence };
+    return { localRevision, operationId: fixedOperation.operationId, persistence, savedAt };
   }
 
   /** 共有案の一体取込みに使う暗号文を用意する。ここではDBへ書き込まない。 */

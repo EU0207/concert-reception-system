@@ -1111,7 +1111,6 @@ select:not([multiple], [size]):enabled {
 }
 .authentication-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
 .authentication-screen .button { min-height: 44px; white-space: normal; }
-.authentication-screen .field-error { color: #a12622; }
 .authentication-screen [role='alert']:empty,
 .authentication-screen [role='status']:empty { display: none; }
 
@@ -1123,7 +1122,6 @@ select:not([multiple], [size]):enabled {
 .device-card-heading h3 { min-width: 0; margin: 0; }
 .device-current-badge { padding: 2px 9px; border-radius: 999px; background: #dcefe7; color: #215647; font-size: .8rem; font-weight: 700; white-space: nowrap; }
 .device-card-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 6px 0 0; color: #53615f; font-size: .9rem; }
-.device-error { color: #a12622; }
 
 /* 管理者停止の最終確認だけに警告色を使い、通常確認と区別する。 */
 .device-stop-dialog { border: 2px solid #a12622; border-top-width: 6px; }
@@ -1142,7 +1140,7 @@ select:not([multiple], [size]):enabled {
 .device-stop-warning-icon { flex: 0 0 auto; font-size: 1.5rem; line-height: 1.2; }
 .device-stop-dialog .device-stop-confirm { background: #a12622; border-color: #a12622; color: #fff; }
 .device-stop-dialog .device-stop-confirm:hover { background: #811d19; border-color: #811d19; }
-.device-error:empty, .device-management-screen [role='status']:empty { display: none; }
+.device-management-screen [role='status']:empty { display: none; }
 .device-management-screen .button { min-height: 44px; white-space: normal; }
 .device-status-legend { display: flex; flex-wrap: wrap; gap: 10px 20px; margin: 20px 0 8px; font-size: .9rem; }
 .device-legend-ok { color: #24594c; }
@@ -1181,7 +1179,7 @@ select:not([multiple], [size]):enabled {
 .permission-period { display: grid; gap: 12px; margin-top: 16px; }
 .permission-period[hidden] { display: none; }
 .permission-period .seat-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.permission-period input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #c8d5cd; border-radius: 8px; font: inherit; }
+.permission-period :is(input, select) { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #c8d5cd; border-radius: 8px; font: inherit; }
 .permission-row { margin: 8px 0; }
 .permission-mark { display: inline-block; font-size: 1.3rem; font-weight: 700; vertical-align: middle; line-height: 1; }
 .permission-mark-on { color: #24594c; }
@@ -1242,7 +1240,6 @@ select:not([multiple], [size]):enabled {
 .role-change-to dd {
   font-weight: 700;
 }
-.temporary-permissions-screen .device-error:empty,
 .temporary-permissions-screen [role='status']:empty { display: none; }
 /* 追加端末リンクは長い値でも画面幅を押し広げず、操作グループの余白を維持する。 */
 .owner-device-card { margin-top: 16px; overflow-wrap: anywhere; }
@@ -1261,7 +1258,7 @@ select:not([multiple], [size]):enabled {
 .deputy-handoff { display: grid; gap: 16px; }
 .deputy-panel { display: grid; gap: 12px; }
 .deputy-badge[hidden], .deputy-notification-menu[hidden] { display: none; }
-.permission-period input:focus-visible { outline-offset: 2px; }
+.permission-period :is(input, select):focus-visible { outline-offset: 2px; }
 .staff-deputy-details { margin-top: 12px; }
 .staff-deputy-details summary { cursor: pointer; width: fit-content; padding: 10px 4px; font-weight: 700; }
 .staff-deputy-status { margin-inline-start: 8px; }

@@ -12,6 +12,7 @@ import { performanceBusinessInitializationRules } from './performance-business-i
 import { performanceVenueRules } from './performance-venue-rules.mjs';
 import { venueImageRules } from './venue-image-rules.mjs';
 import { sharedSeatRules } from './shared-seat-rules.mjs';
+import { initialSeatPublicationRules } from './initial-seat-publication-rules.mjs';
 import { invitationEnvironmentRules, invitationPerformanceRules } from './staff-invitation-rules.mjs';
 import { environmentManagementBound, environmentManagementRules, environmentPerformanceCreationRules, initialManagementDeviceRules } from './environment-management-rules.mjs';
 import { invitedDeputyActivationRules } from './invited-deputy-activation-rules.mjs';
@@ -259,6 +260,7 @@ export function authorizationRules() {
   const { controlWrites, receptionStopAudits } = receptionStopRules({ root, manager, integer, strictRecord });
   const venueImages = venueImageRules({ root, manager, preparedAuthorization, integer });
   const sharedSeats = sharedSeatRules({ root, manager, integer });
+  const initialSeatPublication = initialSeatPublicationRules({ root, manager, integer, strictRecord });
   venueImages.images.$slot.references = sharedSeats.imageReferences;
   const imageBank = venueImages.images.$slot.banks.$bank;
   imageBank['.read'] = `(${imageBank['.read']}) || (${sharedSeats.retainedImageRead})`;
@@ -283,7 +285,7 @@ export function authorizationRules() {
     images: venueImages.images,
     ...sharedSeats.seatRules,
     ...preparation,
-    head: { ...preparation.head, generation: { '.read': manager } },
+    ...initialSeatPublication,
     event: {
       ...business.event,
       commit: {

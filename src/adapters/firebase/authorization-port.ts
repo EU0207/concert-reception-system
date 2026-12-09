@@ -377,13 +377,31 @@ export async function createAuthorizationPort(
     watch(deviceDatabase, `${root}/sessions/${deviceUid}`),
   ];
   let connectedOnce = false;
+  let markFirstConnection!: () => void;
+  const firstConnection = new Promise<void>((resolve) => { markFirstConnection = resolve; });
 
   disposers.push(
     onValue(ref(deviceDatabase, '.info/connected'), (value) => {
-      if (value.val() === true) connectedOnce = true;
+      if (value.val() === true) {
+        connectedOnce = true;
+        markFirstConnection();
+      }
       else if (connectedOnce) invalidate('network');
     }),
   );
+
+  /** 画面を開き直した直後は、既存の監視が最初の接続を通知するまで短時間だけ待つ。 */
+  async function waitForFirstConnection(): Promise<void> {
+    if (connectedOnce) return;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([firstConnection, new Promise<void>((resolve) => { timer = setTimeout(resolve, 5000); })]);
+      requireValue(connectedOnce && !disposed, 'NETWORK_RECONFIRMATION_REQUIRED');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   let controlWatched = false;
 
@@ -436,6 +454,8 @@ export async function createAuthorizationPort(
   async function fetchCurrent() {
     const human = await verified();
 
+    // 新しい画面ではSDKの初回接続を待ってから、現在の接続状態を確認する。
+    await waitForFirstConnection();
     // 切断中のgetは応答待ちになり得るため、キャッシュ照合より先に接続を確かめる。
     await serverNow();
     // 初回通知を読み飛ばしたまま有効化すると、その間の停止を見落とすため先に待つ。
@@ -911,6 +931,8 @@ export async function createAuthorizationPort(
     verify: verified,
     serverNow,
   });
+  const sharedSeats = createSharedSeatPort({ scope, root, deviceDatabase, fetchCurrent, waitForFirstConnection });
+  listeners.add((reason) => sharedSeats.invalidateConfirmedLayout(reason === 'network'));
 
   return {
     devices: createDeviceManagementPort({ deviceDatabase, root, verify: verified, fetchCurrent }),
@@ -948,7 +970,7 @@ export async function createAuthorizationPort(
       serverNow,
     }),
     images: createVenueImagePort({ scope, root, deviceDatabase, fetchCurrent }),
-    sharedSeats: createSharedSeatPort({ scope, root, deviceDatabase, fetchCurrent }),
+    sharedSeats,
     fetchCurrent,
     initializePerformanceControl,
     initializePerformanceBusiness,
@@ -981,6 +1003,7 @@ export async function createAuthorizationPort(
     /** 認証・台帳の監視を停止し、取得済みの本人確認値を破棄する。 */
     dispose: () => {
       disposed = true;
+      sharedSeats.invalidateConfirmedLayout();
 
       for (const dispose of disposers) dispose();
 

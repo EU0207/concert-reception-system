@@ -1,12 +1,38 @@
 // 公演基本情報を入力し、作成結果を確認して公演準備へ進む。
 
 import { button, el, formError, showDialog } from './dom.ts';
+import { SeatDomainError } from '../domain/seats/validation.ts';
+import { offlineDeadline } from '../domain/authorization/deadline.ts';
 import { createPerformanceCalendar } from '../domain/authorization/performance-calendar.ts';
 import type { NewPerformance, PerformanceSummary } from '../domain/authorization/performance-directory.ts';
 
 type CreatedPerformance = PerformanceSummary & { performanceId: string };
 export interface PerformanceCreationPort {
   create(performanceId: string, input: NewPerformance): Promise<CreatedPerformance>;
+}
+
+// 開催地の時刻規則はIANA識別子で保持し、選択欄には代表的な都市だけを表示する。
+const venueTimeZones = [
+  ['日本（東京）', 'Asia/Tokyo'],
+  ['韓国（ソウル）', 'Asia/Seoul'],
+  ['中国（上海）', 'Asia/Shanghai'],
+  ['シンガポール', 'Asia/Singapore'],
+  ['タイ（バンコク）', 'Asia/Bangkok'],
+  ['インド（コルカタ）', 'Asia/Kolkata'],
+  ['オーストラリア（シドニー）', 'Australia/Sydney'],
+  ['イギリス（ロンドン）', 'Europe/London'],
+  ['フランス（パリ）', 'Europe/Paris'],
+  ['アメリカ東部（ニューヨーク）', 'America/New_York'],
+  ['アメリカ西部（ロサンゼルス）', 'America/Los_Angeles'],
+  ['ハワイ（ホノルル）', 'Pacific/Honolulu'],
+  ['協定世界時（UTC）', 'UTC'],
+] as const;
+
+/** 代表的な会場タイムゾーンを並べ、先頭の日本時間を初期値にする。 */
+function createVenueTimeZoneSelect() {
+  const select = el('select');
+  for (const [label, value] of venueTimeZones) select.add(new Option(label, value));
+  return select;
 }
 
 /** 入力を確認し、通信結果が不明な場合も同じ公演IDで確認し直す。 */
@@ -31,22 +57,28 @@ export function openPerformanceCreation(
   }
 
   const name = addField('公演名'), date = addField('公演日', 'date');
-  const venue = addField('会場名'), zone = addField('会場のタイムゾーン');
+  const venue = addField('会場名');
   name.maxLength = venue.maxLength = 120;
-  zone.maxLength = 100;
-  zone.value = 'Asia/Tokyo';
+  const zoneLabel = el('label', 'seat-field', '会場のタイムゾーン');
+  const zone = createVenueTimeZoneSelect();
+  zoneLabel.append(zone);
+  fields.append(zoneLabel);
   body.append(fields, error.element);
   const save = button('公演を作成', () => {
     if (pending) return;
     const input = fixed ?? {
-      name: name.value.trim(), performanceDate: date.value, venueName: venue.value.trim(), venueTimeZone: zone.value.trim(),
+      name: name.value.trim(), performanceDate: date.value, venueName: venue.value.trim(), venueTimeZone: zone.value,
     };
     if (!input.name || !input.venueName) {
       error.show('公演名と会場名を入力してください。', [name, venue].filter(field => !field.value.trim()));
       return;
     }
     try {
-      createPerformanceCalendar({ environmentId, performanceId: id }, input.performanceDate, input.venueTimeZone, 1);
+      const calendar = createPerformanceCalendar({ environmentId, performanceId: id }, input.performanceDate, input.venueTimeZone, 1);
+      if (Date.now() >= offlineDeadline(calendar.performanceDate, calendar.venueTimeZone)) {
+        error.show('公演日を確認してください。スタッフの利用期限を過ぎています。', [date]);
+        return;
+      }
     } catch {
       error.show('公演日と会場のタイムゾーンを確認してください。', [date, zone]);
       return;
@@ -59,11 +91,20 @@ export function openPerformanceCreation(
     close.disabled = true;
     for (const field of [name, date, venue, zone]) field.disabled = true;
     void port.create(id, input).then(result => {
+      if (!dialog.open) return;
       dialog.close();
       onCreated(result);
-    }).catch(() => {
-      error.show('公演の作成結果を確認できませんでした。同じ入力で確認し直してください。');
-      save.textContent = '同じ公演の結果を確認';
+    }).catch((cause: unknown) => {
+      if (!dialog.open) return;
+      if (cause instanceof SeatDomainError && cause.code === 'INVALID_PERFORMANCE_DATE') {
+        fixed = undefined;
+        for (const field of [name, date, venue, zone]) field.disabled = false;
+        save.textContent = '公演を作成';
+        error.show('公演日を確認してください。スタッフの利用期限を過ぎています。', [date]);
+      } else {
+        error.show('公演の作成結果を確認できませんでした。同じ入力で確認し直してください。');
+        save.textContent = '同じ公演の結果を確認';
+      }
     }).finally(() => { save.disabled = false; close.disabled = false; pending = false; });
   });
   const dialog = showDialog('新しい公演', body, [save], '閉じる');

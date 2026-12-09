@@ -425,10 +425,12 @@ export function createStaffRoleScreen(
     if (disposed) return;
     root.replaceChildren(heading);
     if (preview) root.append(el('p', 'notice', '画面確認用の見本です。実際の権限やスタッフ登録は変更しません。'));
-    const alert = el('p', 'device-error', error), status = el('p', 'muted', busy ? '確認しています…' : notice);
-    alert.setAttribute('role', 'alert'); status.setAttribute('role', 'status');
+    const alert = formError('スタッフ権限の状態を確認してください');
+    alert.show(error);
+    const status = el('p', 'muted', busy ? '確認しています…' : notice);
+    status.setAttribute('role', 'status');
     const toolbar = actionGroup(button('最新の役割を確認', () => { void load(); }, 'button secondary'));
-    toolbar.classList.add('management-toolbar'); root.append(alert, status, toolbar);
+    toolbar.classList.add('management-toolbar'); root.append(toolbar, alert.element, status);
     if (locked) root.append(el('p', 'notice', '役割変更には最新の認可確認が必要です。'));
     for (const change of pending) {
       const box = el('div', 'notice');

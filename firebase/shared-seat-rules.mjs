@@ -240,7 +240,9 @@ export function sharedSeatRules({ root, manager, integer }) {
         && ${integer(v('newData', 'imageCount'))} && ${v('newData', 'imageCount')} <= 5
         && newData.child('hasEditReasons').isBoolean() && newData.child('hasImageBindings').isBoolean()
         && (${v('newData', 'hasEditReasons')} === true || ${v('newData', 'reasonCount')} === 0)
-        && ${digest('newData', 'inputDigest')} && ${digest('newData', 'draftDigest')}`, ...fields(editorMetaKeys) },
+        && ${digest('newData', 'inputDigest')} && ${digest('newData', 'draftDigest')}`, ...fields(editorMetaKeys),
+      sourceEventRevision: { '.validate': `${v('newData.parent()', 'baseLayoutRevision')} === 0
+        && ${integer('newData.val()', 1)} && newData.val() === ${v(root, 'event/commit/revision')}` } },
     sections: { $section: { '.write': `${upload} && ${v(r, 'active')} === true && !data.exists() && newData.exists()`,
       '.validate': `newData.hasChildren(['initialNumbered']) && newData.child('initialNumbered').isBoolean()
         && newData.parent().parent().child('progress/sections').val() === ${d}.child('progress/sections').val()+1
@@ -297,6 +299,7 @@ export function sharedSeatRules({ root, manager, integer }) {
     '.validate': `newData.hasChildren(${JSON.stringify(headKeys)}) && ${scope(newHead)} && ${v(newHead, 'schemaVersion')} === 1
       && ${v(newHead, 'generation')} === ${opId} && ${v(newHead, 'referenceId')} === ${opId}
       && ${opId}.matches(${uuid}) && ${v(publishedGeneration, 'meta/phase')} === 'ready'
+      && !${publishedMeta}.child('sourceEventRevision').exists()
       && ${v(publishedMeta, 'deviceUid')} === auth.uid && (${base(publishedMeta)})
       && ${v(newHead, 'baseLayoutGeneration')} === ${v(publishedMeta, 'baseLayoutGeneration')}
       && ${v(newHead, 'baseLayoutRevision')} === ${v(publishedMeta, 'baseLayoutRevision')}

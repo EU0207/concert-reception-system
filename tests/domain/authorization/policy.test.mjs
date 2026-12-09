@@ -1,3 +1,5 @@
+// 本人・端末・役割に基づく公演認可と、当日運用の継続条件を検証する。
+
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -166,6 +168,38 @@ test('AUTH110-T02 再認証15分ちょうどは有効。超過と未来を拒否
   stale.session.issuedAt = now - 900001;
   assert.throws(() => authorizeOnline(stale, 'manageRoles', now));
   authorizeOnline(stale, 'receptionRead', now);
+});
+
+// 管理操作の再認証期限を超えても、準備済み端末の通常受付が続くことを確認する。
+test('LS-06 受付中の1時間は本人確認を更新せずQR受付できる', () => {
+  const hour = 60 * 60_000;
+
+  for (const role of ['receptionist', 'temporary', 'deputy', 'owner']) {
+    const current = snapshot(role);
+    current.session = createPersonSession(current, {
+      uid: current.role.humanUid,
+      provider: current.session.authProvider,
+      emailVerified: true,
+      authenticatedAt: now,
+    }, now, now + 2 * hour);
+
+    // Firebaseの本人認証時刻を維持したまま、受付中の認可判断を繰り返す。
+    for (let minute = 0; minute <= 60; minute++) {
+      authorizeOnline(current, 'qrReception', now + minute * 60_000);
+    }
+
+    if (role === 'owner' || role === 'deputy') {
+      authorizeOnline(current, 'manageRoles', now + 15 * 60_000);
+      assert.throws(() => authorizeOnline(current, 'manageRoles', now + hour), {
+        code: 'RECENT_AUTH_REQUIRED',
+      });
+    }
+
+    current.device.active = false;
+    assert.throws(() => authorizeOnline(current, 'qrReception', now + hour), {
+      code: 'DEVICE_UNAVAILABLE',
+    });
+  }
 });
 
 test('DD98-T03・04 全512設定を個別に判定し、固定の禁止操作を迂回させない', () => {
