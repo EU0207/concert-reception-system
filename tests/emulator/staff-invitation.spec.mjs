@@ -462,7 +462,8 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
       await expect(incoming.getByText(expected, { exact: true })).toBeVisible();
     }
     await expect(incoming.getByRole('button', { name: 'この端末の承認を申請' })).toHaveCount(0);
-    await expect(incoming.getByText(/別の端末でこのページを開き/)).toBeVisible();
+    await expect(incoming.getByText(/管理者に再申請の許可を依頼/)).toBeVisible();
+    await expect(incoming.getByRole('button', { name: '承認状況を確認' })).toBeVisible();
     await expect(page.getByText('廃止済み端末一覧（1台）')).toBeVisible();
     await page.getByRole('button', { name: 'スタッフ招待に戻る' }).click();
     const sessionUrl = new URL(fixture.root);

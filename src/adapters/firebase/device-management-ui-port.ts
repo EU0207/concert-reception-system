@@ -87,6 +87,7 @@ export function createDeviceManagementUiPort(
 
   return {
     load,
+    reenrollment: authorization.deviceReenrollment,
     /** 既存鍵を確認し、端末内の保存完了後だけ送信段階へ進める。 */
     async prepare(input) {
       assertAuthorized();
