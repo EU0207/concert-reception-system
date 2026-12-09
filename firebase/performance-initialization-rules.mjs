@@ -1,5 +1,7 @@
 // 明示割当済みの管理者による、公演管理情報の一度限りの初期化を検査する。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 import { validPerformanceCalendar } from './performance-calendar-rules.mjs';
 
 /** 認可の台帳に触れず、管理版・形式版・初期化時刻の一体作成だけを許可する。 */
@@ -25,7 +27,7 @@ export function performanceInitializationRules({ root, preparedAuthorization, in
   const write = `${preparedAuthorization()}
     && ${validPerformanceCalendar(root, integer)}
     && ${role}.child('role').val() === 'owner' && ${control}.child('ownerUid').val() === ${humanUid}
-    && ${session}.child('humanAuthTime').val() >= now - 900000
+    && ${session}.child('humanAuthTime').val() >= now - ${RECENT_AUTH_WINDOW}
     && ${control}.child('environmentId').val() === $environmentId
     && ${control}.child('performanceId').val() === $performanceId
     && ${control}.child('state').val() === 'preparing'

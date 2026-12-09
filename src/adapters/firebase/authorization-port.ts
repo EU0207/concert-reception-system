@@ -34,10 +34,12 @@ import type {
 } from '../../domain/authorization/types.ts';
 import type { AuthorizationPort } from '../../security/authorization-controller.ts';
 import type { FirebasePrincipals } from './principals.ts';
+import { selectPerformanceDevicePrincipals } from './principals.ts';
 import { ensureDeviceIdentity, readHumanIdentity } from './principals.ts';
 import { createRoleManagementPort } from './role-management-port.ts';
 import { createOwnerHandoverPort } from './owner-handover-port.ts';
 import { createDeviceManagementPort } from './device-management-port.ts';
+import { createDeviceReenrollmentPort } from './device-reenrollment-port.ts';
 import { createDeviceRegistrationPort } from './device-registration-port.ts';
 import { createOwnerDeviceLinkPort } from './owner-device-link-port.ts';
 import { createStaffInvitationAcceptancePort, createStaffInvitationManagerPort } from './staff-invitation-port.ts';
@@ -225,6 +227,7 @@ export async function createAuthorizationPort(
     roles: ReturnType<typeof createRoleManagementPort>;
     ownerHandover: ReturnType<typeof createOwnerHandoverPort>;
     devices: ReturnType<typeof createDeviceManagementPort>;
+    deviceReenrollment: ReturnType<typeof createDeviceReenrollmentPort>;
     registration: ReturnType<typeof createDeviceRegistrationPort>;
     ownerDeviceLinks: ReturnType<typeof createOwnerDeviceLinkPort>;
     staffInvitations: ReturnType<typeof createStaffInvitationManagerPort>;
@@ -238,14 +241,19 @@ export async function createAuthorizationPort(
   );
   requireValue(
     principals.humanApp.name === `concert:${scope.environmentId}:human` &&
-      principals.deviceApp.name === `concert:${scope.environmentId}:device`,
+      (principals.deviceApp.name === `concert:${scope.environmentId}:device`
+        || (principals.reenrollment?.performanceId === scope.performanceId &&
+          principals.deviceApp.name === `concert:${scope.environmentId}:device:${scope.performanceId}:${principals.reenrollment.permitId}`)),
     'FIREBASE_ENVIRONMENT_MISMATCH',
   );
 
   let identity: HumanIdentity | null = await readHumanIdentity(principals);
+  principals = selectPerformanceDevicePrincipals(principals, scope.performanceId);
 
   requireValue(identity.provider === 'password' || identity.emailVerified, 'VERIFIED_HUMAN_REQUIRED');
 
+  await principals.deviceAuth.authStateReady();
+  requireValue(!principals.reenrollment || principals.deviceAuth.currentUser, 'REENROLLMENT_DEVICE_IDENTITY_MISSING');
   const deviceUid = await ensureDeviceIdentity(principals);
   const emulator = options.emulatorDatabasePort !== undefined;
   let checks: AppCheck[] = [];
@@ -747,6 +755,7 @@ export async function createAuthorizationPort(
 
   return {
     devices: createDeviceManagementPort({ deviceDatabase, root, verify: verified, fetchCurrent }),
+    deviceReenrollment: createDeviceReenrollmentPort({ deviceDatabase, root, deviceUid, verify: verified, serverNow, fetchCurrent }),
     registration,
     staffInvitations: createStaffInvitationManagerPort({ scope, database: deviceDatabase, fetchCurrent }),
     ownerDeviceLinks: createOwnerDeviceLinkPort({

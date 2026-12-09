@@ -62,10 +62,10 @@ test('EDITOR105-B01 座席編集画面の確定保存と中断復帰を通常SDK
     await expect(page.getByText('確定済みの記録が見つかりませんでした。保存済みの座席で確定を再開できます。')).toBeVisible();
     const before = await (await fetch(fixture.root, { headers: { authorization: 'Bearer owner' } })).json();
     expect(before.head).toBeUndefined();
-    // 本人確認から15分を超えても、同じ承認済み端末と保存済み操作で確定を再開できる。
+    // 本人確認から30分を超えても、同じ承認済み端末と保存済み操作で確定を再開できる。
     const sessionUrl = new URL(fixture.root);
     sessionUrl.pathname = sessionUrl.pathname.replace(/\.json$/, `/sessions/${fixture.binding.deviceUid}/humanAuthTime.json`);
-    const oldAuthentication = Date.now() - 16 * 60_000;
+    const oldAuthentication = Date.now() - 31 * 60_000;
     const stale = await fetch(sessionUrl, { method: 'PUT', body: JSON.stringify(oldAuthentication),
       headers: { authorization: 'Bearer owner', 'content-type': 'application/json' } });
     expect(stale.ok).toBe(true);

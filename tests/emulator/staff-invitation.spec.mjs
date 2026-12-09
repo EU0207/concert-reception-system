@@ -151,10 +151,10 @@ test('INV330-S05 本人確認切れを更新し、入力済みの招待を明示
     const recipient = 'invitation-review@example.invalid';
     await email.fill(recipient);
 
-    // 入力中に15分が経過した状態を、実時間の待機を挟まず作る。
+    // 入力中に30分が経過した状態を、実時間の待機を挟まず作る。
     await page.evaluate(() => {
       const now = Date.now;
-      Date.now = () => now() + 16 * 60_000;
+      Date.now = () => now() + 31 * 60_000;
     });
     const issue = form.getByRole('button', { name: 'リンクを発行', exact: true });
     await issue.click();
@@ -462,13 +462,14 @@ test('INV330-S03 管理画面でリンク発行と再発行を行い、対象者
       await expect(incoming.getByText(expected, { exact: true })).toBeVisible();
     }
     await expect(incoming.getByRole('button', { name: 'この端末の承認を申請' })).toHaveCount(0);
-    await expect(incoming.getByText(/別の端末でこのページを開き/)).toBeVisible();
+    await expect(incoming.getByText(/管理者に再申請の許可を依頼/)).toBeVisible();
+    await expect(incoming.getByRole('button', { name: '承認状況を確認' })).toBeVisible();
     await expect(page.getByText('廃止済み端末一覧（1台）')).toBeVisible();
     await page.getByRole('button', { name: 'スタッフ招待に戻る' }).click();
     const sessionUrl = new URL(fixture.root);
     sessionUrl.pathname = sessionUrl.pathname.replace(/\.json$/, `/sessions/${fixture.binding.deviceUid}/humanAuthTime.json`);
     const expired = await fetch(sessionUrl, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
-      body: JSON.stringify(now - 16 * 60_000) });
+      body: JSON.stringify(now - 31 * 60_000) });
     expect(expired.status).toBe(200);
     await page.getByRole('button', { name: '最新の状態を確認' }).click();
     await expect(page.getByText('管理者の本人確認の有効時間が過ぎました。', { exact: false })).toBeVisible();

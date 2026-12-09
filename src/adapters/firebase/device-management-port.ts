@@ -12,6 +12,8 @@ import { createDeviceChangePlan } from '../../domain/authorization/device-safety
 import type { DeviceChangeInput } from '../../domain/authorization/device-safety.ts';
 import type { AuthorizationOperationJournal } from '../../storage/authorization-operations.ts';
 import { isId, requireValue } from '../../domain/seats/validation.ts';
+import { matchingDeviceReenrollment } from '../../domain/authorization/device-reenrollment.ts';
+import type { DeviceReenrollmentInventory } from '../../domain/authorization/device-reenrollment.ts';
 import { authorizeOnline } from '../../domain/authorization/policy.ts';
 
 interface Context {
@@ -30,15 +32,18 @@ export function createDeviceManagementPort(context: Context) {
     (await get(ref(context.deviceDatabase, `${context.root}/${path}`))).val();
 
   /** 現在の役割と端末台帳を取得する。 */
-  async function inventory() {
-    const [roles, devices] = (await Promise.all([read('roles'), read('devices')])) as [
+  async function inventory(includeReenrollment: boolean) {
+    const [roles, devices, reenrollment] = (await Promise.all([
+      read('roles'), read('devices'), includeReenrollment ? read('deviceReenrollment') : null,
+    ])) as [
       Record<string, RoleGrant>,
       Record<string, DeviceGrant>,
+      DeviceReenrollmentInventory | null,
     ];
 
     requireValue(roles && devices, 'DEVICE_INVENTORY_REQUIRED');
 
-    return { roles: Object.values(roles), devices: Object.values(devices) };
+    return { roles: Object.values(roles), devices: Object.values(devices), ...(reenrollment ? { reenrollment } : {}) };
   }
 
   /** 同じ操作IDで確定済みの端末変更結果を取得する。 */
@@ -57,7 +62,7 @@ export function createDeviceManagementPort(context: Context) {
   ): Promise<void> {
     const { snapshot, serverNow } = await context.fetchCurrent();
 
-    createDeviceChangePlan(snapshot, await inventory(), input, serverNow);
+    createDeviceChangePlan(snapshot, await inventory(false), input, serverNow);
     await journal.save(input.operationId, { kind: 'deviceChange', input }, assertAuthorized);
   }
 
@@ -82,10 +87,17 @@ export function createDeviceManagementPort(context: Context) {
     if (prior) return prior;
 
     const { snapshot, serverNow } = await context.fetchCurrent();
-    const plan = createDeviceChangePlan(snapshot, await inventory(), saved.input, serverNow);
+    const currentInventory = await inventory(saved.input.kind === 'approve');
+    const plan = createDeviceChangePlan(snapshot, currentInventory, saved.input, serverNow);
+    const reapplication = saved.input.kind === 'approve'
+      ? matchingDeviceReenrollment(currentInventory.reenrollment, saved.input.targetDeviceUid) : undefined;
+    if (reapplication) requireValue(reapplication.permit?.stage === 'claimed' &&
+      reapplication.permit.expiresAt > serverNow, 'REENROLLMENT_PERMIT_UNAVAILABLE');
 
     assertAuthorized();
     await update(ref(context.deviceDatabase, context.root), {
+      ...(reapplication ? { [`deviceReenrollment/permits/${reapplication.target.oldDeviceUid}`]:
+        { ...reapplication.permit, stage: 'approved', resultId: id } } : {}),
       [`devices/${saved.input.targetDeviceUid}`]: plan.device,
       [`deviceAuthorizationOperations/${id}`]: {
         ...plan.operation,
@@ -112,7 +124,7 @@ export function createDeviceManagementPort(context: Context) {
   async function list() {
     const current = await context.fetchCurrent();
     authorizeOnline(current.snapshot, 'manageDevices', current.serverNow);
-    const devices = await inventory();
+    const devices = await inventory(true);
     return { ...current, inventory: devices };
   }
 

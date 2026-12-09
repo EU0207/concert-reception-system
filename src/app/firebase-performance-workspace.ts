@@ -213,7 +213,7 @@ export function createFirebasePerformanceWorkspace(
       if (screen === 'staff-invitations') {
         const panel = el('div', 'stack');
         body.append(view.routeLink('← 公演詳細へ', '/events/' + performanceId, 'back-link'), panel);
-        await openStaffManagement(next, panel, isCurrent);
+        await openStaffManagement(next, panel, isCurrent, row.name);
         return;
       }
 
@@ -234,7 +234,7 @@ export function createFirebasePerformanceWorkspace(
 
   /** 承認済み管理端末の既存セッションで、招待と端末管理を同じ接続に載せる。 */
   async function openStaffManagement(
-    port: Awaited<ReturnType<typeof createAuthorizationPort>>, panel: HTMLElement, isCurrent: () => boolean,
+    port: Awaited<ReturnType<typeof createAuthorizationPort>>, panel: HTMLElement, isCurrent: () => boolean, performanceName: string,
   ) {
     panel.replaceChildren(el('p', '', 'この端末のスタッフ招待の権限を確認しています。'));
     try {
@@ -243,12 +243,12 @@ export function createFirebasePerformanceWorkspace(
       if (!isCurrent()) return;
       const binding = { environmentId: snapshot.environmentId, performanceId: snapshot.performanceId,
         humanUid: snapshot.role.humanUid, deviceUid: snapshot.deviceAuthUid, storageEpoch: snapshot.device.storageEpoch };
-      const screen = createStaffInvitationManagement(port, binding, location.href, async () => {
-        await authentication.reauthenticate();
+      const screen = createStaffInvitationManagement(port, binding, location.href, async (password) => {
+        await authentication.reauthenticate(password);
         if (!isCurrent() || principals.humanAuth.currentUser?.uid !== binding.humanUid) throw Error('PERFORMANCE_PAGE_CHANGED');
         // 本人確認時刻を更新しても、開き直す前の利用期限を延ばさない。
         await port.issueSession(snapshot.session.expiresAt);
-      }, false);
+      }, false, performanceName);
       staffScreen = screen;
       panel.replaceChildren(screen.element);
     } catch {

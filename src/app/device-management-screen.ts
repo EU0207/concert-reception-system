@@ -3,6 +3,8 @@
 import { actionGroup, button, el, formError, showDialog } from './dom.ts';
 import { createRoleDisplayClock, staffRoleDisplayName } from './staff-role-display.ts';
 import type { DeviceManagementUiPort, DeviceManagementView } from './device-management-types.ts';
+import { matchingDeviceReenrollment } from '../domain/authorization/device-reenrollment.ts';
+import type { DeviceReenrollmentPermit } from '../domain/authorization/device-reenrollment.ts';
 import type { DeviceGrant, RoleGrant } from '../domain/authorization/types.ts';
 import { createDeviceChangePlan } from '../domain/authorization/device-safety.ts';
 import type { DeviceChangeInput } from '../domain/authorization/device-safety.ts';
@@ -52,17 +54,22 @@ function statusMark(field: string, title: string, tone: 'ok' | 'attention' | 'bl
 }
 
 /** 台帳の表示から端末変更の確定・応答不明後の回収までを扱う。 */
-export function createDeviceManagementScreen(port: DeviceManagementUiPort, preview = false, humanUid?: string) {
+export function createDeviceManagementScreen(
+  port: DeviceManagementUiPort, preview = false, humanUid?: string,
+  options: { renewVerification?: (password?: string) => Promise<void>; performanceName?: string; passwordVerification?: boolean } = {},
+) {
   const root = el('section', 'device-management-screen');
   let view: DeviceManagementView | undefined, busy = false, locked = true, disposed = false, version = 0;
   let pending: DeviceChangeInput[] = [], notice = '', error = '', dialog: HTMLDialogElement | undefined;
+  let permissionDialog: HTMLDialogElement | undefined;
   let displayClock: ReturnType<typeof createRoleDisplayClock> | undefined;
 
   /** 台帳を採用し、任期境界では役割名の表示だけを更新する。 */
   function applyView(result: DeviceManagementView) {
     displayClock?.dispose(); view = result; pending = result.pending; locked = false;
+    const reenrollmentBoundaries = Object.values(result.inventory.reenrollment?.permits ?? {}).map(item => item.expiresAt);
     displayClock = createRoleDisplayClock(result.inventory.roles, result.snapshot.staffDeadline, result.serverNow,
-      () => { if (!disposed && !locked && !busy) render(); });
+      () => { if (!disposed && !locked && !busy) render(); }, reenrollmentBoundaries);
   }
 
   /** 最新認可と台帳を読み、未完了操作がある場合は通常変更より結果確認を優先する。 */
@@ -152,9 +159,14 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
       el('p', '', `承認：${device.approved ? '承認済み' : '承認待ち'} → ${kind === 'approve' || device.approved ? '承認済み' : '承認待ち'}`),
       el('p', '', `状態：${beforeState} → ${afterState}`),
       el('p', '', kind === 'approve' ? '承認しても、端末ごとの事前準備が完了するまで業務には使えません。' :
-        kind === 'retire' ? '廃止すると、この公演ではこの端末を再承認できません。一時的に利用を止める場合は「停止」を選んでください。端末内の記録や暗号鍵は保持します。' :
+        kind === 'retire' ? '廃止すると、この公演で使っていた端末登録は無効になります。一時的に利用を止める場合は「停止」を選んでください。端末内の記録や暗号鍵は保持します。' :
         kind === 'stop' ? '端末の業務操作を止めます。保存済みの記録は保持します。' : '停止を解除します。準備状態と現在の権限は別途確認されます。'));
     if (kind === 'approve') {
+      const link = matchingDeviceReenrollment(basis.inventory.reenrollment, device.deviceUid);
+      if (link) {
+        body.append(el('p', 'notice', `廃止済み端末の再申請です。以前の端末番号 ${link.target.oldDeviceUid.slice(-8)} → 今回の端末番号 ${device.deviceUid.slice(-8)}`),
+          el('p', '', '廃止した理由と申請者の本人確認を済ませてから、再承認してください。'));
+      }
       body.append(el('p', 'notice', '申請者が承認対象の本人であることを確認してから、承認してください。'));
     }
 
@@ -218,6 +230,94 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
     })], 'キャンセル');
   }
 
+  /** 対象を確認してから本人確認を行い、期限付きの再申請許可を発行する。 */
+  function allowReapplication(device: DeviceGrant) {
+    const reenrollment = port.reenrollment, renew = options.renewVerification;
+    if (busy || locked || disposed || !view || !reenrollment || !renew) return;
+
+    const permitId = crypto.randomUUID();
+    const feedback = formError('再申請の許可を確認してください');
+    const body = el('div', 'stack');
+    body.append(el('p', '', `${label(device, view)}の再申請を許可します。`),
+      el('p', '', `対象公演　${options.performanceName ?? view.snapshot.performanceId}`),
+      el('p', 'notice', '回収した端末と使用する本人を確認してください。再申請の許可は約15分間有効です。受付には再承認と事前準備が必要です。'));
+    const passwordField = el('label', 'seat-field', 'パスワード');
+    const password = el('input');
+    password.type = 'password'; password.autocomplete = 'current-password';
+    passwordField.append(password);
+    passwordField.hidden = true;
+    if (options.passwordVerification) body.append(passwordField);
+    body.append(feedback.element);
+
+    let started = false;
+    const next = button('本人確認へ', async () => {
+      if (!currentDialog.open || disposed) return;
+      next.disabled = true;
+      feedback.show('');
+      try {
+        if (!started) {
+          await reenrollment.begin(device.deviceUid, permitId);
+          next.textContent = '本人確認を準備しています…';
+          // Authの本人確認時刻は秒単位なので、許可の操作開始より後の秒に進める。
+          await new Promise<void>(resolve => setTimeout(resolve, 1000));
+          if (!currentDialog.open || disposed) return;
+          started = true;
+          next.textContent = options.passwordVerification ? '本人確認して許可する' : 'Googleで本人確認して許可する';
+          passwordField.hidden = false;
+          if (options.passwordVerification) password.focus();
+          return;
+        }
+
+        if (options.passwordVerification && !password.value) {
+          feedback.show('パスワードを入力してください。', [password]);
+          password.focus();
+          return;
+        }
+        await renew(options.passwordVerification ? password.value : undefined);
+        password.value = '';
+        if (!currentDialog.open || disposed) return;
+        await reenrollment.allow(device.deviceUid, permitId, device.humanUid);
+        if (disposed) return;
+        currentDialog.close();
+        notice = '再申請を許可しました。スタッフに再申請を案内してください。';
+        await load();
+      } catch {
+        password.value = '';
+        feedback.show('再申請を許可できませんでした。通信状態と管理権限を確認し、もう一度お試しください。すでに操作した場合は、最新の状態を確認してください。');
+      } finally {
+        next.disabled = false;
+      }
+    });
+    const currentDialog = showDialog('端末の再申請を許可', body, [next], 'キャンセル');
+    permissionDialog = currentDialog;
+    currentDialog.addEventListener('close', () => { password.value = ''; }, { once: true });
+  }
+
+  /** 許可を取り消して、承認前の再申請を失効させる。 */
+  function cancelReapplication(device: DeviceGrant, permit: DeviceReenrollmentPermit) {
+    const reenrollment = port.reenrollment;
+    if (busy || locked || disposed || !view || !reenrollment) return;
+    const feedback = formError('再申請の許可を確認してください');
+    const body = el('div', 'stack');
+    body.append(el('p', '', `${label(device, view)}の再申請の許可を取り消します。`), feedback.element);
+    const confirm = button('許可を取り消す', async () => {
+      if (locked || disposed) return;
+      confirm.disabled = true;
+      try {
+        await reenrollment.cancel(device.deviceUid, permit);
+        if (disposed) return;
+        dialog?.close();
+        notice = '再申請の許可を取り消しました。';
+        await load();
+      } catch {
+        feedback.show('許可を取り消せませんでした。最新の状態を確認して、もう一度お試しください。');
+      } finally {
+        confirm.disabled = false;
+      }
+    });
+    dialog = showDialog('再申請の許可を取り消す', body, [confirm], 'キャンセル');
+  }
+
   /** モックのカード配置を参考に、承認・準備・停止・廃止を別々に表示する。 */
   function render() {
     if (disposed) return;
@@ -239,7 +339,23 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
       root.append(box);
     }
     if (view && !locked) {
-      const displayed = humanUid ? view.inventory.devices.filter((device) => device.humanUid === humanUid) : view.inventory.devices;
+      const now = displayClock?.now() ?? view.serverNow;
+      const enrollment = view.inventory.reenrollment;
+      const roles = new Map(view.inventory.roles.map(role => [role.humanUid, role]));
+      const history = [];
+      const displayed = [];
+      for (const device of view.inventory.devices) {
+        if (humanUid && device.humanUid !== humanUid) continue;
+        const previous = enrollment?.permits?.[device.deviceUid];
+        if (device.retired && previous?.stage === 'approved') {
+          history.push(device);
+          continue;
+        }
+        const link = matchingDeviceReenrollment(enrollment, device.deviceUid);
+        if (link && !device.approved && !device.retired &&
+          (link.permit?.stage !== 'claimed' || link.permit.expiresAt <= now)) continue;
+        displayed.push(device);
+      }
       const legend = el('p', 'device-status-legend');
       legend.append(el('span', 'device-legend-ok', '○ 確認済み'),
         el('span', 'device-legend-attention', '△ 要対応'), el('span', 'device-legend-blocked', '× 停止・廃止'),
@@ -260,12 +376,15 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
         el('p', 'muted', '廃止済みの端末も、未送信記録の回収確認のため残しています。'), retiredCards);
       if (humanUid && !displayed.length) cards.append(el('p', 'muted', 'このスタッフからの端末申請はありません。'));
       for (const device of displayed) {
-        const role = view.inventory.roles.find(item => item.humanUid === device.humanUid);
+        const role = roles.get(device.humanUid);
         const current = device.deviceUid === view.snapshot.deviceAuthUid;
         const card = el('section', current ? 'panel device-card device-card-current' : 'panel device-card');
         const heading = el('div', 'device-card-heading');
         heading.append(el('h3', '', label(device, view, role)));
         if (current) heading.append(el('span', 'device-current-badge', 'この端末'));
+        if (!device.approved && !device.retired && enrollment?.targets?.[device.deviceUid]) {
+          heading.append(el('span', 'notice', '廃止済み端末の再申請'));
+        }
         const metadata = el('p', 'device-card-meta');
         const roleName = role ? staffRoleDisplayName(role, displayClock?.now() ?? view.serverNow, view.snapshot.staffDeadline) : '役割未確認';
         metadata.append(el('span', '', roleName), el('span', '', deviceModel(device, view, current)));
@@ -283,9 +402,29 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
           if (current) card.append(el('p', 'muted', '使用中のこの端末は停止できません。停止は別の管理端末から行ってください。'));
           controls.append(button('廃止', () => choose(device, 'retire'), 'button secondary'));
         }
+        if (device.retired && !pending.length && port.reenrollment && options.renewVerification &&
+          ['owner', 'deputy'].includes(view.snapshot.role.role) && role?.active &&
+          ['receptionist', 'temporary'].includes(role.role) && role.startsAt <= now &&
+          role.endsAt > now && view.snapshot.staffDeadline > now) {
+          const permit = enrollment?.permits?.[device.deviceUid];
+          if (permit && (permit.stage === 'allowed' || permit.stage === 'claimed') && permit.expiresAt > now) {
+            card.append(el('p', 'muted', permit.stage === 'claimed' ? '再申請を受け付けました。通常一覧の承認待ちをご確認ください。' : '再申請を許可済みです。'));
+            controls.append(button('許可を取り消す', () => cancelReapplication(device, permit), 'button secondary'));
+          } else {
+            controls.append(button('再申請を許可', () => allowReapplication(device), 'button secondary'));
+          }
+        }
         card.append(controls); (device.retired ? retiredCards : cards).append(card);
       }
       root.append(cards, retired);
+      if (history.length) {
+        const previous = el('details', 'device-retired');
+        previous.append(el('summary', '', `再承認前の端末登録の履歴（${history.length}件）`));
+        for (const device of history) {
+          previous.append(el('p', 'muted', `${label(device, view, roles.get(device.humanUid))} ／ 廃止済み`));
+        }
+        root.append(previous);
+      }
     }
     for (const control of root.querySelectorAll<HTMLButtonElement>('button')) control.disabled = busy;
   }
@@ -297,7 +436,7 @@ export function createDeviceManagementScreen(port: DeviceManagementUiPort, previ
   });
 
   /** 画面と購読を終了し、端末内の鍵・記録は保持する。 */
-  function dispose() { disposed = true; displayClock?.dispose(); version++; dialog?.close(); unsubscribe(); port.dispose(); view = undefined; pending = []; root.replaceChildren(); }
+  function dispose() { disposed = true; displayClock?.dispose(); version++; dialog?.close(); permissionDialog?.close(); unsubscribe(); port.dispose(); view = undefined; pending = []; root.replaceChildren(); }
 
   render(); void load();
   return { element: root, dispose };

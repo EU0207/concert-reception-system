@@ -1,5 +1,7 @@
 // 明示停止を公演管理版・操作ID・監査と一体で確定する。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 /** RTDB Rulesの子項目参照を組み立てる。 */
 const field = (node, key) => `${node}.child('${key}').val()`;
 
@@ -18,7 +20,7 @@ export function receptionStopRules({ root, manager, integer, strictRecord }) {
     const next = `${post}.child('control')`;
     const audit = `${post}.child('receptionStopAudits').child(${id})`;
 
-    return `${manager} && ${field(session, 'humanAuthTime')} >= now - 900000
+    return `${manager} && ${field(session, 'humanAuthTime')} >= now - ${RECENT_AUTH_WINDOW}
       && ${field(control, 'environmentId')} === $environmentId
       && ${field(control, 'performanceId')} === $performanceId
       && ${field(control, 'state')} === 'operating'

@@ -1,5 +1,7 @@
 // 公演の準備確認を、確定済みデータ版と現在の管理版に結び付ける。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 import { validPerformanceCalendar } from './performance-calendar-rules.mjs';
 
 /** 準備確認の保存条件と、確認に使う版だけの読取り条件を組み立てる。 */
@@ -24,7 +26,7 @@ export function receptionPreparationRules({ root, manager, integer, strictRecord
   ];
   const record = strictRecord(fields, manager, `${manager}
     && ${validPerformanceCalendar(root, integer)}
-    && ${session}.child('humanAuthTime').val() >= now - 900000
+    && ${session}.child('humanAuthTime').val() >= now - ${RECENT_AUTH_WINDOW}
     && (${control}.child('state').val() === 'preparing' || ${control}.child('state').val() === 'stopped')
     && ${control}.child('staffDeadline').val() > now
     && ${integer(`${control}.child('controlRevision').val()`, 1)}
