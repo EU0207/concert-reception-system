@@ -274,3 +274,91 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
     await manager.close();
   }
 });
+
+/** 通常の公演画面で発行したリンクから、別端末の参加・承認までつながることを確認する。 */
+test('INV263-B01 公演詳細から招待し、別端末で参加と端末承認を確認する', async ({ page, browser }) => {
+  const environmentId = randomUUID(), performanceId = randomUUID();
+  const config = { schemaVersion: 1, appVersion: '0.1.0', environmentType: 'evaluation-firebase', environmentId,
+    environmentName: '架空の管理環境', firebase: { apiKey: 'demo-key', authDomain: 'localhost', projectId: project, appId: 'demo-web',
+      databaseURL: 'https://' + project + '-default-rtdb.firebaseio.com/' } };
+  const scope = { environmentId, performanceId };
+  const staffContext = await browser.newContext();
+  const staff = await staffContext.newPage();
+  try {
+    for (const tab of [page, staff]) await tab.route('**/app-config.json', route => route.fulfill({ json: config }));
+    await page.goto(origin + '/tests/emulator/device-management-fixture.html');
+    await page.evaluate(async ({ config, scope }) => {
+      const { createFirebasePrincipals, ensureDeviceIdentity, setPreparedPersistence } = await import('/src/adapters/firebase/principals.ts');
+      const { signInFictionalGoogle } = await import('/tests/emulator/sdk-fixture.mjs');
+      const { createAuthorizationPort, createFirebasePerformanceDirectory } = await import('/src/adapters/firebase/authorization-port.ts');
+      const { ensureDeviceKey } = await import('/src/storage/device-vault.ts');
+      const principals = createFirebasePrincipals(config, 9291);
+      const uid = (await signInFictionalGoogle(principals, {
+        sub: crypto.randomUUID(), email: 'owner-' + scope.environmentId + '@example.invalid',
+      })).user.uid;
+      const deviceUid = await ensureDeviceIdentity(principals);
+      const root = 'http://127.0.0.1:9100/environments/' + scope.environmentId;
+      const stored = await fetch(root + '/administration/representativeUid.json?ns=' + config.firebase.projectId + '-default-rtdb',
+        { method: 'PUT', headers: { authorization: 'Bearer owner' }, body: JSON.stringify(uid) });
+      if (!stored.ok) throw Error('FIXTURE_REPRESENTATIVE_REQUIRED');
+      const directory = await createFirebasePerformanceDirectory(principals, scope.environmentId, { emulatorDatabasePort: 9100 });
+      await directory.create(scope.performanceId, { name: '招待確認の架空公演', performanceDate: '2099-10-10',
+        venueName: '架空の会場', venueTimeZone: 'Asia/Tokyo' });
+      const port = await createAuthorizationPort(principals, scope, { emulatorDatabasePort: 9100 });
+      try {
+        await port.registration.request();
+        await port.registration.bindHuman();
+        const device = await port.registration.approveInitialManagementDevice();
+        await port.issueSession(Date.now() + 60 * 60_000);
+        await port.initializePerformanceControl();
+        await ensureDeviceKey({ ...scope, humanUid: uid, deviceUid, storageEpoch: device.storageEpoch }, true);
+        await setPreparedPersistence(principals, true);
+      } finally {
+        port.dispose();
+      }
+    }, { config, scope });
+
+    const detail = origin + '/#/events/' + performanceId;
+    await page.goto(detail);
+    await page.getByRole('link', { name: 'スタッフ招待を開く' }).click();
+    await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'スタッフを招待' });
+    const email = 'staff-' + environmentId + '@example.invalid';
+    await form.getByLabel('招待先メールアドレス').fill(email);
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    const issued = page.getByRole('dialog', { name: '招待リンクを発行しました' });
+    const url = await issued.getByLabel('招待URL').inputValue();
+    await issued.getByRole('button', { name: '閉じる' }).click();
+
+    await staff.goto(detail + '/staff-invitations');
+    await expect(staff.getByRole('button', { name: 'Googleでログイン' })).toBeVisible();
+    await expect(staff.getByRole('button', { name: 'スタッフを招待', exact: true })).toBeHidden();
+    // 同じタブで別の画面から招待URLの断片へ移動しても、秘密はすぐにURLから除く。
+    await staff.goto(url);
+    await expect(staff.getByRole('heading', { name: '公演スタッフの招待' })).toBeVisible();
+    await expect(staff).toHaveURL(origin + '/#/staff-invitation');
+    await expect(staff.getByRole('dialog')).toHaveCount(0);
+    await staff.getByRole('button', { name: '初めて利用する方' }).click();
+    await staff.getByLabel('メールアドレス', { exact: true }).fill(email);
+    await staff.getByLabel('パスワード', { exact: true }).fill('FictionalStaff123');
+    await staff.getByLabel('表示名', { exact: true }).fill('招待確認スタッフ');
+    await staff.getByRole('button', { name: '初回登録' }).click();
+    await staff.getByRole('button', { name: '公演スタッフとして参加する' }).click();
+    await expect(staff).toHaveURL(origin + '/#/staff-participation/' + performanceId);
+    await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(staff.getByText('端末の承認待ちです。')).toBeVisible();
+
+    await page.getByRole('button', { name: '端末管理', exact: true }).click();
+    const card = page.locator('.device-card').filter({ hasText: '招待確認スタッフ' });
+    await card.getByRole('button', { name: '承認', exact: true }).click();
+    await page.getByRole('dialog', { name: '端末の承認' }).getByRole('button', { name: '承認する' }).click();
+    await expect(page.getByRole('dialog', { name: '変更しました' })).toBeVisible();
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+    await staff.reload();
+    await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+  } finally {
+    await staffContext.close();
+  }
+});

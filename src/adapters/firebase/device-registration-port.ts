@@ -33,14 +33,16 @@ export function createDeviceRegistrationPort(context: Context) {
     (await get(ref(database, `${context.root}/${path}`))).val();
 
   /** 既存の自端末を照合し、登録済みなら同じ申請を作り直さない。 */
-  async function status(): Promise<'unregistered' | 'pending' | 'approved'> {
+  async function status(): Promise<'unregistered' | 'pending' | 'approved' | 'stopped' | 'retired'> {
     const human = await context.verify();
     const device = await read(context.deviceDatabase, `devices/${context.deviceUid}`) as DeviceGrant | null;
     if (!device) return 'unregistered';
 
-    requireValue(device.humanUid === human.uid && device.retired === false, 'DEVICE_REGISTRATION_NOT_AVAILABLE');
-    if (device.active && device.approved) return 'approved';
-    requireValue(!device.active && !device.approved, 'DEVICE_REGISTRATION_NOT_AVAILABLE');
+    requireValue(device.humanUid === human.uid && typeof device.retired === 'boolean' &&
+      typeof device.approved === 'boolean' && typeof device.active === 'boolean', 'DEVICE_REGISTRATION_NOT_AVAILABLE');
+    if (device.retired) return 'retired';
+    if (device.approved) return device.active ? 'approved' : 'stopped';
+    requireValue(!device.active, 'DEVICE_REGISTRATION_NOT_AVAILABLE');
     return 'pending';
   }
 
