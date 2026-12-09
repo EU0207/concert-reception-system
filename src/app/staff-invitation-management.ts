@@ -13,6 +13,7 @@ export function createStaffInvitationManagement(
   binding: DeviceKeyScope,
   publicUrl: string,
   renewVerification?: () => Promise<void>,
+  showCandidateInvitation = true,
 ) {
   const element = el('div', 'stack');
   let current: { dispose(): void } | undefined;
@@ -22,6 +23,11 @@ export function createStaffInvitationManagement(
     current?.dispose();
     const screen = createStaffInvitationManagerScreen({
       ...authorization.staffInvitations,
+      /** 代理任命との一体運用を接続するまでは、通常導線で候補だけを発行しない。 */
+      async directory(limit) {
+        const page = await authorization.staffInvitations.directory(limit);
+        return showCandidateInvitation ? page : { ...page, canInviteCandidate: false };
+      },
       onInvalidate: authorization.onInvalidate,
       renewVerification,
     }, publicUrl, openDevices);

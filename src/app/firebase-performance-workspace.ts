@@ -1,7 +1,9 @@
-// 認証済みの環境管理者が担当公演の一覧から認可付き座席編集へ移動する。
+// 担当公演の準備画面と、スタッフの招待・参加を通常の認証と認可へ接続する。
 
 import { createAuthenticationUiPort } from '../adapters/firebase/authentication-ui-port.ts';
 import { createAuthorizationPort, createFirebasePerformanceDirectory } from '../adapters/firebase/authorization-port.ts';
+import { createStaffInvitationUiPort } from '../adapters/firebase/staff-invitation-ui-port.ts';
+import { authorizeOnline } from '../domain/authorization/policy.ts';
 import type { FirebasePrincipals } from '../adapters/firebase/principals.ts';
 import type { PerformanceSummary } from '../domain/authorization/performance-directory.ts';
 import { isId } from '../domain/seats/validation.ts';
@@ -12,11 +14,14 @@ import { createInitialManagementDeviceScreen } from './initial-management-device
 import type { EditorSession, LeaveChoice } from './navigation.ts';
 import { openPerformanceCreation } from './performance-creation-screen.ts';
 import { createSeatEditorManagement } from './seat-editor-management.ts';
+import { createStaffInvitationManagement } from './staff-invitation-management.ts';
+import { createStaffInvitationScreen } from './staff-invitation-screen.ts';
 
 interface View {
   routeLink(label: string, route: string, className?: string): HTMLAnchorElement;
   confirmLeave(): Promise<LeaveChoice>;
   navigate(route: string): Promise<void>;
+  rememberStaffParticipation(performanceId: string): void;
   setEditor(editor: EditorSession | undefined): void;
 }
 
@@ -35,6 +40,7 @@ export function createFirebasePerformanceWorkspace(
   let authorization: Awaited<ReturnType<typeof createAuthorizationPort>> | undefined;
   let management: ReturnType<typeof createSeatEditorManagement> | undefined;
   let creation: HTMLDialogElement | undefined;
+  let staffScreen: { dispose(): void } | undefined;
   let initialDevice: ReturnType<typeof createInitialManagementDeviceScreen> | undefined;
 
   /** 離れた画面の処理・認可が後から反映されないよう接続を閉じる。 */
@@ -43,6 +49,8 @@ export function createFirebasePerformanceWorkspace(
     activePage = undefined;
     creation?.close();
     creation = undefined;
+    staffScreen?.dispose();
+    staffScreen = undefined;
     initialDevice?.dispose();
     initialDevice = undefined;
     login?.dispose();
@@ -71,8 +79,27 @@ export function createFirebasePerformanceWorkspace(
   }
 
   /** ログイン・担当公演の一覧・選択公演の各画面を、同じ認可経路で表示する。 */
-  async function render(host: HTMLElement, route: string) {
+  async function render(host: HTMLElement, route: string, staffToken?: string) {
     disposePage();
+    const participation = /^\/staff-participation\/([^/]+)$/.exec(route);
+    if (route === '/staff-invitation' || participation) {
+      document.title = '公演スタッフの招待 | コンサート受付';
+      const performanceId = participation?.[1];
+      const entry = staffToken ? { token: staffToken } : isId(performanceId) ? { performanceId } : undefined;
+      const back = view.routeLink('← 公演一覧へ', '/events', 'back-link');
+      if (entry) {
+        const port = createStaffInvitationUiPort(principals, environmentId, options);
+        const screen = createStaffInvitationScreen(port, entry, view.rememberStaffParticipation);
+        staffScreen = screen;
+        host.replaceChildren(back, screen.element);
+      } else {
+        const feedback = formError('招待リンクを確認してください');
+        feedback.show('管理者から届いた最新の招待リンクを開いてください。');
+        host.replaceChildren(back, feedback.element);
+      }
+      return;
+    }
+
     activePage = { host, route };
     document.title = '公演一覧 | コンサート受付';
     const request = version;
@@ -157,7 +184,8 @@ export function createFirebasePerformanceWorkspace(
       }
 
       const row = rows.find((candidate) => candidate.performanceId === performanceId);
-      if (!row || !isId(performanceId) || !['/events/' + performanceId, '/events/' + performanceId + '/seats'].includes(route)) {
+      if (!row || !isId(performanceId) || ![undefined, 'seats', 'staff-invitations'].includes(screen) ||
+        route !== '/events/' + performanceId + (screen ? '/' + screen : '')) {
         body.replaceChildren(view.routeLink('← 公演一覧へ', '/events', 'back-link'),
           el('p', 'notice', '担当する公演を公演一覧から選んでください。'));
         return;
@@ -167,18 +195,28 @@ export function createFirebasePerformanceWorkspace(
       body.replaceChildren(view.routeLink('← 公演一覧へ', '/events', 'back-link'), el('h1', '', row.name),
         el('p', '', row.performanceDate + ' ／ ' + row.venueName));
       const scope = { environmentId, performanceId };
-      if (screen !== 'seats') {
+      if (!screen) {
         initialDevice = createInitialManagementDeviceScreen(
           () => createAuthorizationPort(principals, scope, options),
           () => authentication.reauthenticate(),
         );
-        body.append(initialDevice.element, view.routeLink('座席編集を開く', '/events/' + performanceId + '/seats', 'button'));
+        body.append(initialDevice.element, actionGroup(
+          view.routeLink('座席編集を開く', '/events/' + performanceId + '/seats', 'button'),
+          view.routeLink('スタッフ招待を開く', '/events/' + performanceId + '/staff-invitations', 'button secondary'),
+        ));
         return;
       }
 
       const next = await createAuthorizationPort(principals, scope, options);
       if (!isCurrent()) { next.dispose(); return; }
       authorization = next;
+      if (screen === 'staff-invitations') {
+        const panel = el('div', 'stack');
+        body.append(view.routeLink('← 公演詳細へ', '/events/' + performanceId, 'back-link'), panel);
+        await openStaffManagement(next, panel, isCurrent);
+        return;
+      }
+
       const editor = createSeatEditorManagement(next, APP_VERSION, view.confirmLeave);
       management = editor;
       body.append(editor.element);
@@ -191,6 +229,33 @@ export function createFirebasePerformanceWorkspace(
       await editor.open();
     } catch {
       if (isCurrent()) failure('公演を開けませんでした。通信状態と、環境の公演管理権限を確認してください。');
+    }
+  }
+
+  /** 承認済み管理端末の既存セッションで、招待と端末管理を同じ接続に載せる。 */
+  async function openStaffManagement(
+    port: Awaited<ReturnType<typeof createAuthorizationPort>>, panel: HTMLElement, isCurrent: () => boolean,
+  ) {
+    panel.replaceChildren(el('p', '', 'この端末のスタッフ招待の権限を確認しています。'));
+    try {
+      const { snapshot, serverNow } = await port.fetchCurrent();
+      authorizeOnline(snapshot, 'manageDevices', serverNow);
+      if (!isCurrent()) return;
+      const binding = { environmentId: snapshot.environmentId, performanceId: snapshot.performanceId,
+        humanUid: snapshot.role.humanUid, deviceUid: snapshot.deviceAuthUid, storageEpoch: snapshot.device.storageEpoch };
+      const screen = createStaffInvitationManagement(port, binding, location.href, async () => {
+        await authentication.reauthenticate();
+        if (!isCurrent() || principals.humanAuth.currentUser?.uid !== binding.humanUid) throw Error('PERFORMANCE_PAGE_CHANGED');
+        // 本人確認時刻を更新しても、開き直す前の利用期限を延ばさない。
+        await port.issueSession(snapshot.session.expiresAt);
+      }, false);
+      staffScreen = screen;
+      panel.replaceChildren(screen.element);
+    } catch {
+      if (!isCurrent()) return;
+      const feedback = formError('この端末ではスタッフ招待を開けません');
+      feedback.show('公演を操作できるアカウントと、登録済み端末の準備状況を確認してください。');
+      panel.replaceChildren(feedback.element);
     }
   }
 

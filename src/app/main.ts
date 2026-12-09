@@ -28,6 +28,7 @@ import { planPerformanceCreation } from '../domain/authorization/performance-dir
 import { openPerformanceCreation } from './performance-creation-screen.ts';
 import { createStaffInvitationManagerScreen } from './staff-invitation-manager-screen.ts';
 import { createStaffInvitationPreview } from './staff-invitation-preview.ts';
+import { takeStaffInvitationToken } from './staff-invitation-url.ts';
 import type { EnvironmentManagement, NewPerformance } from '../domain/authorization/performance-directory.ts';
 
 // 設定・共有状態：起動処理で設定し、画面と操作の各関数から参照する。
@@ -78,6 +79,7 @@ const invitationPreviews = new Map<string, ReturnType<typeof createStaffInvitati
 let staffInvitationManagerScreen: ReturnType<typeof createStaffInvitationManagerScreen> | undefined;
 let temporaryPermissionsScreen: ReturnType<typeof createTemporaryPermissionsScreen> | undefined;
 let ownerDeviceScreen: ReturnType<typeof createOwnerDeviceScreen> | undefined;
+let incomingStaffInvitation: string | undefined;
 let incomingOwnerLink: { token: string; environmentId: string; performanceId: string } | undefined;
 
 // 関数の定義：処理内容を定義し、下部の起動処理や画面操作から使用する。
@@ -336,8 +338,9 @@ function renderPage() {
   main.classList.remove('seat-editor-page');
   main.replaceChildren();
 
+  if (currentRoute !== '/staff-invitation') incomingStaffInvitation = undefined;
   if (firebaseWorkspace && currentRoute !== '/about') {
-    void firebaseWorkspace.render(main, currentRoute);
+    void firebaseWorkspace.render(main, currentRoute, incomingStaffInvitation);
     return;
   }
 
@@ -698,11 +701,35 @@ function showStartupError(error: unknown) {
   root.replaceChildren(page);
 }
 
+/** 招待トークンを履歴から取り除き、同じ画面が開いている間だけメモリに保持する。 */
+function readStaffInvitationRoute(): string | undefined {
+  const source = new URL(location.href);
+  if (!source.hash.startsWith('#staff-invitation=')) return;
+
+  try {
+    incomingStaffInvitation = takeStaffInvitationToken(source, () => {
+      source.hash = '/staff-invitation';
+      history.replaceState(null, '', source);
+    }) ?? undefined;
+  } catch {
+    incomingStaffInvitation = undefined;
+  }
+
+  return '/staff-invitation';
+}
+
+/** 受諾後のURLを公演単位の再開先に替え、表示中の申請画面は維持する。 */
+function rememberStaffParticipation(performanceId: string) {
+  incomingStaffInvitation = undefined;
+  currentRoute = '/staff-participation/' + performanceId;
+  history.replaceState(null, '', '#' + currentRoute);
+}
+
 /** 画面の状態を初期化し、操作の登録と起動設定の確認を行う。 */
 async function runApplication(): Promise<void> {
   root = document.querySelector<HTMLElement>('#app')!;
   gate = new NavigationGate();
-  currentRoute = location.hash.slice(1) || '/events';
+  currentRoute = readStaffInvitationRoute() ?? (location.hash.slice(1) || '/events');
   // 秘密の断片は非同期の設定取得より前に消し、PWA・履歴へ受渡し値を残さない。
   if (location.hash.startsWith('#owner-device-link=')) {
     const source = new URL(location.href), environmentId = source.searchParams.get('environment') ?? '',
@@ -725,7 +752,15 @@ async function runApplication(): Promise<void> {
     if (statusButton) statusButton.textContent = connectionLabel();
   });
   window.addEventListener('popstate', () => {
-    void navigate(location.hash.slice(1) || '/events', true);
+    const invitationRoute = readStaffInvitationRoute();
+    const route = invitationRoute ?? (location.hash.slice(1) || '/events');
+    // 設定の取得中に開いたリンクは、初回の描画先だけを更新する。
+    if (!main) {
+      currentRoute = route;
+      return;
+    }
+    if (invitationRoute && route === currentRoute) renderPage();
+    else void navigate(route, true);
   });
   window.addEventListener('beforeunload', (e) => {
     if (gate.isDirty) {
@@ -750,7 +785,7 @@ async function runApplication(): Promise<void> {
       ]);
       const principals = createFirebasePrincipals(startup.config, ports.emulatorAuthPort);
       firebaseWorkspace = createWorkspace(principals, startup.config.environmentId, ports.emulatorDatabasePort, {
-        routeLink, confirmLeave: leaveDialog, navigate,
+        routeLink, confirmLeave: leaveDialog, navigate, rememberStaffParticipation,
         setEditor(editor) { gate.editor = editor; },
       });
     }
