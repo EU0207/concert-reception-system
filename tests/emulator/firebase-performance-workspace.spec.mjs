@@ -135,10 +135,13 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
         const { createFirebasePrincipals } = await import('/src/adapters/firebase/principals.ts');
         const { signInFictionalGoogle } = await import('/tests/emulator/sdk-fixture.mjs');
         const principals = createFirebasePrincipals(config, 9291);
-        return (await signInFictionalGoogle(principals, { sub: crypto.randomUUID(), email: crypto.randomUUID() + '@example.invalid' })).user.uid;
+        const email = crypto.randomUUID() + '@example.invalid';
+        const identity = { sub: crypto.randomUUID(), email };
+        const { user } = await signInFictionalGoogle(principals, identity);
+        return { uid: user.uid, identity };
       }, config));
     }
-    const [representativeUid, managerUid] = identities;
+    const [{ uid: representativeUid }, { uid: managerUid, identity: managerIdentity }] = identities;
     const db = 'http://127.0.0.1:9100/environments/' + environmentId;
     const ns = '?ns=' + project + '-default-rtdb';
     const seeded = await page.request.put(db + '/administration/representativeUid.json' + ns, {
@@ -154,6 +157,14 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
 
     await page.goto(origin + '/#/events');
     await expect(page.getByText('担当する公演はありません。')).toBeVisible();
+    // エミュレーターの認証結果を一定の順で返し、中止後に届くケースも画面で再現する。
+    await manager.route(/\/src\/adapters\/firebase\/authentication-ui-port\.ts(?:\?|$)/, async route => {
+      const response = await route.fetch();
+      const module = await response.text();
+      const call = 'await reauthenticateHumanGoogle(principals);';
+      expect(module).toContain(call);
+      await route.fulfill({ response, body: module.replace(call, 'await window.initialDeviceTestAuthentication(principals);') });
+    });
     await manager.goto(origin + '/#/events');
     await expect(manager.getByText('担当する公演はありません。')).toBeVisible();
     expect(reads.filter(path => path.includes('/performanceByUser/'))).toHaveLength(1);
@@ -185,7 +196,11 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
     await dialog.getByLabel('公演日', { exact: true }).fill('2099-12-08');
 
     // 割当と認証が有効なら、最後の本人確認から15分を超えていても作成できる。
-    await manager.clock.setFixedTime(new Date(Date.now() + 16 * 60_000));
+    await manager.evaluate(() => {
+      const actual = Date.now;
+      Date.now = () => actual() + 16 * 60_000;
+      window.restoreReviewClock = () => { Date.now = actual; };
+    });
     await submit.click();
     await expect(manager.getByRole('heading', { name: '架空の新規公演' })).toBeVisible();
     const performanceId = new URL(manager.url()).hash.split('/').at(-1);
@@ -213,6 +228,48 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
     expect(roles[representativeUid].environmentRole).toBe('representative');
     expect(roles[managerUid].environmentRole).toBe('manager');
     expect(devices).toBeUndefined();
+
+    // 公演作成とは別に、本人確認を開始したときだけ同じ端末を登録する。
+    await manager.evaluate(() => window.restoreReviewClock());
+    await manager.getByRole('link', { name: /架空の新規公演/ }).click();
+    const check = manager.getByRole('button', { name: 'この端末の登録状況を確認' });
+    const register = manager.getByRole('button', { name: '本人確認してこの端末を登録' });
+    const registered = manager.getByText('この端末は、この公演で使う端末として登録済みです。');
+    await check.click();
+    await expect(register).toBeVisible();
+
+    // ポップアップを閉じた通知が届かず、確認の古い応答が後から返る場合を再現する。
+    await manager.evaluate(() => {
+      window.initialDeviceTestAuthentication = () => new Promise(resolve => { window.finishAbandonedVerification = resolve; });
+    });
+    await register.click();
+    await manager.getByRole('button', { name: '本人確認を中止' }).click();
+    await expect(manager.getByText('本人確認が完了しませんでした。', { exact: false })).toBeVisible();
+    await manager.evaluate(() => window.finishAbandonedVerification());
+    const noDevice = await page.request.get(db + '/performances/' + performanceId + '/devices.json' + ns,
+      { headers: { authorization: 'Bearer owner' } });
+    expect(await noDevice.json()).toBeNull();
+
+    await manager.evaluate(identity => {
+      window.initialDeviceTestAuthentication = async principals => {
+        const { reauthenticateFictionalGoogle } = await import('/tests/emulator/sdk-fixture.mjs');
+        await reauthenticateFictionalGoogle(principals, identity);
+      };
+    }, managerIdentity);
+    await register.click();
+    await expect(registered).toBeVisible();
+    const deviceResult = await page.request.get(db + '/performances/' + performanceId + '.json' + ns,
+      { headers: { authorization: 'Bearer owner' } });
+    const saved = await deviceResult.json();
+    const deviceUid = saved.initialManagementDevices[managerUid];
+    expect(saved.devices[deviceUid]).toMatchObject({ humanUid: managerUid, active: true, approved: true });
+    expect(saved.sessions).toBeUndefined();
+
+    await manager.getByRole('link', { name: '← 公演一覧へ' }).click();
+    await manager.getByRole('link', { name: /架空の新規公演/ }).click();
+    await check.click();
+    await expect(registered).toBeVisible();
+    await expect(register).toBeHidden();
   } finally {
     await manager.close();
   }

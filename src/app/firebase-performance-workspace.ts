@@ -8,6 +8,7 @@ import { isId } from '../domain/seats/validation.ts';
 import { createAuthenticationScreen } from './authentication-screen.ts';
 import { APP_VERSION } from './config.ts';
 import { actionGroup, button, el, formError } from './dom.ts';
+import { createInitialManagementDeviceScreen } from './initial-management-device-screen.ts';
 import type { EditorSession, LeaveChoice } from './navigation.ts';
 import { openPerformanceCreation } from './performance-creation-screen.ts';
 import { createSeatEditorManagement } from './seat-editor-management.ts';
@@ -34,6 +35,7 @@ export function createFirebasePerformanceWorkspace(
   let authorization: Awaited<ReturnType<typeof createAuthorizationPort>> | undefined;
   let management: ReturnType<typeof createSeatEditorManagement> | undefined;
   let creation: HTMLDialogElement | undefined;
+  let initialDevice: ReturnType<typeof createInitialManagementDeviceScreen> | undefined;
 
   /** 離れた画面の処理・認可が後から反映されないよう接続を閉じる。 */
   function disposePage() {
@@ -41,6 +43,8 @@ export function createFirebasePerformanceWorkspace(
     activePage = undefined;
     creation?.close();
     creation = undefined;
+    initialDevice?.dispose();
+    initialDevice = undefined;
     login?.dispose();
     login = undefined;
     management?.dispose();
@@ -162,12 +166,17 @@ export function createFirebasePerformanceWorkspace(
       document.title = row.name + ' | コンサート受付';
       body.replaceChildren(view.routeLink('← 公演一覧へ', '/events', 'back-link'), el('h1', '', row.name),
         el('p', '', row.performanceDate + ' ／ ' + row.venueName));
+      const scope = { environmentId, performanceId };
       if (screen !== 'seats') {
-        body.append(view.routeLink('座席編集を開く', '/events/' + performanceId + '/seats', 'button'));
+        initialDevice = createInitialManagementDeviceScreen(
+          () => createAuthorizationPort(principals, scope, options),
+          () => authentication.reauthenticate(),
+        );
+        body.append(initialDevice.element, view.routeLink('座席編集を開く', '/events/' + performanceId + '/seats', 'button'));
         return;
       }
 
-      const next = await createAuthorizationPort(principals, { environmentId, performanceId }, options);
+      const next = await createAuthorizationPort(principals, scope, options);
       if (!isCurrent()) { next.dispose(); return; }
       authorization = next;
       const editor = createSeatEditorManagement(next, APP_VERSION, view.confirmLeave);
