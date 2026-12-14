@@ -374,8 +374,12 @@ test('INV263-B01 公演詳細から参加と端末承認を行い、廃止端末
 
     await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
     const oldDeviceName = await card.getByRole('heading').textContent();
-    await card.getByRole('button', { name: '廃止', exact: true }).click();
-    await page.getByRole('dialog', { name: '端末の廃止' }).getByRole('button', { name: '廃止する' }).click();
+    const retire = card.getByRole('button', { name: '廃止', exact: true });
+    await expect(retire).toHaveCSS('background-color', 'rgb(159, 38, 49)');
+    await retire.click();
+    const retireDialog = page.getByRole('dialog', { name: '端末の廃止' });
+    await expect(retireDialog.getByRole('button', { name: 'キャンセル' })).toBeFocused();
+    await retireDialog.getByRole('button', { name: '廃止する' }).click();
     await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
 
     await staff.getByRole('button', { name: '承認状況を確認' }).click();
@@ -421,6 +425,7 @@ test('INV263-B01 公演詳細から参加と端末承認を行い、廃止端末
 
     await page.getByRole('button', { name: '最新の状態を確認' }).click();
     const reapplication = page.locator('.device-card').filter({ hasText: '廃止済み端末の再申請' });
+    await expect(reapplication.locator('.device-card-heading .device-reapplication-badge')).toHaveCSS('background-color', 'rgb(245, 239, 251)');
     await reapplication.getByRole('button', { name: '承認', exact: true }).click();
     const approval = page.getByRole('dialog', { name: '端末の承認' });
     await expect(approval.getByText(/以前の端末番号.+今回の端末番号/)).toBeVisible();

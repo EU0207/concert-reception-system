@@ -11,6 +11,15 @@ import type { DeviceChangeInput } from '../domain/authorization/device-safety.ts
 
 const operations = { approve: '承認', stop: '停止', resume: '停止解除', retire: '廃止' } as const;
 
+/** 申請の種類を、色と記号付きの短いラベルで示す。 */
+function reapplicationBadge() {
+  const badge = el('span', 'device-reapplication-badge');
+  const icon = el('span', 'device-reapplication-icon', '↻');
+  icon.setAttribute('aria-hidden', 'true');
+  badge.append(icon, '廃止済み端末の再申請');
+  return badge;
+}
+
 /** 表示名と端末番号で、同じ本人の端末も区別する。 */
 function label(device: DeviceGrant, view: DeviceManagementView, role = view.inventory.roles.find(item => item.humanUid === device.humanUid)) {
   const name = role?.displayName || (device.humanUid === view.snapshot.role.humanUid ? view.currentDisplayName : undefined);
@@ -164,7 +173,8 @@ export function createDeviceManagementScreen(
     if (kind === 'approve') {
       const link = matchingDeviceReenrollment(basis.inventory.reenrollment, device.deviceUid);
       if (link) {
-        body.append(el('p', 'notice', `廃止済み端末の再申請です。以前の端末番号 ${link.target.oldDeviceUid.slice(-8)} → 今回の端末番号 ${device.deviceUid.slice(-8)}`),
+        body.prepend(reapplicationBadge());
+        body.append(el('p', '', `以前の端末番号 ${link.target.oldDeviceUid.slice(-8)} → 今回の端末番号 ${device.deviceUid.slice(-8)}`),
           el('p', '', '廃止した理由と申請者の本人確認を済ませてから、再承認してください。'));
       }
       body.append(el('p', 'notice', '申請者が承認対象の本人であることを確認してから、承認してください。'));
@@ -200,6 +210,7 @@ export function createDeviceManagementScreen(
     const input: DeviceChangeInput = { operationId: crypto.randomUUID(), targetDeviceUid: device.deviceUid,
       expectedRevision: device.revision ?? 1, kind, replacementDeviceUid: '' };
     const needsFinalConfirmation = kind === 'stop' && targetRole === 'owner';
+    const restrictsUse = kind === 'stop' || kind === 'retire';
     dialog = showDialog(`端末の${operations[kind]}`, body, [button(needsFinalConfirmation ? '最終確認へ' : `${operations[kind]}する`, () => {
       if (locked || disposed) return;
       input.replacementDeviceUid = select.value;
@@ -222,12 +233,13 @@ export function createDeviceManagementScreen(
         dialog = showDialog('管理者端末の停止・最終確認', finalBody, [button('管理者の端末を停止する', () => {
           if (locked || disposed || busy) return;
           dialog?.close(); void perform(input);
-        }, 'button device-stop-confirm')], 'キャンセル');
+        }, 'button danger')], 'キャンセル');
         dialog.classList.add('device-stop-dialog');
         // 最終確認の初期フォーカスは取消しにし、Enterの連続入力で停止しない。
         dialog.querySelector<HTMLButtonElement>('.dialog-actions button:last-child')?.focus();
       } else void perform(input);
-    })], 'キャンセル');
+    }, restrictsUse ? (needsFinalConfirmation ? 'button caution' : 'button danger') : 'button')], 'キャンセル');
+    if (restrictsUse) dialog.querySelector<HTMLButtonElement>('.dialog-actions button:last-child')?.focus();
   }
 
   /** 対象を確認してから本人確認を行い、期限付きの再申請許可を発行する。 */
@@ -383,7 +395,7 @@ export function createDeviceManagementScreen(
         heading.append(el('h3', '', label(device, view, role)));
         if (current) heading.append(el('span', 'device-current-badge', 'この端末'));
         if (!device.approved && !device.retired && enrollment?.targets?.[device.deviceUid]) {
-          heading.append(el('span', 'notice', '廃止済み端末の再申請'));
+          heading.append(reapplicationBadge());
         }
         const metadata = el('p', 'device-card-meta');
         const roleName = role ? staffRoleDisplayName(role, displayClock?.now() ?? view.serverNow, view.snapshot.staffDeadline) : '役割未確認';
@@ -398,9 +410,9 @@ export function createDeviceManagementScreen(
         const controls = el('div', 'authentication-actions');
         if (!device.retired && !pending.length) {
           if (!device.approved && role?.role !== 'owner') controls.append(button('承認', () => choose(device, 'approve')));
-          if (device.approved && !current) controls.append(button(device.active ? '停止' : '停止解除', () => choose(device, device.active ? 'stop' : 'resume'), 'button secondary'));
+          if (device.approved && !current) controls.append(button(device.active ? '停止' : '停止解除', () => choose(device, device.active ? 'stop' : 'resume'), device.active ? 'button caution' : 'button secondary'));
           if (current) card.append(el('p', 'muted', '使用中のこの端末は停止できません。停止は別の管理端末から行ってください。'));
-          controls.append(button('廃止', () => choose(device, 'retire'), 'button secondary'));
+          controls.append(button('廃止', () => choose(device, 'retire'), 'button danger'));
         }
         if (device.retired && !pending.length && port.reenrollment && options.renewVerification &&
           ['owner', 'deputy'].includes(view.snapshot.role.role) && role?.active &&

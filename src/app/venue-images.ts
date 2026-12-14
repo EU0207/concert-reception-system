@@ -160,7 +160,7 @@ export function createVenueImageViewer(context: Context) {
   const fit = button('全体表示', () => { zoom = undefined; sizeImage(true); }, 'button secondary');
   const add = button('画像を追加', () => { replacing = false; file.click(); }, 'button secondary');
   const replace = button('画像を差し替え', () => { replacing = true; file.click(); }, 'button secondary');
-  const remove = button('画像を削除', () => { void removeImage(); }, 'button secondary venue-image-remove');
+  const remove = button('画像を削除', () => { void removeImage(); }, 'button danger');
   previous.setAttribute('aria-label', '前の会場画像');
   next.setAttribute('aria-label', '次の会場画像');
   smaller.setAttribute('aria-label', '会場画像を縮小');
@@ -433,7 +433,7 @@ export function createVenueImageViewer(context: Context) {
         confirm.disabled = false;
         refresh();
       }
-    }, 'button secondary venue-image-remove');
+    }, 'button danger');
     const dialog = showDialog('会場画像を削除', body, [confirm]);
     // 破壊的な操作は確認ボタンを初期フォーカスにせず、取消しから選べるようにする。
     dialog.querySelector<HTMLButtonElement>('.dialog-actions button:last-child')?.focus();
