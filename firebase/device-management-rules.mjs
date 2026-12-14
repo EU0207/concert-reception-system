@@ -1,5 +1,7 @@
 // 端末の承認・停止・停止解除と廃止について、RTDBの保存規則を生成する。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 /** 指定した子キーの値を参照するRules式を作る。 */
 const f = (node, key) => `${node}.child('${key}').val()`;
 
@@ -55,7 +57,7 @@ export function deviceManagementRules({
 }) {
   const ownDevice = `${root}.child('devices').child(auth.uid)`;
   const session = `${root}.child('sessions').child(auth.uid)`;
-  const recent = `${manager} && ${f(session, 'humanAuthTime')} <= now && now - ${f(session, 'humanAuthTime')} <= 900000`;
+  const recent = `${manager} && ${f(session, 'humanAuthTime')} <= now && now - ${f(session, 'humanAuthTime')} <= ${RECENT_AUTH_WINDOW}`;
 
   /** 台帳の現在版を参照し、版のない既存行は初期版1として扱う。 */
   const oldRevision = (node) => `(${node}.child('revision').exists() ? ${f(node, 'revision')} : 1)`;

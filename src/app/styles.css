@@ -835,6 +835,12 @@ p {
   border-color: #ccd8cc;
 }
 
+/* 利用を制限する操作は赤系で区別し、確定または廃止には塗りの強い表示を使う。 */
+.button.caution { background: #fff0ef; color: #8b2530; border-color: #c96b70; }
+.button.caution:not(:disabled):hover { background: #f9dedd; }
+.button.danger { background: #9f2631; color: #fff; border-color: #9f2631; }
+.button.danger:not(:disabled):hover { background: #811d26; border-color: #811d26; }
+
 /* 席編集では端末への下書き保存も強調し、確定保存と濃淡で区別する。 */
 .button.draft-save {
   background: #dcece4;
@@ -1010,7 +1016,6 @@ p {
 .venue-image-zoom-controls { flex-wrap: wrap; max-width: 100%; }
 .venue-image-manage { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .venue-image-manage .seat-field { flex: 1 1 140px; }
-.button.venue-image-remove { color: #973c35; }
 .venue-images select { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #c4d2cd; border-radius: 8px; background: #fff; font: inherit; }
 .photo-preview { width: 100%; max-height: 42vh; overflow: auto; background: #f2eddf; border: 1px solid #d9d4c8; border-radius: 8px; margin: 12px 0; }
 .photo-preview img { display: block; max-width: 100%; height: auto; margin: auto; }
@@ -1112,6 +1117,30 @@ select:not([multiple], [size]):enabled {
 .device-card-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
 .device-card-heading h3 { min-width: 0; margin: 0; }
 .device-current-badge { padding: 2px 9px; border-radius: 999px; background: #dcefe7; color: #215647; font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.device-reapplication-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 10px 3px 5px;
+  border: 1px solid #c8b5e5;
+  border-radius: 999px;
+  background: #f5effb;
+  color: #4f2e78;
+  font-size: .8rem;
+  font-weight: 700;
+}
+.device-reapplication-icon {
+  display: inline-grid;
+  flex: 0 0 1.35rem;
+  place-items: center;
+  height: 1.35rem;
+  border-radius: 50%;
+  background: #5a3784;
+  color: #fff;
+  font-size: 1rem;
+  line-height: 1;
+}
 .device-card-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 6px 0 0; color: #53615f; font-size: .9rem; }
 
 /* 管理者停止の最終確認だけに警告色を使い、通常確認と区別する。 */
@@ -1129,8 +1158,6 @@ select:not([multiple], [size]):enabled {
   font-weight: 700;
 }
 .device-stop-warning-icon { flex: 0 0 auto; font-size: 1.5rem; line-height: 1.2; }
-.device-stop-dialog .device-stop-confirm { background: #a12622; border-color: #a12622; color: #fff; }
-.device-stop-dialog .device-stop-confirm:hover { background: #811d19; border-color: #811d19; }
 .device-management-screen [role='status']:empty { display: none; }
 .device-management-screen .button { min-height: 44px; white-space: normal; }
 .device-status-legend { display: flex; flex-wrap: wrap; gap: 10px 20px; margin: 20px 0 8px; font-size: .9rem; }

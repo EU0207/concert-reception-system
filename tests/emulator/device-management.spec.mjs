@@ -88,7 +88,18 @@ test('DEVICE308-S01 通常登録した端末を画面から承認・停止・解
     expect(notSent.devices[f.staffDevice].approved).toBe(false);
     await page.evaluate(() => { IDBObjectStore.prototype.add = window.deviceOriginalAdd; });
     for (const kind of ['承認', '停止', '停止解除', '廃止']) {
-      await change(page, kind);
+      if (kind === '停止') {
+        const stop = page.getByRole('button', { name: '停止', exact: true });
+        await expect(stop).toHaveClass(/\bcaution\b/);
+        await stop.click();
+        const confirmation = page.getByRole('dialog', { name: '端末の停止', exact: true });
+        await expect(confirmation.getByRole('button', { name: 'キャンセル', exact: true })).toBeFocused();
+        const confirm = confirmation.getByRole('button', { name: '停止する', exact: true });
+        await expect(confirm).toHaveClass(/\bdanger\b/);
+        await confirm.click();
+      } else {
+        await change(page, kind);
+      }
       await expect(page.getByRole('status')).toContainText('確定');
       await page.getByRole('dialog', { name: '変更しました', exact: true }).getByRole('button', { name: '閉じる', exact: true }).click();
     }

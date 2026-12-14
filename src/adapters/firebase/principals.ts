@@ -22,7 +22,7 @@ import {
 import type { Auth } from 'firebase/auth';
 import type { AppConfig } from '../../app/config.ts';
 import { parseConfig } from '../../app/config.ts';
-import { requireValue } from '../../domain/seats/validation.ts';
+import { isId, requireValue } from '../../domain/seats/validation.ts';
 import type { HumanIdentity } from '../../domain/authorization/types.ts';
 
 export interface FirebasePrincipals {
@@ -30,6 +30,7 @@ export interface FirebasePrincipals {
   deviceApp: FirebaseApp;
   humanAuth: Auth;
   deviceAuth: Auth;
+  reenrollment?: { performanceId: string; permitId: string };
 }
 
 /** 保存領域を確認し、指定Appの認証と資格の復元方法を設定する。 */
@@ -114,6 +115,47 @@ export function createFirebasePrincipals(
     humanAuth: human.auth,
     deviceAuth: device.auth,
   };
+}
+
+/** 公演専用の端末資格を作り、同じブラウザーの本人と他の公演の資格を維持する。 */
+export function createReenrolledDevicePrincipals(
+  existing: FirebasePrincipals, performanceId: string, permitId: string,
+): FirebasePrincipals {
+  requireValue(isId(performanceId) && isId(permitId), 'INVALID_REENROLLMENT_SCOPE');
+  const name = existing.humanApp.name.replace(/:human$/, ':device') + ':' + performanceId + ':' + permitId;
+  const deviceApp = getApps().find(app => app.name === name) ?? initializeApp(existing.deviceApp.options, name);
+  // 申請途中の再読込みでも、新しい匿名端末を作り直さず同じ申請を再開する。
+  const deviceAuth = initializeAuth(deviceApp, { persistence: indexedDBLocalPersistence });
+  const emulator = existing.humanAuth.emulatorConfig;
+  if (emulator && !deviceAuth.emulatorConfig) {
+    connectAuthEmulator(deviceAuth, `http://127.0.0.1:${emulator.port}`, { disableWarnings: true });
+  }
+
+  return { ...existing, deviceApp, deviceAuth, reenrollment: { performanceId, permitId } };
+}
+
+/** 同じ本人・公演に限って、承認済みの端末資格の選択を保存する。 */
+function reenrollmentKey(principals: FirebasePrincipals, performanceId: string) {
+  const human = principals.humanAuth.currentUser;
+  requireValue(human && isId(performanceId), 'INVALID_REENROLLMENT_SCOPE');
+  return `concert-device-selection:${principals.humanApp.name}:${human.uid}:${performanceId}`;
+}
+
+/** 通常の公演画面で、承認済みの資格が選択されていれば復元する。 */
+export function selectPerformanceDevicePrincipals(principals: FirebasePrincipals, performanceId: string) {
+  if (principals.reenrollment) return principals;
+  const key = reenrollmentKey(principals, performanceId);
+  let permitId: string | null;
+  try { permitId = localStorage.getItem(key); }
+  catch { return principals; }
+  return isId(permitId) ? createReenrolledDevicePrincipals(principals, performanceId, permitId) : principals;
+}
+
+/** 承認済みであることを確認した端末だけを、公演で次に使う資格として保存する。 */
+export function rememberReenrolledDevice(principals: FirebasePrincipals) {
+  requireValue(principals.reenrollment, 'INVALID_REENROLLMENT_SCOPE');
+  const { performanceId, permitId } = principals.reenrollment;
+  localStorage.setItem(reenrollmentKey(principals, performanceId), permitId);
 }
 
 /** Googleのポップアップで本人をログインさせる。 */

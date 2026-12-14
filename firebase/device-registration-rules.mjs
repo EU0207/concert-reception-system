@@ -1,5 +1,7 @@
 // 匿名端末の仮登録と本人Authの証明、承認待ち台帳のRTDB規則を生成する。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 /** 指定した子キーの値を参照するRules式を作る。 */
 const f = (node, key) => `${node}.child('${key}').val()`;
 
@@ -108,7 +110,7 @@ export function deviceRegistrationRules({ root, manager, roleValid, provider }) 
       && ${f(proof, 'authProvider')} === auth.token.firebase.sign_in_provider
       && ${f(proof, 'emailVerified')} === (auth.token.email_verified === true)
       && ${f(proof, 'humanAuthTime')} === auth.token.auth_time * 1000 && ${f(proof, 'humanAuthTime')} <= now
-      && (${f(ownRole, 'role')} !== 'owner' || now - auth.token.auth_time * 1000 <= 900000)
+      && (${f(ownRole, 'role')} !== 'owner' || now - auth.token.auth_time * 1000 <= ${RECENT_AUTH_WINDOW})
       && ${f(proof, 'issuedAt')} === now && ${positive(proof, 'revision')}
       && ${f(proof, 'revision')} === (${oldProof}.exists() ? ${f(oldProof, 'revision')} + 1 : 1)
       && (!${oldProof}.exists() || (${same(proof, oldProof, binding)}))

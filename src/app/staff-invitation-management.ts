@@ -12,8 +12,9 @@ export function createStaffInvitationManagement(
   authorization: Awaited<ReturnType<typeof createAuthorizationPort>>,
   binding: DeviceKeyScope,
   publicUrl: string,
-  renewVerification?: () => Promise<void>,
+  renewVerification?: (password?: string) => Promise<void>,
   showCandidateInvitation = true,
+  performanceName?: string,
 ) {
   const element = el('div', 'stack');
   let current: { dispose(): void } | undefined;
@@ -39,7 +40,8 @@ export function createStaffInvitationManagement(
   function openDevices() {
     current?.dispose();
     const devices = createDeviceManagementUiPort(authorization, binding);
-    const screen = createDeviceManagementScreen(devices);
+    const screen = createDeviceManagementScreen(devices, false, undefined, { ...(renewVerification ? { renewVerification } : {}), ...(performanceName ? { performanceName } : {}),
+      passwordVerification: authorization.identity().human?.provider === 'password' });
     current = screen;
     element.replaceChildren(button('スタッフ招待に戻る', openInvitations, 'button secondary'), screen.element);
   }

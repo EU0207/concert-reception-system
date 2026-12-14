@@ -1,5 +1,7 @@
 // 公演スタッフ招待の一覧、リンク照合と本人による一回限りの受諾を検査する。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 /** 指定した子キーの値を取り出すRules式を作る。 */
 const value = (node, key) => `${node}.child('${key}').val()`;
 
@@ -72,7 +74,7 @@ function open(link, performance, digest) {
 function recentManager(performance, manager) {
   const authTime = value(`${performance}.child('sessions').child(auth.uid)`, 'humanAuthTime');
 
-  return `(${manager} && ${authTime} <= now && now - ${authTime} <= 900000)`;
+  return `(${manager} && ${authTime} <= now && now - ${authTime} <= ${RECENT_AUTH_WINDOW})`;
 }
 
 /** 代理管理者候補を扱う操作では、現在の公演の代表者・管理者を要求する。 */

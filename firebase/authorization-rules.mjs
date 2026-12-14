@@ -2,6 +2,7 @@
 
 import { roleManagementRules } from './role-management-rules.mjs';
 import { deviceManagementRules } from './device-management-rules.mjs';
+import { addDeviceReenrollmentRules } from './device-reenrollment-rules.mjs';
 import { ownerHandoverRules } from './owner-handover-rules.mjs';
 import { deviceRegistrationRules, registrationProofValid } from './device-registration-rules.mjs';
 import { ownerDeviceLinkRules } from './owner-device-link-rules.mjs';
@@ -280,6 +281,7 @@ export function authorizationRules() {
 /** 環境・公演の名前空間へ、既定拒否の認可規則を配置する。 */
 export function generateDatabaseRules() {
   const performance = authorizationRules();
+  addDeviceReenrollmentRules(performance, { root, manager: invitationManager('$performanceId') });
   Object.assign(performance, environmentPerformanceCreationRules(performance, integer));
   return {
     rules: {

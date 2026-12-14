@@ -7,12 +7,11 @@ import {
   allowsHumanProvider,
   requireRecentAuthentication,
   validUid,
-  RECENT_AUTH_WINDOW,
 } from './policy.ts';
 
 export const REGISTRATION_LIFETIME = 15 * 60 * 1000;
-// 独立した期限設定を増やさないよう、承認済みの再認証15分をリンクの上限にも使う。
-export const OWNER_DEVICE_LINK_LIFETIME = RECENT_AUTH_WINDOW;
+// 追加端末リンクは再認証の有効時間とは独立して15分で失効する。
+export const OWNER_DEVICE_LINK_LIFETIME = 15 * 60 * 1000;
 
 export interface DeviceRegistrationRequest extends Scope {
   schemaVersion: 1;

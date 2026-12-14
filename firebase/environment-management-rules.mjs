@@ -1,5 +1,7 @@
 // 環境の代表者・管理者と、新規公演の一体作成・本人別一覧のRTDB規則を生成する。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 import { validPerformanceCalendar } from './performance-calendar-rules.mjs';
 
 /** 指定した項目を参照するRules式を作る。 */
@@ -9,7 +11,7 @@ const administration = `${environment}.child('administration')`;
 const representative = f(administration, 'representativeUid');
 const authManager = `${administration}.child('managers').child(auth.uid)`;
 const google = "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && auth.token.email_verified === true";
-const recent = `${google} && auth.token.auth_time * 1000 <= now && now - auth.token.auth_time * 1000 <= 900000`;
+const recent = `${google} && auth.token.auth_time * 1000 <= now && now - auth.token.auth_time * 1000 <= ${RECENT_AUTH_WINDOW}`;
 const summaryFields = ['name', 'performanceDate', 'venueName', 'venueTimeZone', 'createdBy', 'createdAt'];
 
 /** 新規公演に作成した権限を、現在の環境台帳に結ぶ。旧公演の割当も照合可能にする。 */

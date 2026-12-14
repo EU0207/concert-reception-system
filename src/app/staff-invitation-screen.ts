@@ -11,7 +11,7 @@ export type StaffInvitationState =
   | { kind: 'available'; link: StaffInvitationLink; hasProfile: boolean }
   | { kind: 'accepted'; receipt: StaffInvitationReceipt };
 
-type StaffDeviceState = 'pending' | 'approved' | 'stopped' | 'retired';
+type StaffDeviceState = 'pending' | 'approved' | 'stopped' | 'retired' | 'reapplicationAvailable';
 
 export interface StaffInvitationUiPort {
   authentication: AuthenticationUiPort;
@@ -21,6 +21,7 @@ export interface StaffInvitationUiPort {
   accept(token: string, link: StaffInvitationLink, displayName?: string): Promise<StaffInvitationReceipt>;
   resume(performanceId: string): Promise<StaffInvitationReceipt>;
   requestDevice(performanceId: string): Promise<StaffDeviceState>;
+  reapplyDevice(performanceId: string): Promise<StaffDeviceState>;
 }
 
 /** 未確認の本人へ公演情報を出さず、受諾後にこの端末の申請だけを案内する。 */
@@ -143,9 +144,17 @@ export function createStaffInvitationScreen(
         panel.append(el('p', 'notice', 'この端末は、この公演で停止されています。'),
           el('p', '', 'この端末を使うには、管理者に停止解除を依頼してください。'));
         actions.append(button('承認状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));
+      } else if (device === 'reapplicationAvailable') {
+        panel.append(el('p', 'notice', 'この端末の再申請が許可されています。'),
+          el('p', '', '再申請のあと、管理者の再承認が必要です。'));
+        actions.append(button('この端末を再申請', () => {
+          void act(() => port.reapplyDevice(performanceId), (result) => { device = result; },
+            '再申請できませんでした。「承認状況を確認」で状態を確認してください。解決しない場合は、管理者に連絡してください。');
+        }), button('承認状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));
       } else if (device === 'retired') {
         panel.append(el('p', 'notice', 'この端末は、この公演で廃止されています。'),
-          el('p', '', '別の端末でこのページを開き、同じアカウントでログインして端末の承認を申請してください。'));
+          el('p', '', 'この端末を再び使う場合は、管理者に再申請の許可を依頼してください。'));
+        actions.append(button('承認状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));
       } else {
         const guidance = el('p', '', '続いて「この端末の承認を申請」を押してください。');
         guidance.append(el('br'), '管理者の承認後、この端末で公演の事前準備に進めます。');

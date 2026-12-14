@@ -16,8 +16,8 @@ export function staffRoleDisplayName(role: RoleGrant, now: number, staffDeadline
 }
 
 /** サーバー時刻を起点に、次の任期境界だけで表示更新を通知する時計を作る。 */
-export function createRoleDisplayClock(roles: RoleGrant[], staffDeadline: number, serverNow: number, onBoundary: () => void) {
-  const started = performance.now(), boundaries = [...roles.flatMap(role => [role.startsAt, role.endsAt]), staffDeadline];
+export function createRoleDisplayClock(roles: RoleGrant[], staffDeadline: number, serverNow: number, onBoundary: () => void, additionalBoundaries: number[] = []) {
+  const started = performance.now(), boundaries = [...roles.flatMap(role => [role.startsAt, role.endsAt]), staffDeadline, ...additionalBoundaries];
   let timer: ReturnType<typeof setTimeout> | undefined, disposed = false;
 
   /** 端末の壁時計を使わず、取得したサーバー時刻からの経過時間を返す。 */
