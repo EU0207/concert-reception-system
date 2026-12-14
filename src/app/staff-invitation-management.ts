@@ -1,4 +1,4 @@
-// 同じ公演のスタッフ招待と参加者一覧、対象者ごとの端末管理を接続する。
+// 同じ公演のスタッフ招待と参加者一覧、共通の端末管理を接続する。
 
 import type { createAuthorizationPort } from '../adapters/firebase/authorization-port.ts';
 import { createDeviceManagementUiPort } from '../adapters/firebase/device-management-ui-port.ts';
@@ -37,22 +37,22 @@ export function createStaffInvitationManagement(
     element.replaceChildren(screen.element);
   }
 
-  /** この公演に参加済みのスタッフを表示し、対象者の端末管理へつなぐ。 */
+  /** この公演に参加済みのスタッフと、各端末の状況を表示する。 */
   function openStaff() {
     current?.dispose();
-    const screen = createPerformanceStaffScreen(authorization, openDevices);
+    const screen = createPerformanceStaffScreen(authorization, () => openDevices(true));
     current = screen;
     element.replaceChildren(button('スタッフ招待に戻る', openInvitations, 'button secondary'), screen.element);
   }
 
-  /** 公演全体または選択したスタッフの端末を、既存の端末管理で表示する。 */
-  function openDevices(humanUid?: string) {
+  /** 既存の端末管理で公演全体の端末を表示し、元の画面へ戻れるようにする。 */
+  function openDevices(fromStaff = false) {
     current?.dispose();
     const devices = createDeviceManagementUiPort(authorization, binding);
-    const screen = createDeviceManagementScreen(devices, false, humanUid, { ...(renewVerification ? { renewVerification } : {}), ...(performanceName ? { performanceName } : {}),
+    const screen = createDeviceManagementScreen(devices, false, undefined, { ...(renewVerification ? { renewVerification } : {}), ...(performanceName ? { performanceName } : {}),
       passwordVerification: authorization.identity().human?.provider === 'password' });
     current = screen;
-    const back = humanUid ? button('スタッフ管理に戻る', openStaff, 'button secondary') :
+    const back = fromStaff ? button('スタッフ管理に戻る', openStaff, 'button secondary') :
       button('スタッフ招待に戻る', openInvitations, 'button secondary');
     element.replaceChildren(back, screen.element);
   }

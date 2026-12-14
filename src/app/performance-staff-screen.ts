@@ -32,15 +32,17 @@ function deviceStatus(device: DeviceGrant) {
   return device.active ? '承認済み' : '停止中';
 }
 
-/** 公演内の参加者を表示し、希望したときだけ対象者の端末管理へ進む。 */
-export function createPerformanceStaffScreen(authorization: AuthorizationPort, openDevices: (humanUid: string) => void) {
+/** 公演内の参加者を表示し、必要に応じて既存の端末管理へつなぐ。 */
+export function createPerformanceStaffScreen(authorization: AuthorizationPort, openDevices: () => void) {
   const root = el('section', 'panel stack');
   const list = el('div', 'stack');
   const status = el('p', 'muted');
   status.setAttribute('role', 'status');
   const error = formError('スタッフ管理を確認してください');
   const refresh = button('最新の状態を確認', () => { void load(); }, 'button secondary');
-  root.append(el('h2', '', 'スタッフ管理'), actionGroup(refresh), status, error.element, list);
+  root.append(el('h2', '', 'スタッフ管理'),
+    el('p', '', 'この公演に参加したスタッフと、端末の承認状況を確認できます。'),
+    actionGroup(refresh, button('端末管理', openDevices, 'button secondary')), status, error.element, list);
 
   let view: StaffView | undefined;
   let clock: ReturnType<typeof createRoleDisplayClock> | undefined;
@@ -81,15 +83,13 @@ export function createPerformanceStaffScreen(authorization: AuthorizationPort, o
         el('p', 'muted', staffRoleDisplayName(role, now, deadline) + (role.active ? '' : ' ／ 権限停止中')),
         el('p', '', summary || '端末申請なし'));
 
-      const details = el('details');
-      details.append(el('summary', '', '詳細'));
       if (devices.length) {
+        const details = el('details');
         const registrations = el('ul');
         for (const device of devices) registrations.append(el('li', '', `端末 ${device.deviceUid.slice(-8)} ／ ${deviceStatus(device)}`));
-        details.append(registrations);
+        details.append(el('summary', '', '端末の詳細'), registrations);
+        entry.append(details);
       }
-      details.append(actionGroup(button('このスタッフの端末管理を開く', () => openDevices(role.humanUid), 'button secondary')));
-      entry.append(details);
       cards.append(entry);
     }
     list.replaceChildren(cards);
