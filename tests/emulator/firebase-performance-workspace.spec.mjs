@@ -358,8 +358,26 @@ test('INV263-B01 公演詳細から参加と端末承認を行い、廃止端末
     await staff.getByRole('button', { name: '初回登録' }).click();
     await staff.getByRole('button', { name: '公演スタッフとして参加する' }).click();
     await expect(staff).toHaveURL(origin + '/#/staff-participation/' + performanceId);
+    await page.getByRole('button', { name: 'スタッフ管理', exact: true }).click();
+    const staffEntry = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '招待確認スタッフ', exact: true }) });
+    await expect(staffEntry.getByText('端末申請なし')).toBeVisible();
+
     await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
     await expect(staff.getByText('端末の承認待ちです。')).toBeVisible();
+    // 詳細の開閉では取得済み台帳を使い、明示更新で別端末からの申請を反映する。
+    await staffEntry.getByText('詳細', { exact: true }).click();
+    await expect(staffEntry.getByText('端末申請なし')).toBeVisible();
+    await staffEntry.getByText('詳細', { exact: true }).click();
+    await page.getByRole('button', { name: '最新の状態を確認' }).click();
+    await expect(staffEntry.getByText('承認待ち 1台')).toBeVisible();
+    await staffEntry.getByText('詳細', { exact: true }).click();
+    await staffEntry.getByRole('button', { name: 'このスタッフの端末管理を開く' }).click();
+    const focusedCard = page.locator('.device-card');
+    await expect(focusedCard).toHaveCount(1);
+    await expect(focusedCard).toContainText('招待確認スタッフ');
+    await page.getByRole('button', { name: 'スタッフ管理に戻る', exact: true }).click();
+    await expect(staffEntry.getByText('承認待ち 1台')).toBeVisible();
+    await page.getByRole('button', { name: 'スタッフ招待に戻る', exact: true }).click();
 
     await page.getByRole('button', { name: '端末管理', exact: true }).click();
     const card = page.locator('.device-card').filter({ hasText: '招待確認スタッフ' });

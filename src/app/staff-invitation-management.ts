@@ -1,9 +1,10 @@
-// 同じ公演のスタッフ招待画面と、対象本人の端末承認画面を接続する。
+// 同じ公演のスタッフ招待と参加者一覧、対象者ごとの端末管理を接続する。
 
 import type { createAuthorizationPort } from '../adapters/firebase/authorization-port.ts';
 import { createDeviceManagementUiPort } from '../adapters/firebase/device-management-ui-port.ts';
 import type { DeviceKeyScope } from '../storage/device-vault.ts';
 import { createDeviceManagementScreen } from './device-management-screen.ts';
+import { createPerformanceStaffScreen } from './performance-staff-screen.ts';
 import { button, el } from './dom.ts';
 import { createStaffInvitationManagerScreen } from './staff-invitation-manager-screen.ts';
 
@@ -31,19 +32,29 @@ export function createStaffInvitationManagement(
       },
       onInvalidate: authorization.onInvalidate,
       renewVerification,
-    }, publicUrl, openDevices);
+    }, publicUrl, () => openDevices(), openStaff);
     current = screen;
     element.replaceChildren(screen.element);
   }
 
-  /** 当該公演の端末を表示し、既存の端末管理で承認する。 */
-  function openDevices() {
+  /** この公演に参加済みのスタッフを表示し、対象者の端末管理へつなぐ。 */
+  function openStaff() {
     current?.dispose();
-    const devices = createDeviceManagementUiPort(authorization, binding);
-    const screen = createDeviceManagementScreen(devices, false, undefined, { ...(renewVerification ? { renewVerification } : {}), ...(performanceName ? { performanceName } : {}),
-      passwordVerification: authorization.identity().human?.provider === 'password' });
+    const screen = createPerformanceStaffScreen(authorization, openDevices);
     current = screen;
     element.replaceChildren(button('スタッフ招待に戻る', openInvitations, 'button secondary'), screen.element);
+  }
+
+  /** 公演全体または選択したスタッフの端末を、既存の端末管理で表示する。 */
+  function openDevices(humanUid?: string) {
+    current?.dispose();
+    const devices = createDeviceManagementUiPort(authorization, binding);
+    const screen = createDeviceManagementScreen(devices, false, humanUid, { ...(renewVerification ? { renewVerification } : {}), ...(performanceName ? { performanceName } : {}),
+      passwordVerification: authorization.identity().human?.provider === 'password' });
+    current = screen;
+    const back = humanUid ? button('スタッフ管理に戻る', openStaff, 'button secondary') :
+      button('スタッフ招待に戻る', openInvitations, 'button secondary');
+    element.replaceChildren(back, screen.element);
   }
 
   /** 公演を離れる際に画面とその購読を解放する。 */
