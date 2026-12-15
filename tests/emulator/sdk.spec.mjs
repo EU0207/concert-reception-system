@@ -53,6 +53,9 @@ async function verifyInitialSeatPublication(page, interrupted) {
       { operationId, kind: 'commit', expectedVersions: { ...versions, roleRevision: 1, deviceRevision: 1 },
         command: { ...scope, eventRevision: basis.eventRevision, sharedPlan: plan } });
     const before = (await get(ref(db, `${root}/head`))).val();
+    // 作業案があっても、確定前は後続が参照できる席を返さない。
+    const draftOnly = await port.sharedSeats.readConfirmedLayout();
+    const expectedSeats = layout.sections.flatMap(model => model.seats.map(({ seatId, sectionId }) => ({ seatId, sectionId })));
     const incomplete = await Promise.allSettled([set(ref(db, `${root}/head`), { ...scope, schemaVersion: 2,
       revision: 1, viewRevision: 1, generation: operationId, operationId, publicationCheckId: operationId })]);
     const controller = createSeatOperationController({ scope: binding, operations, delivery,
@@ -79,9 +82,9 @@ async function verifyInitialSeatPublication(page, interrupted) {
     const lost = await controller.run(operationId, interrupted ? 'retry' : 'send').catch((error) => error.message);
     const checked = await controller.run(operationId, 'check');
     window.confirmedSeatPort = port.sharedSeats;
-    return { before, incomplete: incomplete[0].status, lost, checked, operationId, waiting, wrongInput, headAfterCheck };
+    return { before, draftOnly, expectedSeats, incomplete: incomplete[0].status, lost, checked, operationId, waiting, wrongInput, headAfterCheck };
   }, { scope, identity: { sub: randomUUID(), email: f.person.email }, interrupted });
-  expect(result).toMatchObject({ before: null, incomplete: 'rejected', lost: 'FICTIONAL_RESPONSE_LOST',
+  expect(result).toMatchObject({ before: null, draftOnly: null, incomplete: 'rejected', lost: 'FICTIONAL_RESPONSE_LOST',
     checked: { status: 'confirmed', receipt: { kind: 'commit', resultRevision: 1, operationId: result.operationId } } });
   if (interrupted) expect(result).toMatchObject({ waiting: 'unknown', wrongInput: 'INITIAL_LAYOUT_STAGING_MISMATCH', headAfterCheck: null });
   const actual = await (await fetch(`${rootUrl}.json?${query}`, { headers: { authorization: 'Bearer owner' } })).json();
@@ -91,7 +94,7 @@ async function verifyInitialSeatPublication(page, interrupted) {
   expect(actual.sharedHead).toBeUndefined();
   expect(actual.event).toEqual({ commit: { revision: 1, operationId: 'initialize' }, roster: { count: 0 }, reception: { '0000000000': 1 } });
 
-  return { rootUrl, query, actual, scope, settings: f.settings, deviceUid: f.deviceUid };
+  return { rootUrl, query, actual, scope, expectedSeats: result.expectedSeats, settings: f.settings, deviceUid: f.deviceUid };
 }
 
 test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
@@ -113,11 +116,18 @@ test('PUBLISH104-S03 確定済み座席を暗号化保存し、再読込みと�
       if (request?.a === 'g' && match) layoutReads.push(match[1] + '/' + match[2]);
     });
   });
-  const { rootUrl, query, actual, scope, settings, deviceUid } = await verifyInitialSeatPublication(page, false);
+  const { rootUrl, query, actual, scope, expectedSeats, settings, deviceUid } = await verifyInitialSeatPublication(page, false);
   layoutReads.length = 0;
   const first = await page.evaluate(() => window.confirmedSeatPort.readConfirmedLayout());
   expect(first).toMatchObject({ generation: actual.head.generation, layoutRevision: 1, viewRevision: 1 });
-  expect(first.sections[0].seats).toHaveLength(18);
+  const publishedSeats = first.sections.flatMap(model => model.seats.map(({ seatId, sectionId }) => ({ seatId, sectionId })));
+  expect(new Set(expectedSeats.map(({ seatId }) => seatId)).size).toBe(18);
+  expect(publishedSeats).toHaveLength(18);
+  expect(publishedSeats).toEqual(expect.arrayContaining(expectedSeats));
+  for (const model of first.sections) {
+    expect(model.section).toMatchObject(scope);
+    expect(model.section.cells.map(cell => cell.seatId).sort()).toEqual(model.seats.map(seat => seat.seatId).sort());
+  }
   expect(layoutReads.sort()).toEqual(['generations/meta', 'generations/parts', 'generations/sections', 'sharedDrafts/sections']);
 
   layoutReads.length = 0;
