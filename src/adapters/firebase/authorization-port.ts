@@ -39,6 +39,7 @@ import { ensureDeviceIdentity, readHumanIdentity } from './principals.ts';
 import { createRoleManagementPort } from './role-management-port.ts';
 import { createOwnerHandoverPort } from './owner-handover-port.ts';
 import { createDeviceManagementPort } from './device-management-port.ts';
+import { createStaffParticipationPort } from './staff-participation-port.ts';
 import { createDeviceReenrollmentPort } from './device-reenrollment-port.ts';
 import { createDeviceRegistrationPort } from './device-registration-port.ts';
 import { createOwnerDeviceLinkPort } from './owner-device-link-port.ts';
@@ -230,6 +231,7 @@ export async function createAuthorizationPort(
     deviceReenrollment: ReturnType<typeof createDeviceReenrollmentPort>;
     registration: ReturnType<typeof createDeviceRegistrationPort>;
     ownerDeviceLinks: ReturnType<typeof createOwnerDeviceLinkPort>;
+    staffParticipation: ReturnType<typeof createStaffParticipationPort>;
     staffInvitations: ReturnType<typeof createStaffInvitationManagerPort>;
     images: ReturnType<typeof createVenueImagePort>;
     sharedSeats: ReturnType<typeof createSharedSeatPort>;
@@ -757,6 +759,7 @@ export async function createAuthorizationPort(
     devices: createDeviceManagementPort({ deviceDatabase, root, verify: verified, fetchCurrent }),
     deviceReenrollment: createDeviceReenrollmentPort({ deviceDatabase, root, deviceUid, verify: verified, serverNow, fetchCurrent }),
     registration,
+    staffParticipation: createStaffParticipationPort({ database: deviceDatabase, root, fetchCurrent }),
     staffInvitations: createStaffInvitationManagerPort({ scope, database: deviceDatabase, fetchCurrent }),
     ownerDeviceLinks: createOwnerDeviceLinkPort({
       deviceDatabase,

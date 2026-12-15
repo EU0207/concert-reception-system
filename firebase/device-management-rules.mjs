@@ -101,6 +101,8 @@ export function deviceManagementRules({
       && ${f(operation, 'operationId')} === ${id} && ${f(operation, 'actorUid')} === ${f(ownDevice, 'humanUid')}
       && ${f(operation, 'actorDeviceUid')} === auth.uid && ${f(operation, 'committedAt')} === now
       && ${before}.exists() && ${f(before, 'retired')} === false
+      && ${f(oldRole, 'participationState')} !== 'removed'
+      && ${f(before, 'participationId')} === ${f(oldRole, 'participationId')}
       && ${after}.hasChildren(${JSON.stringify(deviceFields.filter((key) => key !== 'preparedRole'))}) && ${f(after, 'deviceUid')} === ${uid}
       && ${f(after, 'lastOperationId')} === ${id} && ${f(after, 'revision')} === ${oldRevision(before)} + 1
       && ${after}.child('revision').isNumber() && ${f(after, 'revision')} % 1 === 0 && ${f(after, 'revision')} <= 9007199254740991

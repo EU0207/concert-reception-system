@@ -11,7 +11,8 @@ export type StaffInvitationState =
   | { kind: 'available'; link: StaffInvitationLink; hasProfile: boolean }
   | { kind: 'accepted'; receipt: StaffInvitationReceipt };
 
-type StaffDeviceState = 'pending' | 'approved' | 'stopped' | 'retired' | 'reapplicationAvailable';
+type StaffDeviceState = 'pending' | 'approved' | 'stopped' | 'retired' | 'reapplicationAvailable'
+  | 'participationSuspended' | 'participationUnavailable';
 
 export interface StaffInvitationUiPort {
   authentication: AuthenticationUiPort;
@@ -132,8 +133,13 @@ export function createStaffInvitationScreen(
       }));
     } else if (invitation?.kind === 'accepted') {
       const { performanceId } = invitation.receipt;
-      panel.append(el('h2', '', '公演スタッフとして参加しました'));
-      if (device === 'pending') {
+      const participationBlocked = device === 'participationSuspended' || device === 'participationUnavailable';
+      panel.append(el('h2', '', participationBlocked ? 'この公演を利用できません' : '公演スタッフとして参加しました'));
+      if (participationBlocked) {
+        panel.append(el('p', 'notice', device === 'participationSuspended' ? 'この公演への参加が一時停止されています。'
+          : 'この公演への参加が終了しています。再参加が必要な場合は、管理者に新しい招待を依頼してください。'));
+        actions.append(button('参加状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));
+      } else if (device === 'pending') {
         panel.append(el('p', 'notice', '端末の承認待ちです。'),
           el('p', '', 'しばらく待っても申請が承認されない場合は、管理者に直接連絡してください。'));
         actions.append(button('承認状況を確認', () => { void requestDevice(performanceId); }, 'button secondary'));

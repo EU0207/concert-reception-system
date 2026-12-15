@@ -43,9 +43,10 @@ export function addDeviceReenrollmentRules(performance, { root: performanceRoot,
   const recentManager = `${manager} && ${field(session, 'humanAuthTime')} <= now && now - ${field(session, 'humanAuthTime')} <= ${RECENT_AUTH_WINDOW}`;
   const oldOwner = `auth != null && auth.token.firebase.sign_in_provider === 'anonymous' && auth.uid === $oldUid`;
   const post = 'newData.parent().parent().parent()';
-  const oldRegistration = `${oldDevice}.exists() && ${field(oldDevice, 'retired')} === true
-    && ${field(oldDevice, 'active')} === false && ${field(oldDevice, 'humanUid')} === ${field('newData', 'humanUid')}`;
   const targetRole = `${performanceRoot}.child('roles').child(${field('newData', 'humanUid')})`;
+  const oldRegistration = `${oldDevice}.exists() && ${field(oldDevice, 'retired')} === true
+    && ${field(oldDevice, 'participationId')} === ${field(targetRole, 'participationId')}
+    && ${field(oldDevice, 'active')} === false && ${field(oldDevice, 'humanUid')} === ${field('newData', 'humanUid')}`;
   const staffDeadline = field(`${performanceRoot}.child('control')`, 'staffDeadline');
   const staff = `${field(targetRole, 'environmentId')} === $environmentId
     && ${field(targetRole, 'performanceId')} === $performanceId && ${field(targetRole, 'active')} === true
@@ -80,7 +81,8 @@ export function addDeviceReenrollmentRules(performance, { root: performanceRoot,
   const claim = `(${oldOwner} && ${staff} && ${oldRegistration} && ${stable}
     && ${field('data', 'stage')} === 'allowed' && now < ${field('data', 'expiresAt')}
     && ${field('newData', 'stage')} === 'claimed' && ${targetUid} !== $oldUid && ${resultId} === ''
-    && ${request}.exists() && ${field(request, 'humanUid')} === ${field('newData', 'humanUid')}
+    && ${request}.exists() && ${field(request, 'participationId')} === ${field(targetRole, 'participationId')}
+    && ${field(request, 'humanUid')} === ${field('newData', 'humanUid')}
     && ${field(request, 'deviceUid')} === ${targetUid} && now < ${field(request, 'expiresAt')}
     && !${deviceAt(performanceRoot, targetUid)}.exists() && !${targetAt(performanceRoot, targetUid)}.exists()
     && ${linked}.exists() && ${field(linked, 'oldDeviceUid')} === $oldUid
@@ -97,8 +99,11 @@ export function addDeviceReenrollmentRules(performance, { root: performanceRoot,
     && ${field(newGrant, 'approved')} === true && ${field(newGrant, 'lastOperationId')} === ${resultId})`;
 
   const reenrollment = { '.read': manager };
+  const retiredRole = `${performanceRoot}.child('roles').child(${field(oldDevice, 'humanUid')})`;
   performance[intentCollection] = {
     $oldUid: record(intentFields, 'false', `${manager} && ${field(oldDevice, 'retired')} === true
+      && ${field(retiredRole, 'active')} === true
+      && ${field(oldDevice, 'participationId')} === ${field(retiredRole, 'participationId')}
       && ${field('newData', 'actorDeviceUid')} === auth.uid && ${field('newData', 'actorUid')} === ${actorUid}
       && ${field('newData', 'sessionRevision')} === ${field(session, 'revision')}
       && ${field('newData', 'previousAuthTime')} === ${field(session, 'humanAuthTime')}

@@ -46,6 +46,8 @@ export function environmentPerformanceCreationRules(existing, integer) {
       && ${f(node, 'humanUid')} === ${uid} && ${f(node, 'role')} === 'owner' && ${f(node, 'active')} === true
       && ${f(node, 'revision')} === 1 && ${f(node, 'startsAt')} === 0 && ${f(node, 'endsAt')} === 253402300799999
       && ${f(node, 'lastOperationId')} === null && ${f(node, 'displayName')} === null
+      && ${f(node, 'participationId')} === null && ${f(node, 'participationState')} === null
+      && ${f(node, 'participationRevision')} === null && ${f(node, 'participationOperationId')} === null
       && ${f(node, 'environmentRole')} === '${kind}' && ${f(node, 'environmentRoleRevision')} === ${revision})`;
   }
 

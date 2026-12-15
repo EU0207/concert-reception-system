@@ -276,7 +276,8 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
 });
 
 /** 招待から端末を承認し、廃止後の同じブラウザーでの再申請まで確認する。 */
-test('INV263-B01 公演詳細から参加と端末承認を行い、廃止端末を再申請する', async ({ page, browser }) => {
+test('INV263-B01 公演詳細から参加・端末再申請・除外後の再招待を操作する', async ({ page, browser }) => {
+  test.setTimeout(60_000);
   const environmentId = randomUUID(), performanceId = randomUUID();
   const config = { schemaVersion: 1, appVersion: '0.1.0', environmentType: 'evaluation-firebase', environmentId,
     environmentName: '架空の管理環境', firebase: { apiKey: 'demo-key', authDomain: 'localhost', projectId: project, appId: 'demo-web',
@@ -361,6 +362,24 @@ test('INV263-B01 公演詳細から参加と端末承認を行い、廃止端末
     await page.getByRole('button', { name: 'スタッフ管理', exact: true }).click();
     const staffEntry = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '招待確認スタッフ', exact: true }) });
     await expect(staffEntry.getByText('端末申請なし')).toBeVisible();
+    const pause = staffEntry.getByRole('button', { name: '一時停止', exact: true });
+    const remove = staffEntry.getByRole('button', { name: '公演から外す', exact: true });
+    await expect(pause).toHaveClass(/caution/);
+    await expect(remove).toHaveClass(/danger/);
+    await remove.click();
+    const removal = page.getByRole('dialog', { name: '公演から外す' });
+    await expect(removal.getByRole('button', { name: 'キャンセル' })).toBeFocused();
+    await expect(removal.getByText('再招待した場合は、端末の再承認が必要です。', { exact: false })).toBeVisible();
+    await removal.getByRole('button', { name: 'キャンセル' }).click();
+    await pause.click();
+    const suspension = page.getByRole('dialog', { name: '一時停止', exact: true });
+    await expect(suspension.getByRole('button', { name: 'キャンセル' })).toBeFocused();
+    await suspension.getByRole('button', { name: '一時停止', exact: true }).click();
+    const resumePause = staffEntry.getByRole('button', { name: '一時停止を解除', exact: true });
+    await expect(resumePause).toBeVisible();
+    await resumePause.click();
+    await page.getByRole('dialog', { name: '一時停止を解除' }).getByRole('button', { name: '一時停止を解除' }).click();
+    await expect(pause).toBeVisible();
 
     await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
     await expect(staff.getByText('端末の承認待ちです。')).toBeVisible();
@@ -453,6 +472,36 @@ test('INV263-B01 公演詳細から参加と端末承認を行い、廃止端末
     await page.getByText('再承認前の端末登録の履歴（1件）').click();
     await expect(page.getByText(oldDeviceName + ' ／ 廃止済み')).toBeVisible();
 
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+    await staff.reload();
+    await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+
+    await page.getByRole('button', { name: 'スタッフ管理に戻る' }).click();
+    await remove.click();
+    await removal.getByRole('button', { name: '本人確認へ' }).click();
+    await removal.getByRole('button', { name: 'Googleで本人確認して公演から外す' }).click();
+    await page.getByText('公演から外したスタッフ（1人）').click();
+    await expect(staffEntry.getByText(/公演から除外済み/)).toBeVisible();
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(staff.getByText(/この公演への参加が終了しています/)).toBeVisible();
+
+    await page.getByRole('button', { name: 'スタッフ招待に戻る' }).click();
+    await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
+    await form.getByLabel('招待先メールアドレス').fill(email);
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    await staff.goto(await issued.getByLabel('招待URL').inputValue());
+    await issued.getByRole('button', { name: '閉じる' }).click();
+    await staff.getByRole('button', { name: '公演スタッフとして参加する' }).click();
+    await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(staff.getByText('端末の承認待ちです。')).toBeVisible();
+    await page.getByRole('button', { name: '端末管理', exact: true }).click();
+    const currentApplication = page.locator('.device-card').filter({ hasText: '招待確認スタッフ' });
+    await expect(currentApplication).toHaveCount(1);
+    await currentApplication.getByRole('button', { name: '承認', exact: true }).click();
+    await page.getByRole('dialog', { name: '端末の承認' }).getByRole('button', { name: '承認する' }).click();
+    await expect(page.getByRole('dialog', { name: '変更しました' })).toBeVisible();
     await staff.getByRole('button', { name: '承認状況を確認' }).click();
     await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
     await staff.reload();

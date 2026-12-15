@@ -34,7 +34,7 @@ const proofFields = [
   'issuedAt',
   'revision',
 ];
-const binding = ['environmentId', 'performanceId', 'deviceUid', 'humanUid', 'storageEpoch'];
+const binding = ['environmentId', 'performanceId', 'deviceUid', 'humanUid', 'storageEpoch', 'participationId'];
 
 /** 指定した各項目が変更前後で一致するRules式を作る。 */
 const same = (a, b, fields) => fields.map((key) => `${f(a, key)} === ${f(b, key)}`).join(' && ');
@@ -49,6 +49,7 @@ function record(fields, read, write) {
     '.read': read,
     '.write': `newData.exists() && newData.hasChildren(${JSON.stringify(fields)}) && (${write})`,
     ...Object.fromEntries(fields.map((key) => [key, { '.validate': true }])),
+    participationId: { '.validate': 'newData.isString()' },
     $other: { '.validate': false },
   };
 }
@@ -58,7 +59,8 @@ export function registrationProofValid(root, device, role, provider) {
   const proof = `${root}.child('deviceRegistrationProofs').child(${f(device, 'deviceUid')})`;
 
   return `${proof}.exists() && ${scope(proof)} && ${f(proof, 'schemaVersion')} === 1
-    && ${same(proof, device, ['deviceUid', 'humanUid', 'storageEpoch'])}
+    && ${same(proof, device, ['deviceUid', 'humanUid', 'storageEpoch', 'participationId'])}
+    && ${f(device, 'participationId')} === ${f(role, 'participationId')}
     && ${f(proof, 'roleRevision')} === ${f(role, 'revision')}
     && (${f(proof, 'authProvider')} === 'password' || ${f(proof, 'emailVerified')} === true)
     && ${f(proof, 'issuedAt')} <= now && ${f(proof, 'humanAuthTime')} <= ${f(proof, 'issuedAt')}
@@ -84,9 +86,12 @@ export function deviceRegistrationRules({ root, manager, roleValid, provider }) 
 
   const read = `${manager} || (auth != null && ((auth.token.firebase.sign_in_provider === 'anonymous' && auth.uid === $deviceUid)
     || (auth.uid === data.child('humanUid').val() && (auth.token.firebase.sign_in_provider === 'google.com' || auth.token.firebase.sign_in_provider === 'password'))))`;
+  const requestedRole = `${root}.child('roles').child(${f('newData', 'humanUid')})`;
   const requestWrite = `auth != null && auth.token.firebase.sign_in_provider === 'anonymous' && auth.uid === $deviceUid
     && ${scope('newData')} && newData.child('schemaVersion').val() === 1 && newData.child('deviceUid').val() === auth.uid
     && newData.child('humanUid').isString() && newData.child('humanUid').val() !== auth.uid
+    && ${f('newData', 'participationId')} === ${f(requestedRole, 'participationId')}
+    && (${f(requestedRole, 'participationState')} === null || ${f(requestedRole, 'participationState')} === 'active')
     && newData.child('storageEpoch').isString()
     && newData.child('storageEpoch').val().matches(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     && ${positive('newData', 'revision')} && newData.child('revision').val() === (data.exists() ? data.child('revision').val() + 1 : 1)
@@ -94,7 +99,7 @@ export function deviceRegistrationRules({ root, manager, roleValid, provider }) 
     && newData.child('expiresAt').val() % 1 === 0 && newData.child('expiresAt').val() > now
     && newData.child('expiresAt').val() <= now + 900000
     && (!data.exists() || (${same('newData', 'data', binding)}))
-    && (!${device}.exists() || (${pending(device)} && ${same(device, 'newData', ['humanUid', 'storageEpoch'])}))`;
+    && (!${device}.exists() || (${pending(device)} && ${same(device, 'newData', ['humanUid', 'storageEpoch', 'participationId'])}))`;
 
   /** 本人Authによる証明と、承認待ち端末の一体作成を検査する。 */
   function bind(post) {
@@ -104,6 +109,7 @@ export function deviceRegistrationRules({ root, manager, roleValid, provider }) 
 
     return `(${currentHuman} && ${request}.exists() && ${scope(request)} && ${f(request, 'schemaVersion')} === 1
       && ${f(request, 'deviceUid')} === $deviceUid && ${f(request, 'humanUid')} === auth.uid
+      && ${f(request, 'participationId')} === ${f(ownRole, 'participationId')}
       && ${f(request, 'requestedAt')} <= now && now < ${f(request, 'expiresAt')}
       && ${proof}.hasChildren(${JSON.stringify(proofFields)}) && ${scope(proof)} && ${f(proof, 'schemaVersion')} === 1
       && ${same(proof, request, binding)} && ${f(proof, 'roleRevision')} === ${f(ownRole, 'revision')}
@@ -114,7 +120,7 @@ export function deviceRegistrationRules({ root, manager, roleValid, provider }) 
       && ${f(proof, 'issuedAt')} === now && ${positive(proof, 'revision')}
       && ${f(proof, 'revision')} === (${oldProof}.exists() ? ${f(oldProof, 'revision')} + 1 : 1)
       && (!${oldProof}.exists() || (${same(proof, oldProof, binding)}))
-      && ${after}.exists() && ${pending(after)} && ${same(after, proof, ['humanUid', 'storageEpoch'])}
+      && ${after}.exists() && ${pending(after)} && ${same(after, proof, ['humanUid', 'storageEpoch', 'participationId'])}
       && (!${device}.exists() || (${pending(device)} && ${same(after, device, binding)})))`;
   }
 
