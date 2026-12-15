@@ -169,7 +169,7 @@ export function createPerformanceStaffScreen(authorization: AuthorizationPort, o
       if (role.participationState === 'removed') {
         const item = el('li');
         item.append(el('span', 'staff-history-name', name),
-          el('span', 'muted', devices.length ? `${roleName} ／ 端末登録 ${devices.length}台` : roleName));
+          el('span', 'staff-history-meta muted', devices.length ? `${roleName} ／ 端末登録 ${devices.length}台` : roleName));
         historyList.append(item);
         continue;
       }
