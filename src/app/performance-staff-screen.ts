@@ -47,14 +47,15 @@ function deviceStatus(device: DeviceGrant, role: RoleGrant) {
 }
 
 /** 取得済みのスタッフを役割ごとに採番し、同じ台帳では同じ番号を表示する。 */
-function staffAccountLabels(roles: RoleGrant[], now: number, deadline: number) {
-  const labels = new Map<string, { roleName: string; accountName: string }>();
+function staffDisplayLabels(roles: RoleGrant[], now: number, deadline: number) {
+  const labels = new Map<string, { roleName: string; fallbackName: string }>();
   const countByRole = new Map<string, number>();
   for (const role of roles.toSorted((a, b) => a.humanUid.localeCompare(b.humanUid, 'en'))) {
     const roleName = staffRoleDisplayName(role, now, deadline);
     const number = (countByRole.get(roleName) ?? 0) + 1;
     countByRole.set(roleName, number);
-    labels.set(role.humanUid, { roleName, accountName: `${roleName}${number}のアカウント` });
+    const shortName = roleName === '一般受付担当者' ? '一般受付スタッフ' : roleName;
+    labels.set(role.humanUid, { roleName, fallbackName: `${shortName}${number}` });
   }
   return labels;
 }
@@ -153,15 +154,15 @@ export function createPerformanceStaffScreen(authorization: AuthorizationPort, o
     if (!view || !clock) return;
     const now = clock.now(), deadline = view.snapshot.staffDeadline;
     const grouped = staffDevices(view, now);
-    const labels = staffAccountLabels(view.inventory.roles, now, deadline);
+    const labels = staffDisplayLabels(view.inventory.roles, now, deadline);
     const cards = document.createDocumentFragment();
     const history = el('details', 'notice');
     const former = view.inventory.roles.filter(role => role.participationState === 'removed');
     history.append(el('summary', '', `公演から外したスタッフ（${former.length}人）`));
     for (const role of view.inventory.roles) {
-      const { roleName, accountName } = labels.get(role.humanUid)!;
+      const { roleName, fallbackName } = labels.get(role.humanUid)!;
       const name = role.displayName?.trim() ||
-        (role.humanUid === view.snapshot.role.humanUid ? authorization.identity().human?.displayName?.trim() : '') || accountName;
+        (role.humanUid === view.snapshot.role.humanUid ? authorization.identity().human?.displayName?.trim() : '') || fallbackName;
       const suspended = role.participationState === 'suspended';
       const entry = el('article', 'panel stack');
       const devices = grouped.get(role.humanUid) ?? [];
