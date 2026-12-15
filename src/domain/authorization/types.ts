@@ -5,6 +5,8 @@ import type { Scope } from '../seats/types.ts';
 // # 型定義と操作名
 
 export type StaffRole = 'owner' | 'deputy' | 'temporary' | 'receptionist';
+export type StaffParticipationState = 'active' | 'suspended' | 'removed';
+export type StaffParticipationAction = 'suspend' | 'resume' | 'remove';
 export type HumanProvider = 'google.com' | 'password';
 export type PerformanceState = 'preparing' | 'operating' | 'stopped' | 'ended' | 'closed';
 
@@ -27,6 +29,11 @@ export interface RoleGrant extends Scope {
   candidateInviteId?: string;
   /** 任命を含む招待から参加した場合に、参加後の導線を復元するID。 */
   invitedDeputyInviteId?: string;
+  /** 初回参加の既存データでは省略し、再参加から招待IDを記録する。 */
+  participationId?: string;
+  participationState?: StaffParticipationState;
+  participationRevision?: number;
+  participationOperationId?: string;
   role: StaffRole;
   /** 新規公演の初期管理権限を、環境の現在割当と照合する。 */
   environmentRole?: 'representative' | 'manager';
@@ -48,6 +55,7 @@ export interface DeviceGrant extends Scope {
   active: boolean;
   approved: boolean;
   retired: boolean;
+  participationId?: string;
   /** 端末登録時に固定する保存領域の識別子。旧記録との混同を防ぐ。 */
   storageEpoch: string;
   preparedRole: StaffRole | null;

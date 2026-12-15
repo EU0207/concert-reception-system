@@ -7,18 +7,18 @@ import {
   allowsHumanProvider,
   requireRecentAuthentication,
   validUid,
-  RECENT_AUTH_WINDOW,
 } from './policy.ts';
 
 export const REGISTRATION_LIFETIME = 15 * 60 * 1000;
-// 独立した期限設定を増やさないよう、承認済みの再認証15分をリンクの上限にも使う。
-export const OWNER_DEVICE_LINK_LIFETIME = RECENT_AUTH_WINDOW;
+// 追加端末リンクは再認証の有効時間とは独立して15分で失効する。
+export const OWNER_DEVICE_LINK_LIFETIME = 15 * 60 * 1000;
 
 export interface DeviceRegistrationRequest extends Scope {
   schemaVersion: 1;
   deviceUid: string;
   humanUid: string;
   storageEpoch: string;
+  participationId?: string;
   revision: number;
   requestedAt: number;
   expiresAt: number;
@@ -28,6 +28,7 @@ export interface DeviceRegistrationProof extends Scope {
   deviceUid: string;
   humanUid: string;
   storageEpoch: string;
+  participationId?: string;
   roleRevision: number;
   authProvider: HumanIdentity['provider'];
   emailVerified: boolean;
@@ -60,6 +61,7 @@ export function createDeviceRegistrationRequest(
   storageEpoch: string,
   now: number,
   previous: DeviceRegistrationRequest | null = null,
+  participationId?: string,
 ): DeviceRegistrationRequest {
   // 一度結んだ本人・保存領域を取り替えると旧記録の主体がずれるため、更新でも固定する。
 
@@ -81,6 +83,7 @@ export function createDeviceRegistrationRequest(
         previous.deviceUid === deviceUid &&
         previous.humanUid === humanUid &&
         previous.storageEpoch === storageEpoch &&
+        previous.participationId === participationId &&
         positive(previous.revision),
       'REGISTRATION_BINDING_MISMATCH',
     );
@@ -99,6 +102,7 @@ export function createDeviceRegistrationRequest(
     deviceUid,
     humanUid,
     storageEpoch,
+    ...(participationId && { participationId }),
     revision,
     requestedAt: now,
     expiresAt: now + REGISTRATION_LIFETIME,
@@ -130,6 +134,7 @@ export function bindRegisteredHuman(
   requireValue(
     identity.uid === request.humanUid &&
       role.humanUid === identity.uid &&
+      role.participationId === request.participationId &&
       role.active === true &&
       positive(role.revision) &&
       role.startsAt <= now &&
@@ -148,6 +153,7 @@ export function bindRegisteredHuman(
       previous.deviceUid === request.deviceUid &&
         previous.humanUid === identity.uid &&
         previous.storageEpoch === request.storageEpoch &&
+        previous.participationId === request.participationId &&
         positive(previous.revision),
       'REGISTRATION_BINDING_MISMATCH',
     );
@@ -164,6 +170,7 @@ export function bindRegisteredHuman(
     deviceUid: request.deviceUid,
     humanUid: identity.uid,
     storageEpoch: request.storageEpoch,
+    ...(request.participationId && { participationId: request.participationId }),
     active: false,
     approved: false,
     retired: false,
@@ -178,6 +185,7 @@ export function bindRegisteredHuman(
     deviceUid: request.deviceUid,
     humanUid: identity.uid,
     storageEpoch: request.storageEpoch,
+    ...(request.participationId && { participationId: request.participationId }),
     roleRevision: role.revision,
     authProvider: identity.provider,
     emailVerified: identity.emailVerified,

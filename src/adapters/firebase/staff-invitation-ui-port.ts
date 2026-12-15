@@ -5,6 +5,9 @@ import type { StaffInvitationUiPort } from '../../app/staff-invitation-screen.ts
 import { isId, requireValue, SeatDomainError } from '../../domain/seats/validation.ts';
 import { createAuthenticationUiPort } from './authentication-ui-port.ts';
 import { createAuthorizationPort, createFirebaseInvitationAcceptance, verifyStaffInvitationForRegistration } from './authorization-port.ts';
+import {
+  createReenrolledDevicePrincipals, ensureDeviceIdentity, rememberReenrolledDevice, selectPerformanceDevicePrincipals,
+} from './principals.ts';
 import type { FirebasePrincipals } from './principals.ts';
 
 /** 公演の割当前から使用でき、招待受諾後に必要な端末申請だけを扱う。 */
@@ -19,6 +22,67 @@ export function createStaffInvitationUiPort(
   async function invitationPort() {
     invitation ??= await createFirebaseInvitationAcceptance(principals, environmentId, options);
     return invitation;
+  }
+
+  /** 管理者が許可した旧端末から再申請を進め、承認された資格を選択する。 */
+  async function reenrollment(old: Awaited<ReturnType<typeof createAuthorizationPort>>, device: FirebasePrincipals, performanceId: string, submit: boolean, participationId?: string) {
+    const scope = { environmentId, performanceId };
+    const permit = await old.deviceReenrollment.currentPermit();
+    if (!permit) return 'retired';
+    if (!submit && permit.stage === 'allowed') return 'reapplicationAvailable';
+
+    const replacement = createReenrolledDevicePrincipals(device, performanceId, permit.permitId);
+    await replacement.deviceAuth.authStateReady();
+    if (permit.stage === 'allowed' && submit) await ensureDeviceIdentity(replacement);
+    else if (replacement.deviceAuth.currentUser?.uid !== permit.newDeviceUid) return 'retired';
+
+    const candidate = await createAuthorizationPort(replacement, scope, options);
+    try {
+      const state = await candidate.registration.status();
+      if (permit.stage === 'approved' && state !== 'unregistered' && state !== 'pending') {
+        rememberReenrolledDevice(replacement, participationId);
+        return state;
+      }
+      if (state === 'pending') return state;
+      if (state !== 'unregistered') return 'retired';
+      if (!submit) return 'reapplicationAvailable';
+
+      await candidate.registration.request(participationId);
+      if (permit.stage === 'allowed') await old.deviceReenrollment.claim(permit, await ensureDeviceIdentity(replacement));
+      await candidate.registration.bindHuman();
+      return 'pending';
+    } finally {
+      candidate.dispose();
+    }
+  }
+
+  /** 元の端末を維持し、再申請の資格を公演準備に使うのは承認後に限定する。 */
+  async function requestDevice(performanceId: string, submit: boolean) {
+    const role = await (await invitationPort()).currentRole(performanceId);
+    if (role?.participationState === 'suspended') return 'participationSuspended';
+    if (!role?.active) return 'participationUnavailable';
+    const { participationId } = role;
+    await principals.humanAuth.authStateReady();
+    const remembered = selectPerformanceDevicePrincipals(principals, performanceId, participationId);
+    const device = participationId && !remembered.reenrollment
+      ? createReenrolledDevicePrincipals(principals, performanceId, participationId) : remembered;
+    if (device !== remembered) await ensureDeviceIdentity(device);
+    const authorization = await createAuthorizationPort(device, { environmentId, performanceId }, options);
+    try {
+      const status = await authorization.registration.status();
+      if (status === 'retired') return await reenrollment(authorization, device, performanceId, submit, participationId);
+      if (status !== 'unregistered') {
+        if (participationId && (status === 'approved' || status === 'stopped')) rememberReenrolledDevice(device, participationId);
+        return status;
+      }
+
+      requireValue(!submit, 'REENROLLMENT_NOT_AVAILABLE');
+      await authorization.registration.request(participationId, true);
+      await authorization.registration.bindHuman();
+      return 'pending';
+    } finally {
+      authorization.dispose();
+    }
   }
 
   return {
@@ -65,20 +129,8 @@ export function createStaffInvitationUiPort(
       return receipt;
     },
 
-    /** 受諾した本人で端末申請を行い、同じ端末の既存申請は再利用する。 */
-    async requestDevice(performanceId) {
-      const authorization = await createAuthorizationPort(principals, { environmentId, performanceId }, options);
-      try {
-        const status = await authorization.registration.status();
-        if (status !== 'unregistered') return status;
-
-        await authorization.registration.request(true);
-        await authorization.registration.bindHuman();
-        return 'pending';
-      } finally {
-        authorization.dispose();
-      }
-    },
+    requestDevice: (performanceId) => requestDevice(performanceId, false),
+    reapplyDevice: (performanceId) => requestDevice(performanceId, true),
 
     /** 同じ端末で準備を再開し、利用確定までは処理結果を成功として表示させない。 */
     async startDeputy(receipt) {

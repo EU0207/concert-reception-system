@@ -85,7 +85,7 @@ test('DD96-T03～07 代理への昇格には同じUID・変更案・版のパス
     uid: person.humanUid,
     emailVerified: false,
     provider: 'password',
-    authenticatedAt: now - 900000,
+    authenticatedAt: now - 1_800_000,
   };
   const acceptance = createPasswordAcceptance(request, identity, now);
   assert.equal(commitRoleChange(actor, person, request, acceptance, now).role.revision, 2);
@@ -93,7 +93,7 @@ test('DD96-T03～07 代理への昇格には同じUID・変更案・版のパス
   for (const patch of [
     { uid: 'other' },
     { provider: 'google.com' },
-    { authenticatedAt: now - 900001 },
+    { authenticatedAt: now - 1_800_001 },
     { authenticatedAt: now + 1 },
   ]) {
     assert.throws(() => createPasswordAcceptance(request, { ...identity, ...patch }, now));
@@ -102,7 +102,7 @@ test('DD96-T03～07 代理への昇格には同じUID・変更案・版のパス
     { operationId: person.performanceId },
     { targetUid: 'other' },
     { expectedRevision: 2 },
-    { authenticatedAt: now - 900001 },
+    { authenticatedAt: now - 1_800_001 },
   ]) {
     assert.throws(() => commitRoleChange(actor, person, request, { ...acceptance, ...patch }, now));
   }
@@ -168,8 +168,8 @@ test('DD98-T05・08・09・17 設定取消しは新しい全OFF版を作り、�
     assert.throws(() => changeTemporaryPermissions(actor, person, { ...command, ...patch }, now));
   }
   const stale = snapshot();
-  stale.session.humanAuthTime = now - 900001;
-  stale.session.issuedAt = now - 900001;
+  stale.session.humanAuthTime = now - 1_800_001;
+  stale.session.issuedAt = now - 1_800_001;
   assert.throws(() => changeTemporaryPermissions(stale, person, command, now));
   assert.throws(() => changeTemporaryPermissions(actor, target('deputy'), command, now));
   assert.throws(() => changeTemporaryPermissions(snapshot('temporary'), person, command, now));

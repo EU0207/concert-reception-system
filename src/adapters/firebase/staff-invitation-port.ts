@@ -45,6 +45,7 @@ export interface StaffInvitationReceipt {
   inviteId: string;
   humanUid: string;
   roleRevision: number;
+  participationId?: string;
   deputyAppointment?: { preparationId?: string };
 }
 
@@ -250,8 +251,11 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
     const rowPath = `${rows}/${link.inviteId}`;
     const keyPath = `${performance}/staffInvitationKeys/${link.inviteId}`;
     const recipient = recipientPath(performance, email);
-    const oldDigest = previous ? await activeDigest(keyPath) : undefined;
-    const performanceName = appointment ? previous?.performanceName ?? await readPerformanceName() : undefined;
+    const [oldDigest, existingRecipient, performanceName] = await Promise.all([
+      previous ? activeDigest(keyPath) : undefined,
+      readRecipient(email),
+      appointment ? previous?.performanceName ?? readPerformanceName() : undefined,
+    ]);
     const storedLink = appointment ? {
       ...link, startsAt: serverTimestamp(), issuedAt: serverTimestamp(), performanceName,
       appointmentStartsAt: input.appointmentStartsAt, appointmentEndsAt: input.appointmentEndsAt,
@@ -263,7 +267,7 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
         [rowPath]: { ...storedLink, email, status: 'pending', issuedAt: serverTimestamp(), issuedBy: snapshot.role.humanUid,
           changedAt: serverTimestamp(), acceptedUid: '' },
         [keyPath]: digest,
-        [recipient]: { inviteId: link.inviteId, expiresAt: link.expiresAt, acceptedUid: '' },
+        [recipient]: { inviteId: link.inviteId, expiresAt: link.expiresAt, acceptedUid: existingRecipient?.acceptedUid ?? '' },
         [headPath]: invitationHeadUpdate(link.inviteId, previous ? 0 : 1),
         ...(oldDigest ? { [`staffInvitationLinks/${oldDigest}`]: null } : {}),
       });
@@ -273,9 +277,9 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
       if (stored.val() !== digest) {
         // 通常は追加読取りせず、競合した場合だけ対象宛先を1件照会して理由を知らせる。
         const existing = await readRecipient(email);
-        requireValue(!existing?.acceptedUid, 'STAFF_INVITATION_RECIPIENT_JOINED');
         requireValue(!existing || existing.inviteId === link.inviteId || existing.expiresAt <= serverNow,
           'STAFF_INVITATION_RECIPIENT_PENDING');
+        requireValue(!existing?.acceptedUid || existing.expiresAt !== 0, 'STAFF_INVITATION_RECIPIENT_JOINED');
         throw error;
       }
     }
@@ -311,7 +315,9 @@ export function createStaffInvitationManagerPort(context: ManagerContext) {
       [`${rows}/${row.inviteId}`]: null,
       [keyPath]: null,
       [`staffInvitationLinks/${digest}`]: null,
-      ...(recipient?.inviteId === row.inviteId && !recipient.acceptedUid ? { [recipientPath(performance, row.email)]: null } : {}),
+      ...(recipient?.inviteId === row.inviteId ? {
+        [recipientPath(performance, row.email)]: recipient.acceptedUid ? { ...recipient, expiresAt: 0 } : null,
+      } : {}),
       [headPath]: invitationHeadUpdate(row.inviteId, -1),
     });
   }
@@ -372,20 +378,28 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
     return (await get(ref(context.database, `${environment}/staffProfiles/${human.uid}`))).exists();
   }
 
+  /** 端末状態を確認するときは、本人の最新の公演参加を単件で取得する。 */
+  async function currentRole(performanceId: string): Promise<RoleGrant | null> {
+    requireValue(isId(performanceId), 'INVALID_INVITATION_LINK');
+    const human = await confirmedHuman();
+    const role = (await get(ref(context.database, `${environment}/performances/${performanceId}/roles/${human.uid}`))).val() as RoleGrant | null;
+    return role?.humanUid === human.uid ? role : null;
+  }
+
   /** 本人の現行権限から、同じ操作が成立したことを復帰時に確認する。 */
   async function participation(performanceId: string, inviteId?: string): Promise<StaffInvitationReceipt | null> {
     requireValue(isId(performanceId) && (inviteId === undefined || isId(inviteId)), 'INVALID_INVITATION_LINK');
     const human = await confirmedHuman();
     const role = (await get(ref(context.database, `${environment}/performances/${performanceId}/roles/${human.uid}`))).val() as RoleGrant | null;
-    if (!role?.active || role.humanUid !== human.uid || !isId(role.lastOperationId)) return null;
+    if (!role?.active || role.humanUid !== human.uid) return null;
     const appointed = role.role === 'deputy' && isId(role.invitedDeputyInviteId);
-    const recordedInviteId = appointed ? role.invitedDeputyInviteId! : role.lastOperationId;
-    if ((inviteId !== undefined && recordedInviteId !== inviteId)
-      || (!appointed && role.role !== 'receptionist' && role.role !== 'temporary')) return null;
-    const deputyAppointment = appointed ? { preparationId: role.lastOperationId }
+    const recordedInviteId = role.participationId ?? (appointed ? role.invitedDeputyInviteId : role.lastOperationId);
+    if (!isId(recordedInviteId) || (inviteId !== undefined && recordedInviteId !== inviteId)
+      || (role.role !== 'receptionist' && role.role !== 'temporary' && !appointed && !role.participationId)) return null;
+    const deputyAppointment = appointed && isId(role.lastOperationId) ? { preparationId: role.lastOperationId }
       : role.invitedDeputyInviteId === recordedInviteId ? {} : undefined;
     return { performanceId, inviteId: recordedInviteId, humanUid: human.uid, roleRevision: role.revision,
-      ...(deputyAppointment && { deputyAppointment }) };
+      ...(role.participationId && { participationId: role.participationId }), ...(deputyAppointment && { deputyAppointment }) };
   }
 
   /** 招待の消費、初回プロフィール、公演役割を同時に確定する。 */
@@ -400,9 +414,19 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
       requireValue(link.issuedAt !== undefined && human.authenticatedAt + 999 >= link.issuedAt
         && Date.now() - human.authenticatedAt <= RECENT_AUTH_WINDOW, 'INVITATION_RECENT_AUTH_REQUIRED');
     }
+    const staffPath = `staffProfiles/${human.uid}`;
+    const rolePath = `${performance}/roles/${human.uid}`;
+    const [priorSnapshot, staffSnapshot] = await Promise.all([
+      get(ref(context.database, `${environment}/${rolePath}`)),
+      get(ref(context.database, `${environment}/${staffPath}`)),
+    ]);
+    const prior = priorSnapshot.val() as RoleGrant | null;
+    const rejoining = prior?.participationState === 'removed';
     const role: RoleGrant = {
       environmentId: context.environmentId, performanceId: link.performanceId,
-      humanUid: human.uid, role: link.role, active: true, revision: 1,
+      humanUid: human.uid, role: link.role, active: true, revision: rejoining ? prior.revision + 1 : 1,
+      ...(rejoining && { participationId: link.inviteId, participationState: 'active',
+        participationRevision: (prior.participationRevision ?? 0) + 1 }),
       startsAt: link.startsAt, endsAt: link.endsAt, lastOperationId: link.inviteId,
       ...(link.purpose === 'deputyCandidate' && { candidateInviteId: link.inviteId }),
       ...(link.purpose === 'deputyAppointment' && { invitedDeputyInviteId: link.inviteId }),
@@ -421,8 +445,7 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
         startsAt: link.appointmentStartsAt, endsAt: link.appointmentEndsAt, acceptedAt: serverTimestamp(),
       };
     }
-    const staffPath = `staffProfiles/${human.uid}`;
-    const existing = (await get(ref(context.database, `${environment}/${staffPath}`))).val() as { displayName: string } | null;
+    const existing = staffSnapshot.val() as { displayName: string } | null;
     const name = (existing?.displayName ?? (displayName || human.displayName || '')).trim();
     requireValue(name.length > 0 && name.length <= 80 && !/[\r\n]/.test(name), 'STAFF_DISPLAY_NAME_REQUIRED');
     role.displayName = name;
@@ -441,6 +464,7 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
     try {
       await update(ref(context.database, environment), writes);
       return { performanceId: link.performanceId, inviteId: link.inviteId, humanUid: human.uid, roleRevision: role.revision,
+        ...(role.participationId && { participationId: role.participationId }),
         ...(link.purpose === 'deputyAppointment' && { deputyAppointment: {} }) };
     } catch (error) {
       // 同時受諾や応答喪失は現行の本人権限だけを確認する。
@@ -450,5 +474,5 @@ export function createStaffInvitationAcceptancePort(context: InviteeContext) {
     }
   }
 
-  return { open, hasProfile, participation, accept };
+  return { open, hasProfile, participation, currentRole, accept };
 }

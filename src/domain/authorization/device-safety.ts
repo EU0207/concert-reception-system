@@ -1,7 +1,7 @@
 // 最後の管理端末と管理者の引継ぎを検証し、端末状態の変更案と削除前の保護を扱う。
 
 import type { AuthorizationSnapshot, DeviceGrant, RoleGrant } from './types.ts';
-import { authorizeOnline, validUid } from './policy.ts';
+import { authorizeOnline, RECENT_AUTH_WINDOW, validUid } from './policy.ts';
 import { checkScope, requireValue, isId, positive } from '../seats/validation.ts';
 
 export interface DeviceInventory {
@@ -117,7 +117,7 @@ export function requireOwnerHandover(
       acceptance.provider === 'google.com' &&
       Number.isSafeInteger(acceptance.authenticatedAt) &&
       acceptance.authenticatedAt <= now &&
-      now - acceptance.authenticatedAt <= 900000,
+      now - acceptance.authenticatedAt <= RECENT_AUTH_WINDOW,
     'SUCCESSOR_ACCEPTANCE_REQUIRED',
   );
   requireValue(

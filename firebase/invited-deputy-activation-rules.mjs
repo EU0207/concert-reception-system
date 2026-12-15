@@ -28,11 +28,12 @@ export function invitedDeputyActivationRules({ root, manager, integer, strictRec
       && !${root}.child('invitedDeputyActivationResults').child(${operationId}).exists()
       && !${post}.child('invitedDeputyAppointments').child(${humanUid}).exists()
       && ${unchanged(ownRole, role, ['environmentId','performanceId','humanUid','active','displayName',
-        'candidateInviteId','invitedDeputyInviteId','environmentRole','environmentRoleRevision'])}
+        'candidateInviteId','invitedDeputyInviteId','environmentRole','environmentRoleRevision',
+        'participationId','participationState','participationRevision','participationOperationId'])}
       && ${value(role, 'role')} === 'deputy' && ${value(role, 'revision')} === ${nextRoleRevision}
       && ${value(role, 'startsAt')} === ${value(appointment, 'startsAt')} && ${value(role, 'endsAt')} === ${value(appointment, 'endsAt')}
       && ${unchanged(ownDevice, device, ['environmentId','performanceId','deviceUid','humanUid','schemaVersion',
-        'storageEpoch','active','approved','retired'])}
+        'storageEpoch','active','approved','retired','participationId'])}
       && ${value(device, 'revision')} === ${value(ownDevice, 'revision')} + 1
       && ${value(device, 'lastOperationId')} === ${operationId}
       && ${value(device, 'preparedRole')} === 'deputy' && ${value(device, 'preparedRoleRevision')} === ${nextRoleRevision}

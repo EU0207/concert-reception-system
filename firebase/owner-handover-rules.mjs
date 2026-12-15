@@ -1,5 +1,7 @@
 // 管理者引継ぎの案と受諾を検査し、管理者UID・役割と結果を一体保存する規則を生成する。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 /** 指定した子キーの値を参照するRules式を作る。 */
 const f = (node, key) => `${node}.child('${key}').val()`;
 
@@ -60,7 +62,7 @@ export function ownerHandoverRules({ root, preparedAuthorization, manager }) {
   const currentOwner = `${preparedAuthorization()} && ${f(ownRole, 'role')} === 'owner'
     && ${f(ownRole, 'environmentRole')} === null
     && ${f(`${root}.child('control')`, 'ownerUid')} === ${f(ownRole, 'humanUid')}
-    && ${f(ownSession, 'humanAuthTime')} <= now && now - ${f(ownSession, 'humanAuthTime')} <= 900000`;
+    && ${f(ownSession, 'humanAuthTime')} <= now && now - ${f(ownSession, 'humanAuthTime')} <= ${RECENT_AUTH_WINDOW}`;
 
   /** 引継ぎ案の所属・操作者と現在版を検査する式を作る。 */
   function requestValid(request, id) {
@@ -93,7 +95,7 @@ export function ownerHandoverRules({ root, preparedAuthorization, manager }) {
       && !${root}.child('ownerHandoverAudit').child(${id}).exists()
       && ${acceptance}.exists() && ${same(acceptance, request, ['environmentId', 'performanceId', 'operationId', 'targetUid', 'targetExpectedRevision'])}
       && ${f(acceptance, 'schemaVersion')} === 1 && ${f(acceptance, 'provider')} === 'google.com' && ${f(acceptance, 'accepted')} === true
-      && ${f(acceptance, 'authenticatedAt')} <= now && now - ${f(acceptance, 'authenticatedAt')} <= 900000
+      && ${f(acceptance, 'authenticatedAt')} <= now && now - ${f(acceptance, 'authenticatedAt')} <= ${RECENT_AUTH_WINDOW}
       && ${result}.hasChildren(${JSON.stringify(resultFields)})
       && ${same(
         result,
@@ -158,7 +160,7 @@ export function ownerHandoverRules({ root, preparedAuthorization, manager }) {
         && ${f(`${root}.child('roles').child(auth.uid)`, 'revision')} === ${f(selectedRequest, 'targetExpectedRevision')}
         && !${root}.child('ownerHandoverResults').child($operationId).exists()
         && newData.child('authenticatedAt').val() === auth.token.auth_time * 1000
-        && auth.token.auth_time * 1000 <= now && now - auth.token.auth_time * 1000 <= 900000`,
+        && auth.token.auth_time * 1000 <= now && now - auth.token.auth_time * 1000 <= ${RECENT_AUTH_WINDOW}`,
       ),
     },
     ownerHandoverResults: {

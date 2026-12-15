@@ -111,7 +111,7 @@ test('CONF069-T02 引継ぎは現管理者と後任のGoogle本人確認・受�
     acceptance = {
       humanUid: 'fictional-deputy',
       provider: 'google.com',
-      authenticatedAt: now - 900000,
+      authenticatedAt: now - 1_800_000,
       accepted: true,
     };
   requireOwnerHandover(f.actor, f.data, acceptance.humanUid, acceptance, now);
@@ -119,7 +119,7 @@ test('CONF069-T02 引継ぎは現管理者と後任のGoogle本人確認・受�
     { accepted: false },
     { humanUid: 'other' },
     { provider: 'password' },
-    { authenticatedAt: now - 900001 },
+    { authenticatedAt: now - 1_800_001 },
     { authenticatedAt: now + 1 },
   ]) {
     assert.throws(() =>

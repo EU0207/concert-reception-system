@@ -195,10 +195,10 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
     expect(reads).toHaveLength(initialReads);
     await dialog.getByLabel('公演日', { exact: true }).fill('2099-12-08');
 
-    // 割当と認証が有効なら、最後の本人確認から15分を超えていても作成できる。
+    // 割当と認証が有効なら、最後の本人確認から30分を超えていても作成できる。
     await manager.evaluate(() => {
       const actual = Date.now;
-      Date.now = () => actual() + 16 * 60_000;
+      Date.now = () => actual() + 31 * 60_000;
       window.restoreReviewClock = () => { Date.now = actual; };
     });
     await submit.click();
@@ -272,5 +272,254 @@ test('PERF263-B01 公演を作成し、担当者と代表者の一覧に反映�
     await expect(register).toBeHidden();
   } finally {
     await manager.close();
+  }
+});
+
+/** 招待から端末を承認し、廃止後の同じブラウザーでの再申請まで確認する。 */
+test('INV263-B01 公演詳細から参加・端末再申請・除外後の再招待を操作する', async ({ page, browser }) => {
+  test.setTimeout(60_000);
+  const environmentId = randomUUID(), performanceId = randomUUID();
+  const config = { schemaVersion: 1, appVersion: '0.1.0', environmentType: 'evaluation-firebase', environmentId,
+    environmentName: '架空の管理環境', firebase: { apiKey: 'demo-key', authDomain: 'localhost', projectId: project, appId: 'demo-web',
+      databaseURL: 'https://' + project + '-default-rtdb.firebaseio.com/' } };
+  const scope = { environmentId, performanceId };
+  const ownerIdentity = { sub: randomUUID(), email: 'owner-' + environmentId + '@example.invalid' };
+  const staffContext = await browser.newContext();
+  const staff = await staffContext.newPage();
+  try {
+    for (const tab of [page, staff]) await tab.route('**/app-config.json', route => route.fulfill({ json: config }));
+    await page.route('**/src/adapters/firebase/authentication-ui-port.ts*', async route => {
+      const response = await route.fetch();
+      const original = await response.text();
+      const patched = original.replace('await reauthenticateHumanGoogle(principals);',
+        'await window.reauthenticateReenrollmentOwner(principals);');
+      expect(patched).not.toBe(original);
+      await route.fulfill({ response, body: patched });
+    });
+    await page.addInitScript(identity => {
+      window.reauthenticateReenrollmentOwner = async principals => {
+        const { reauthenticateFictionalGoogle } = await import('/tests/emulator/sdk-fixture.mjs');
+        await reauthenticateFictionalGoogle(principals, identity);
+      };
+    }, ownerIdentity);
+    await page.goto(origin + '/tests/emulator/device-management-fixture.html');
+    await page.evaluate(async ({ config, scope, ownerIdentity }) => {
+      const { createFirebasePrincipals, ensureDeviceIdentity, setPreparedPersistence } = await import('/src/adapters/firebase/principals.ts');
+      const { signInFictionalGoogle } = await import('/tests/emulator/sdk-fixture.mjs');
+      const { createAuthorizationPort, createFirebasePerformanceDirectory } = await import('/src/adapters/firebase/authorization-port.ts');
+      const { ensureDeviceKey } = await import('/src/storage/device-vault.ts');
+      const principals = createFirebasePrincipals(config, 9291);
+      const uid = (await signInFictionalGoogle(principals, ownerIdentity)).user.uid;
+      const deviceUid = await ensureDeviceIdentity(principals);
+      const root = 'http://127.0.0.1:9100/environments/' + scope.environmentId;
+      const stored = await fetch(root + '/administration/representativeUid.json?ns=' + config.firebase.projectId + '-default-rtdb',
+        { method: 'PUT', headers: { authorization: 'Bearer owner' }, body: JSON.stringify(uid) });
+      if (!stored.ok) throw Error('FIXTURE_REPRESENTATIVE_REQUIRED');
+      const directory = await createFirebasePerformanceDirectory(principals, scope.environmentId, { emulatorDatabasePort: 9100 });
+      await directory.create(scope.performanceId, { name: '招待確認の架空公演', performanceDate: '2099-10-10',
+        venueName: '架空の会場', venueTimeZone: 'Asia/Tokyo' });
+      const port = await createAuthorizationPort(principals, scope, { emulatorDatabasePort: 9100 });
+      try {
+        await port.registration.request();
+        await port.registration.bindHuman();
+        const device = await port.registration.approveInitialManagementDevice();
+        await port.issueSession(Date.now() + 60 * 60_000);
+        await port.initializePerformanceControl();
+        await ensureDeviceKey({ ...scope, humanUid: uid, deviceUid, storageEpoch: device.storageEpoch }, true);
+        await setPreparedPersistence(principals, true);
+      } finally {
+        port.dispose();
+      }
+    }, { config, scope, ownerIdentity });
+
+    const detail = origin + '/#/events/' + performanceId;
+    await page.goto(detail);
+    await page.getByRole('link', { name: 'スタッフ招待を開く' }).click();
+    await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'スタッフを招待' });
+    const email = 'staff-' + environmentId + '@example.invalid';
+    await form.getByLabel('招待先メールアドレス').fill(email);
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    const issued = page.getByRole('dialog', { name: '招待リンクを発行しました' });
+    const url = await issued.getByLabel('招待URL').inputValue();
+    await issued.getByRole('button', { name: '閉じる' }).click();
+
+    await staff.goto(detail + '/staff-invitations');
+    await expect(staff.getByRole('button', { name: 'Googleでログイン' })).toBeVisible();
+    await expect(staff.getByRole('button', { name: 'スタッフを招待', exact: true })).toBeHidden();
+    // 同じタブで別の画面から招待URLの断片へ移動しても、秘密はすぐにURLから除く。
+    await staff.goto(url);
+    await expect(staff.getByRole('heading', { name: '公演スタッフの招待' })).toBeVisible();
+    await expect(staff).toHaveURL(origin + '/#/staff-invitation');
+    await expect(staff.getByRole('dialog')).toHaveCount(0);
+    await staff.getByRole('button', { name: '初めて利用する方' }).click();
+    await staff.getByLabel('メールアドレス', { exact: true }).fill(email);
+    await staff.getByLabel('パスワード', { exact: true }).fill('FictionalStaff123');
+    await staff.getByLabel('表示名', { exact: true }).fill('招待確認スタッフ');
+    await staff.getByRole('button', { name: '初回登録' }).click();
+    await staff.getByRole('button', { name: '公演スタッフとして参加する' }).click();
+    await expect(staff).toHaveURL(origin + '/#/staff-participation/' + performanceId);
+    await page.getByRole('button', { name: 'スタッフ管理', exact: true }).click();
+    const staffEntry = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '招待確認スタッフ', exact: true }) });
+    await expect(staffEntry.getByText('端末申請なし')).toBeVisible();
+    const pause = staffEntry.getByRole('button', { name: '一時停止', exact: true });
+    const remove = staffEntry.getByRole('button', { name: '公演から外す', exact: true });
+    await expect(pause).toHaveClass(/caution/);
+    await expect(remove).toHaveClass(/danger/);
+    await remove.click();
+    const removal = page.getByRole('dialog', { name: '公演から外す' });
+    await expect(removal.getByRole('button', { name: 'キャンセル' })).toBeFocused();
+    await expect(removal.getByText('再招待した場合は、端末の再承認が必要です。', { exact: false })).toBeVisible();
+    await removal.getByRole('button', { name: 'キャンセル' }).click();
+    await pause.click();
+    const suspension = page.getByRole('dialog', { name: '一時停止', exact: true });
+    await expect(suspension.getByRole('button', { name: 'キャンセル' })).toBeFocused();
+    await suspension.getByRole('button', { name: '一時停止', exact: true }).click();
+    const suspensionBadge = staffEntry.locator('.staff-card-heading').getByText('一時停止中', { exact: true });
+    await expect(suspensionBadge).toBeVisible();
+    await expect(suspensionBadge).toHaveCSS('background-color', 'rgb(252, 233, 236)');
+    const resumePause = staffEntry.getByRole('button', { name: '一時停止を解除', exact: true });
+    await expect(resumePause).toBeVisible();
+    await resumePause.click();
+    await page.getByRole('dialog', { name: '一時停止を解除' }).getByRole('button', { name: '一時停止を解除' }).click();
+    await expect(pause).toBeVisible();
+    await expect(suspensionBadge).toBeHidden();
+    await expect(page.getByRole('heading', { name: '代表者1', exact: true })).toBeVisible();
+
+    await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(staff.getByText('端末の承認待ちです。')).toBeVisible();
+    // 取得済み台帳の表示を保ち、明示更新で別端末からの申請を反映する。
+    await expect(staffEntry.getByText('端末申請なし')).toBeVisible();
+    await expect(staffEntry.getByText('端末の詳細', { exact: true })).toBeHidden();
+    await page.getByRole('button', { name: '最新の状態を確認' }).click();
+    await expect(staffEntry.getByText('承認待ち 1台')).toBeVisible();
+    const staffDetails = staffEntry.getByText('端末の詳細', { exact: true });
+    await staffDetails.click();
+    await expect(staffEntry.getByRole('listitem')).toContainText('承認待ち');
+    await expect(staffEntry.getByRole('button', { name: 'このスタッフの端末管理を開く' })).toBeHidden();
+    await staffDetails.click();
+
+    await page.getByRole('button', { name: '端末管理', exact: true }).click();
+    await expect(page.locator('.device-card')).toHaveCount(2);
+    await expect(page.getByRole('button', { name: 'スタッフ管理に戻る', exact: true })).toBeVisible();
+    const card = page.locator('.device-card').filter({ hasText: '招待確認スタッフ' });
+    await card.getByRole('button', { name: '承認', exact: true }).click();
+    await page.getByRole('dialog', { name: '端末の承認' }).getByRole('button', { name: '承認する' }).click();
+    await expect(page.getByRole('dialog', { name: '変更しました' })).toBeVisible();
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+    await staff.reload();
+    await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+
+    await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
+    const oldDeviceName = await card.getByRole('heading').textContent();
+    const retire = card.getByRole('button', { name: '廃止', exact: true });
+    await expect(retire).toHaveCSS('background-color', 'rgb(159, 38, 49)');
+    await retire.click();
+    const retireDialog = page.getByRole('dialog', { name: '端末の廃止' });
+    await expect(retireDialog.getByRole('button', { name: 'キャンセル' })).toBeFocused();
+    await retireDialog.getByRole('button', { name: '廃止する' }).click();
+    await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
+
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(staff.getByText('この端末は、この公演で廃止されています。')).toBeVisible();
+    await expect(staff.getByRole('button', { name: 'この端末を再申請' })).toBeHidden();
+
+    const retired = page.getByText('廃止済み端末一覧（1台）', { exact: true });
+    await retired.click();
+    await card.getByRole('button', { name: '再申請を許可' }).click();
+    const allow = page.getByRole('dialog', { name: '端末の再申請を許可' });
+    await expect(allow.getByText('招待確認の架空公演', { exact: false })).toBeVisible();
+    await allow.getByRole('button', { name: '本人確認へ' }).click();
+    await expect(allow.getByRole('button', { name: 'Googleで本人確認して許可する' })).toBeEnabled();
+    await allow.getByRole('button', { name: 'キャンセル' }).click();
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(staff.getByText('この端末は、この公演で廃止されています。')).toBeVisible();
+
+    /** 本人確認後に管理側から再申請の有効期限付き許可を出す。 */
+    async function grantReapplication() {
+      await card.getByRole('button', { name: '再申請を許可' }).click();
+      await allow.getByRole('button', { name: '本人確認へ' }).click();
+      await allow.getByRole('button', { name: 'Googleで本人確認して許可する' }).click();
+      await expect(page.getByText('再申請を許可しました。スタッフに再申請を案内してください。')).toBeVisible();
+    }
+
+    await grantReapplication();
+    await retired.click();
+    await card.getByRole('button', { name: '許可を取り消す' }).click();
+    await page.getByRole('dialog', { name: '再申請の許可を取り消す' }).getByRole('button', { name: '許可を取り消す' }).click();
+    await expect(page.getByText('再申請の許可を取り消しました。')).toBeVisible();
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(staff.getByText('この端末は、この公演で廃止されています。')).toBeVisible();
+
+    await retired.click();
+    await grantReapplication();
+
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await staff.getByRole('button', { name: 'この端末を再申請' }).click();
+    await expect(staff.getByText('端末の承認待ちです。')).toBeVisible();
+    await staff.reload();
+    await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(staff.getByText('端末の承認待ちです。')).toBeVisible();
+
+    await page.getByRole('button', { name: '最新の状態を確認' }).click();
+    const reapplication = page.locator('.device-card').filter({ hasText: '廃止済み端末の再申請' });
+    await expect(reapplication.locator('.device-card-heading .device-reapplication-badge')).toHaveCSS('background-color', 'rgb(245, 239, 251)');
+    await reapplication.getByRole('button', { name: '承認', exact: true }).click();
+    const approval = page.getByRole('dialog', { name: '端末の承認' });
+    await expect(approval.getByText(/以前の端末番号.+今回の端末番号/)).toBeVisible();
+    await approval.getByRole('button', { name: '承認する' }).click();
+    await page.getByRole('dialog', { name: '変更しました' }).getByRole('button', { name: '閉じる' }).click();
+    await expect(card).toHaveCount(1);
+    await expect(card.getByRole('heading')).not.toHaveText(oldDeviceName);
+    await expect(page.getByText('廃止済み端末一覧（0台）')).toBeVisible();
+    await page.getByText('再承認前の端末登録の履歴（1件）').click();
+    await expect(page.getByText(oldDeviceName + ' ／ 廃止済み')).toBeVisible();
+
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+    await staff.reload();
+    await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+
+    await page.getByRole('button', { name: 'スタッフ管理に戻る' }).click();
+    await remove.click();
+    await removal.getByRole('button', { name: '本人確認へ' }).click();
+    await removal.getByRole('button', { name: 'Googleで本人確認して公演から外す' }).click();
+    const history = page.locator('details.staff-history');
+    const formerStaff = history.getByRole('listitem').filter({ hasText: '招待確認スタッフ' });
+    await expect(staffEntry).toHaveCount(0);
+    await expect(formerStaff).toBeHidden();
+    await page.getByText('公演から外したスタッフ（1人）').click();
+    await expect(formerStaff).toBeVisible();
+    await expect(formerStaff).toHaveCSS('display', 'flex');
+    await expect(formerStaff).toHaveCSS('flex-wrap', 'wrap');
+    await expect(formerStaff.getByText(/端末登録 2台/)).toBeVisible();
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(staff.getByText(/この公演への参加が終了しています/)).toBeVisible();
+
+    await history.getByRole('button', { name: 'スタッフ招待を開く' }).click();
+    await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
+    await form.getByLabel('招待先メールアドレス').fill(email);
+    await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();
+    await staff.goto(await issued.getByLabel('招待URL').inputValue());
+    await issued.getByRole('button', { name: '閉じる' }).click();
+    await staff.getByRole('button', { name: '公演スタッフとして参加する' }).click();
+    await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(staff.getByText('端末の承認待ちです。')).toBeVisible();
+    await page.getByRole('button', { name: '端末管理', exact: true }).click();
+    const currentApplication = page.locator('.device-card').filter({ hasText: '招待確認スタッフ' });
+    await expect(currentApplication).toHaveCount(1);
+    await currentApplication.getByRole('button', { name: '承認', exact: true }).click();
+    await page.getByRole('dialog', { name: '端末の承認' }).getByRole('button', { name: '承認する' }).click();
+    await expect(page.getByRole('dialog', { name: '変更しました' })).toBeVisible();
+    await staff.getByRole('button', { name: '承認状況を確認' }).click();
+    await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+    await staff.reload();
+    await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
+    await expect(staff.getByText('端末承認済みです。公演の事前準備に進めます。')).toBeVisible();
+  } finally {
+    await staffContext.close();
   }
 });

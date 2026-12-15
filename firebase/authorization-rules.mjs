@@ -1,7 +1,9 @@
 // 製品の認可境界を生成し、本人証跡と実装済みの保存だけを許可して未接続の業務は拒否する。
 
+import { staffParticipationRules } from './staff-participation-rules.mjs';
 import { roleManagementRules } from './role-management-rules.mjs';
 import { deviceManagementRules } from './device-management-rules.mjs';
+import { addDeviceReenrollmentRules } from './device-reenrollment-rules.mjs';
 import { ownerHandoverRules } from './owner-handover-rules.mjs';
 import { deviceRegistrationRules, registrationProofValid } from './device-registration-rules.mjs';
 import { ownerDeviceLinkRules } from './owner-device-link-rules.mjs';
@@ -75,6 +77,7 @@ export function currentAuthorization(performance = '$performanceId') {
     && ${field(ownSession, 'issuedAt')} <= now && now < ${field(ownSession, 'expiresAt')}
     && ${field(ownSession, 'humanAuthTime')} <= ${field(ownSession, 'issuedAt')}
     && ${field(ownSession, 'expiresAt')} <= ${field(ownSession, 'issuedAt')} + 43200000
+    && ${field(ownDevice, 'participationId')} === ${field(ownRole, 'participationId')}
     && ${roleValid(ownRole, performance)} && ${provider(ownRole, field(ownSession, 'authProvider'))}
     && ((${field(ownRole, 'role')} === 'owner' || ${field(ownRole, 'role')} === 'deputy')
       || now < ${field(`${performanceRoot}.child('control')`, 'staffDeadline')}))`;
@@ -156,6 +159,7 @@ export function authorizationRules() {
     && ${scope(selectedDevice)} && ${field(selectedDevice, 'deviceUid')} === $deviceUid`;
   const issue = `${boundHuman} && (auth.token.firebase.sign_in_provider === 'password' || auth.token.email_verified === true)
     && ${roleValid(humanRole)}
+    && ${field(selectedDevice, 'participationId')} === ${field(humanRole, 'participationId')}
     && ${provider(humanRole, 'auth.token.firebase.sign_in_provider')}
     && ${field(selectedDevice, 'active')} === true && ${field(selectedDevice, 'approved')} === true
     && ${field(selectedDevice, 'retired')} === false
@@ -208,12 +212,17 @@ export function authorizationRules() {
     && ${field(ownDevice, 'humanUid')} === $humanUid && ${activation.commit('newData.parent().parent()')})`;
 
   const roleRecord = managementRules.roles.$humanUid;
+  const { roleWrite: participationWrite, unchanged: participationUnchanged, ...participation } = staffParticipationRules({ root, manager, integer, strictRecord });
   // 役割変更で表示名を改変させず、招待で登録した名前をそのまま引き継ぐ。
-  roleRecord['.write'] = `(((${roleRecord['.write']}) || (${roleWrite}))
+  roleRecord['.write'] = `((newData.child('participationOperationId').isString()
+    && newData.child('participationOperationId').val() !== data.child('participationOperationId').val()
+    && (${participationWrite})) || (((${roleRecord['.write']}) || (${roleWrite}))
     && newData.child('displayName').val() === data.child('displayName').val()
     && newData.child('candidateInviteId').val() === data.child('candidateInviteId').val()
     && (!newData.child('invitedDeputyInviteId').exists()
-      || newData.child('invitedDeputyInviteId').val() === data.child('invitedDeputyInviteId').val()) || (${invitations.roleWrite}))
+      || newData.child('invitedDeputyInviteId').val() === data.child('invitedDeputyInviteId').val())
+    && (${participationUnchanged})
+    && (data.child('participationState').val() === null || data.child('participationState').val() === 'active')) || (${invitations.roleWrite}))
     && newData.child('environmentRole').val() === data.child('environmentRole').val()
     && newData.child('environmentRoleRevision').val() === data.child('environmentRoleRevision').val()`;
   roleRecord.displayName = { '.validate': "newData.isString() && newData.val().length <= 80" };
@@ -221,6 +230,10 @@ export function authorizationRules() {
   roleRecord.invitedDeputyInviteId = { '.validate': 'newData.isString()' };
   roleRecord['.write'] = `(${roleRecord['.write']}) || (${field(ownDevice, 'humanUid')} === $humanUid
     && ${activation.commit('newData.parent().parent()')})`;
+  roleRecord.participationState = { '.validate': "newData.val() === 'active' || newData.val() === 'suspended' || newData.val() === 'removed'" };
+  roleRecord.participationId = { '.validate': 'newData.isString()' };
+  roleRecord.participationOperationId = { '.validate': 'newData.isString()' };
+  roleRecord.participationRevision = { '.validate': `newData.isNumber() && ${integer('newData.val()', 1)}` };
   const profiles = managementRules.temporaryPermissionProfiles.$humanUid.$roleVersion;
   profiles['.write'] = `(${profiles['.write']}) || (${invitations.profileWrite})`;
 
@@ -251,8 +264,11 @@ export function authorizationRules() {
   });
 
   deviceRules.devices.$deviceUid['.write'] =
-    `(${deviceRules.devices.$deviceUid['.write']}) || (${approveDeviceWrite})
-    || (auth.uid === $deviceUid && ${activation.commit('newData.parent().parent()')})`;
+    `((${deviceRules.devices.$deviceUid['.write']}) || (${approveDeviceWrite})
+      || (auth.uid === $deviceUid && ${activation.commit('newData.parent().parent()')}))
+      && (data.exists() ? (${field('newData', 'participationId')} === ${field('data', 'participationId')})
+        : (${field('newData', 'participationId')} === null || (${pendingDeviceWrite})))`;
+  deviceRules.devices.$deviceUid.participationId = { '.validate': 'newData.isString()' };
 
   const initialization = performanceInitializationRules({ root, preparedAuthorization, integer });
   const preparation = receptionPreparationRules({ root, manager, integer, strictRecord });
@@ -270,6 +286,7 @@ export function authorizationRules() {
     '.read': false,
     '.write': false,
     ...managementRules,
+    ...participation,
     ...handoverRules,
     ...deviceRules,
     ...registrationRules,
@@ -316,6 +333,7 @@ export function authorizationRules() {
 /** 環境・公演の名前空間へ、既定拒否の認可規則を配置する。 */
 export function generateDatabaseRules() {
   const performance = authorizationRules();
+  addDeviceReenrollmentRules(performance, { root, manager: invitationManager('$performanceId') });
   Object.assign(performance, environmentPerformanceCreationRules(performance, integer));
   // 任命の発行と未公開公演の準備には、公演名だけを読めるようにする。
   performance.summary.name['.read'] = `(${invitationManager('$performanceId')}) || ${unpublishedDeputyPreparation()}`;

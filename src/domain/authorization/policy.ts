@@ -13,7 +13,9 @@ import type {
   TemporaryProfile,
 } from './types.ts';
 
-export const RECENT_AUTH_WINDOW = 15 * 60 * 1000;
+import { RECENT_AUTH_WINDOW } from './reauthentication-window.ts';
+
+export { RECENT_AUTH_WINDOW } from './reauthentication-window.ts';
 export const SESSION_LIFETIME = 12 * 60 * 60 * 1000;
 const roles: StaffRole[] = ['owner', 'deputy', 'temporary', 'receptionist'];
 const states = ['preparing', 'operating', 'stopped', 'ended', 'closed'];
@@ -34,7 +36,7 @@ export function allowsHumanProvider(role: StaffRole, provider: HumanProvider): b
     || (provider === 'password' && role !== 'owner');
 }
 
-/** 本人の再認証が、現在時刻から15分以内か検証する。 */
+/** 本人の再認証が、現在時刻から30分以内か検証する。 */
 export function requireRecentAuthentication(authenticatedAt: number, now: number): void {
   requireValue(
     nonnegative(now) &&
@@ -75,6 +77,7 @@ export function validateAuthorization(
       device.deviceUid === snapshot.deviceAuthUid &&
       session.deviceUid === snapshot.deviceAuthUid &&
       device.humanUid === role.humanUid &&
+      device.participationId === role.participationId &&
       session.humanUid === role.humanUid,
     'PRINCIPAL_MISMATCH',
   );
@@ -303,7 +306,8 @@ export function createPersonSession(
       expiresAt <= role.endsAt,
     'INVALID_SESSION_EXPIRY',
   );
-  requireValue(device.active && device.approved && !device.retired, 'DEVICE_UNAVAILABLE');
+  requireValue(device.active && device.approved && !device.retired &&
+    device.participationId === role.participationId, 'DEVICE_UNAVAILABLE');
 
   if (previous) {
     checkScope(previous, snapshot);

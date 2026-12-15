@@ -32,7 +32,7 @@ function localDateTime(time: number) {
 
 /** 公演に限った既存招待と、本人へ渡す一回限りのリンク発行を表示する。 */
 export function createStaffInvitationManagerScreen(
-  port: StaffInvitationManagerUiPort, publicUrl: string, openDevices: () => void, performanceName?: string,
+  port: StaffInvitationManagerUiPort, publicUrl: string, openDevices: () => void, openStaff?: () => void, performanceName?: string,
 ) {
   const root = el('section', 'panel stack staff-invitation-manager');
   const status = el('p', 'muted');
@@ -323,6 +323,7 @@ export function createStaffInvitationManagerScreen(
     root.replaceChildren(el('h1', '', 'スタッフ招待'), status, feedback.element);
     const toolbar = actionGroup(button('最新の状態を確認', () => { void load(); }, 'button secondary'));
     if (authorized) toolbar.prepend(button('スタッフを招待', () => showIssue()),
+      ...(openStaff ? [button('スタッフ管理', openStaff, 'button secondary')] : []),
       button('端末管理', openDevices, 'button secondary'));
     if (authorized && canInviteCandidate) {
       toolbar.prepend(button('代理管理者として招待', () => showIssue(undefined, 'deputyAppointment')));

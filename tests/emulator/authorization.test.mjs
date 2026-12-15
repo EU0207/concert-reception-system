@@ -514,9 +514,10 @@ test('INV330-R01 管理者が発行し、本人だけが招待を読み、再発
   const linkPath = `${env}/staffInvitationLinks/${invitation.digest}`;
   assert.equal((await request(env, 'PATCH', invitation.writes, ordinary.device.token)).status, 401);
   const sessionPath = `${root}/sessions/${manager.device.uid}/humanAuthTime`;
-  assert.equal((await request(sessionPath, 'PUT', Date.now() - 901000)).status, 200);
+  assert.equal((await request(sessionPath, 'PUT', Date.now() - 31 * 60_000)).status, 200);
   assert.equal((await request(env, 'PATCH', invitation.writes, manager.device.token)).status, 401);
-  assert.equal((await request(sessionPath, 'PUT', manager.session.humanAuthTime)).status, 200);
+  // 30分への延長を、従来の15分を超えた本人確認時刻で直接検証する。
+  assert.equal((await request(sessionPath, 'PUT', Date.now() - 29 * 60_000)).status, 200);
   assert.equal((await request(linkPath, 'PUT', invitation.link, manager.device.token)).status, 401);
   assert.equal((await request(env, 'PATCH', invitation.writes, manager.device.token)).status, 200);
   assert.equal((await request(env, 'PATCH', inviteWrites(manager, human.email).writes, manager.device.token)).status, 401);
@@ -566,6 +567,138 @@ test('INV330-R01 管理者が発行し、本人だけが招待を読み、再発
   delete cleanup[`${perf}/staffInvitationRecipients/${staffInvitationRecipientKey(human.email)}`];
   assert.equal((await request(env, 'PATCH', cleanup, manager.device.token)).status, 200);
   assert.equal((await request(env, 'PATCH', inviteWrites(manager, human.email).writes, manager.device.token)).status, 401);
+});
+
+/** 参加台帳と変更結果を同じリクエストで確定する試験入力を作る。 */
+function participationChange(actor, before, action) {
+  const id = randomUUID();
+  const expectedRevision = before.participationRevision ?? 0;
+  const result = { action, actorUid: actor.human.uid, actorDeviceUid: actor.device.uid, targetUid: before.humanUid,
+    expectedRevision, expectedRoleRevision: before.revision, committedAt: { '.sv': 'timestamp' } };
+  const role = { ...before, active: action === 'resume', revision: before.revision + (action === 'remove' ? 1 : 0),
+    participationRevision: expectedRevision + 1, participationOperationId: id,
+    participationState: { suspend: 'suspended', resume: 'active', remove: 'removed' }[action] };
+  const resultPath = `staffParticipationOperations/${id}`;
+  return { id, role, resultPath, writes: { [`roles/${before.humanUid}`]: role, [resultPath]: result } };
+}
+
+test('ST376-T01からT06 公演単位で停止・除外し、旧端末の承認を保持したまま新しい参加を照合する', async () => {
+  const manager = await fixture('deputy', 'password');
+  const peer = await fixture('deputy');
+  const staff = await fixture('receptionist');
+  const second = await auth('anonymous');
+  const newDevice = await auth('anonymous');
+  const env = `environments/${environmentId}`;
+  const rolePath = `roles/${staff.human.uid}`;
+  const sessionPath = `sessions/${manager.device.uid}`;
+  const person = staff.human;
+  const control = `${root}/control`;
+  const otherPerformanceId = randomUUID();
+  const other = `${env}/performances/${otherPerformanceId}`;
+  const otherScope = { environmentId, performanceId: otherPerformanceId };
+  const timestamp = { '.sv': 'timestamp' };
+  const getAs = async (path, token) => (await request(path, 'GET', undefined, token)).status;
+
+  await request(`${other}/roles/${person.uid}`, 'PUT', { ...staff.grant, ...otherScope });
+  await request(`${other}/devices/${staff.device.uid}`, 'PUT', { ...staff.registration, ...otherScope });
+  await request(`${other}/control`, 'PUT', { ...scope, ...otherScope, state: 'operating', staffDeadline: Date.now() + 3600000 });
+  await request(`${root}/devices/${second.uid}`, 'PUT', { ...staff.registration, deviceUid: second.uid, storageEpoch: randomUUID() });
+  for (const [path, session, token] of [
+    [`${root}/${sessionPath}`, manager.session, manager.human.token],
+    [`${root}/sessions/${staff.device.uid}`, staff.session, person.token],
+    [`${root}/sessions/${second.uid}`, { ...staff.session, deviceUid: second.uid }, person.token],
+    [`${other}/sessions/${staff.device.uid}`, { ...staff.session, ...otherScope }, person.token],
+  ]) assert.equal((await request(path, 'PUT', session, token)).status, 200);
+
+  for (const target of [manager.grant, peer.grant]) {
+    const invalid = participationChange(manager, target, 'suspend');
+    assert.equal((await request(root, 'PATCH', invalid.writes, manager.device.token)).status, 401);
+  }
+  const suspend = participationChange(manager, staff.grant, 'suspend');
+  assert.equal((await request(root, 'PATCH', suspend.writes, staff.device.token)).status, 401);
+  assert.equal((await request(`${root}/${rolePath}`, 'PUT', suspend.role, manager.device.token)).status, 401);
+  const concurrent = await Promise.all([suspend, participationChange(manager, staff.grant, 'suspend')].map(change =>
+    request(root, 'PATCH', change.writes, manager.device.token)));
+  assert.deepEqual(concurrent.map(({ status }) => status).sort(), [200, 401]);
+  const suspended = (await request(`${root}/${rolePath}`)).body;
+  assert.equal(await getAs(control, staff.device.token), 401);
+  assert.equal(await getAs(control, second.token), 401);
+  assert.equal(await getAs(`${other}/control`, staff.device.token), 200);
+
+  const stopped = await request(`${root}/devices/${second.uid}/active`, 'PUT', false);
+  assert.equal(stopped.status, 200);
+  const resume = participationChange(manager, suspended, 'resume');
+  assert.equal((await request(root, 'PATCH', resume.writes, manager.device.token)).status, 200);
+  assert.equal(await getAs(control, staff.device.token), 200);
+  assert.equal(await getAs(control, second.token), 401);
+
+  const remove = participationChange(manager, resume.role, 'remove');
+  assert.equal((await request(root, 'PATCH', remove.writes, manager.device.token)).status, 401);
+  assert.equal((await request(`${root}/staffRemovalIntents/${person.uid}`, 'PUT', {
+    operationId: remove.id, actorUid: manager.human.uid, actorDeviceUid: manager.device.uid,
+    expectedRevision: resume.role.participationRevision, expectedRoleRevision: resume.role.revision,
+    sessionRevision: 1, previousAuthTime: manager.human.authTime, startedAt: timestamp,
+  }, manager.device.token)).status, 200);
+  assert.equal((await request(root, 'PATCH', remove.writes, manager.device.token)).status, 401);
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  const confirmed = await reauthenticateStaff(manager.human);
+  assert.equal((await request(`${root}/${sessionPath}`, 'PUT', {
+    ...manager.session, revision: 2, humanAuthTime: confirmed.authTime,
+  }, confirmed.token)).status, 200);
+  const originalDevice = (await request(`${root}/devices/${staff.device.uid}`)).body;
+  assert.equal((await request(root, 'PATCH', remove.writes, manager.device.token)).status, 200);
+  assert.equal(await getAs(`${root}/${remove.resultPath}`, manager.device.token), 200);
+  assert.equal((await request(root, 'PATCH', remove.writes, manager.device.token)).status, 401);
+  assert.equal(await getAs(control, staff.device.token), 401);
+  assert.deepEqual((await request(`${root}/devices/${staff.device.uid}`)).body, originalDevice);
+  assert.equal(await getAs(`${other}/control`, staff.device.token), 200);
+
+  // 以前の受諾済み宛先を保持したまま、取消しと再招待を続けて検証する。
+  const priorId = randomUUID();
+  const recipientPath = `performances/${performanceId}/staffInvitationRecipients/${staffInvitationRecipientKey(person.email)}`;
+  assert.equal((await request(env, 'PATCH', { [recipientPath]: { inviteId: priorId, acceptedUid: person.uid, expiresAt: 0 } })).status, 200);
+  for (const cancel of [true, false]) {
+    const invitation = inviteWrites(manager, person.email);
+    invitation.writes[recipientPath].acceptedUid = person.uid;
+    assert.equal((await request(env, 'PATCH', invitation.writes, manager.device.token)).status, 200);
+    if (cancel) {
+      const cancelWrites = inviteRemoval(invitation);
+      cancelWrites[recipientPath] = { inviteId: invitation.link.inviteId, acceptedUid: person.uid, expiresAt: 0 };
+      assert.equal((await request(env, 'PATCH', cancelWrites, manager.device.token)).status, 200);
+      continue;
+    }
+    const accept = inviteAcceptance(invitation, person);
+    assert.equal((await request(env, 'PATCH', accept, person.token)).status, 401);
+    const final = accept[`performances/${performanceId}/${rolePath}`];
+    Object.assign(final, { participationId: invitation.link.inviteId, participationState: 'active',
+      participationRevision: remove.role.participationRevision + 1, revision: remove.role.revision + 1 });
+    assert.equal((await request(env, 'PATCH', accept, person.token)).status, 200);
+    assert.equal(await getAs(control, staff.device.token), 401);
+    assert.equal((await request(`${root}/sessions/${staff.device.uid}`, 'PUT', {
+      ...staff.session, roleRevision: final.revision, revision: 2,
+    }, person.token)).status, 401);
+    assert.equal((await request(root, 'PATCH', deviceUpdates(manager, staff, 'stop'), manager.device.token)).status, 401);
+    const storageEpoch = randomUUID();
+    const binding = { ...scope, deviceUid: newDevice.uid, humanUid: person.uid, storageEpoch };
+    const registration = { ...binding, schemaVersion: 1, revision: 1, requestedAt: timestamp, expiresAt: Date.now() + 600000 };
+    const registrationPath = `${root}/deviceRegistrationRequests/${newDevice.uid}`;
+    assert.equal((await request(registrationPath, 'PUT', registration, newDevice.token)).status, 401);
+    assert.equal((await request(registrationPath, 'PUT', { ...registration, participationId: final.participationId }, newDevice.token)).status, 200);
+    const pending = { ...binding, participationId: final.participationId, schemaVersion: 2, approved: false,
+      retired: false, active: false, revision: 1, preparedRoleRevision: 0 };
+    const proof = { ...binding, participationId: final.participationId, schemaVersion: 1, roleRevision: final.revision,
+      authProvider: 'password', emailVerified: true, humanAuthTime: person.authTime, issuedAt: timestamp, revision: 1 };
+    assert.equal((await request(root, 'PATCH', {
+      [`devices/${newDevice.uid}`]: pending, [`deviceRegistrationProofs/${newDevice.uid}`]: proof,
+    }, person.token)).status, 200);
+    assert.equal(await getAs(control, newDevice.token), 401);
+    assert.equal((await request(root, 'PATCH', deviceUpdates(manager, { registration: pending }, 'approve'), manager.device.token)).status, 200);
+    assert.equal((await request(`${root}/sessions/${newDevice.uid}`, 'PUT', {
+      ...staff.session, deviceUid: newDevice.uid, roleRevision: final.revision,
+    }, person.token)).status, 200);
+    assert.equal(await getAs(control, newDevice.token), 200);
+    assert.equal(await getAs(`${root}/performanceVenue`, newDevice.token), 401);
+  }
 });
 
 test('INV330-R03 管理一覧を30件までに制限し、31件目はカーソルの次へ送る', async () => {

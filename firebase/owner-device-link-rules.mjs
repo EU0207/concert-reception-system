@@ -1,5 +1,7 @@
 // 管理者の追加端末リンクと所持確認、承認と監査のRTDB規則を生成する。
 
+import { RECENT_AUTH_WINDOW } from '../src/domain/authorization/reauthentication-window.ts';
+
 /** 指定した子キーの値を参照するRules式を作る。 */
 const f = (node, key) => `${node}.child('${key}').val()`;
 
@@ -86,7 +88,7 @@ export function ownerDeviceLinkRules({ root, preparedAuthorization, registration
   const ownSession = `${root}.child('sessions').child(auth.uid)`;
   const ownerAuthority = `(${preparedAuthorization()} && ${f(owner, 'role')} === 'owner'
     && ${f(ownDevice, 'humanUid')} === ${f(owner, 'humanUid')}
-    && ${f(ownSession, 'humanAuthTime')} <= now && now - ${f(ownSession, 'humanAuthTime')} <= 900000)`;
+    && ${f(ownSession, 'humanAuthTime')} <= now && now - ${f(ownSession, 'humanAuthTime')} <= ${RECENT_AUTH_WINDOW})`;
 
   /** リンクの照合値に対応する台帳を参照する式を作る。 */
   const linkAt = (base, digest) => `${base}.child('ownerDeviceLinks').child(${digest})`;
@@ -107,10 +109,10 @@ export function ownerDeviceLinkRules({ root, preparedAuthorization, registration
     && ${f(device, 'preparedRole')} === null && ${f(device, 'preparedRoleRevision')} === 0
     && !${device}.child('lastOperationId').exists()`;
 
-  /** 対象端末の登録証明と、15分以内のGoogle再認証を検査する。 */
+  /** 対象端末の登録証明と、30分以内のGoogle再認証を検査する。 */
   const recentProof = (device) => `${registrationProof(device, owner)}
     && ${f(`${root}.child('deviceRegistrationProofs').child(${f(device, 'deviceUid')})`, 'humanAuthTime')} <= now
-    && now - ${f(`${root}.child('deviceRegistrationProofs').child(${f(device, 'deviceUid')})`, 'humanAuthTime')} <= 900000`;
+    && now - ${f(`${root}.child('deviceRegistrationProofs').child(${f(device, 'deviceUid')})`, 'humanAuthTime')} <= ${RECENT_AUTH_WINDOW}`;
 
   /** 認証済みの端末がリンクの登録対象と一致するか検査する。 */
   const targetRead = (link) => `auth != null && auth.token.firebase.sign_in_provider === 'anonymous'

@@ -33,19 +33,21 @@ export function createDeviceRegistrationPort(context: Context) {
     (await get(ref(database, `${context.root}/${path}`))).val();
 
   /** 既存の自端末を照合し、登録済みなら同じ申請を作り直さない。 */
-  async function status(): Promise<'unregistered' | 'pending' | 'approved'> {
+  async function status(): Promise<'unregistered' | 'pending' | 'approved' | 'stopped' | 'retired'> {
     const human = await context.verify();
     const device = await read(context.deviceDatabase, `devices/${context.deviceUid}`) as DeviceGrant | null;
     if (!device) return 'unregistered';
 
-    requireValue(device.humanUid === human.uid && device.retired === false, 'DEVICE_REGISTRATION_NOT_AVAILABLE');
-    if (device.active && device.approved) return 'approved';
-    requireValue(!device.active && !device.approved, 'DEVICE_REGISTRATION_NOT_AVAILABLE');
+    requireValue(device.humanUid === human.uid && typeof device.retired === 'boolean' &&
+      typeof device.approved === 'boolean' && typeof device.active === 'boolean', 'DEVICE_REGISTRATION_NOT_AVAILABLE');
+    if (device.retired) return 'retired';
+    if (device.approved) return device.active ? 'approved' : 'stopped';
+    requireValue(!device.active, 'DEVICE_REGISTRATION_NOT_AVAILABLE');
     return 'pending';
   }
 
   /** 本人と保存領域を結んだ仮登録を作成・更新する。 */
-  async function request(reusePending = false): Promise<DeviceRegistrationRequest> {
+  async function request(participationId?: string, reusePending = false): Promise<DeviceRegistrationRequest> {
     const human = await context.verify();
     const [device, previous] = (await Promise.all([
       read(context.deviceDatabase, `devices/${context.deviceUid}`),
@@ -67,9 +69,11 @@ export function createDeviceRegistrationPort(context: Context) {
       previous?.storageEpoch ?? crypto.randomUUID(),
       now,
       previous,
+      participationId,
     );
     // 端末の申請を再開するときは、同じ本人と端末で有効な仮登録があれば本人証明から続ける。
-    if (reusePending && !device && previous && previous.requestedAt <= now && now < previous.expiresAt) return previous;
+    if (reusePending && !device && previous?.participationId === participationId && previous &&
+      previous.requestedAt <= now && now < previous.expiresAt) return previous;
 
     await set(
       ref(
@@ -129,6 +133,7 @@ export function createDeviceRegistrationPort(context: Context) {
           device.approved === false &&
           device.retired === false &&
           device.storageEpoch === request.storageEpoch &&
+          device.participationId === request.participationId &&
           device.humanUid === human.uid,
         'DEVICE_ALREADY_REGISTERED',
       );
