@@ -159,6 +159,7 @@ export function createPerformanceStaffScreen(authorization: AuthorizationPort, o
     const cards = document.createDocumentFragment();
     const history = el('details', 'staff-history');
     const historyList = el('ul', 'staff-history-list');
+    historyList.setAttribute('role', 'list');
     const former = view.inventory.roles.filter(role => role.participationState === 'removed');
     history.append(el('summary', '', `公演から外したスタッフ（${former.length}人）`));
     for (const role of view.inventory.roles) {

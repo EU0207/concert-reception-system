@@ -493,8 +493,9 @@ test('INV263-B01 公演詳細から参加・端末再申請・除外後の再招
     await expect(formerStaff).toBeHidden();
     await page.getByText('公演から外したスタッフ（1人）').click();
     await expect(formerStaff).toBeVisible();
-    await expect(formerStaff).toHaveCSS('list-style-type', 'disc');
-    await expect(formerStaff.getByText(/端末登録 2台/)).toHaveCSS('display', 'block');
+    await expect(formerStaff).toHaveCSS('display', 'flex');
+    await expect(formerStaff).toHaveCSS('flex-wrap', 'wrap');
+    await expect(formerStaff.getByText(/端末登録 2台/)).toBeVisible();
     await staff.getByRole('button', { name: '承認状況を確認' }).click();
     await expect(staff.getByText(/この公演への参加が終了しています/)).toBeVisible();
 
