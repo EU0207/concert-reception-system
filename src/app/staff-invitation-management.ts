@@ -41,7 +41,7 @@ export function createStaffInvitationManagement(
   function openStaff() {
     current?.dispose();
     const screen = createPerformanceStaffScreen(authorization, () => openDevices(true), {
-      renewVerification, performanceName, passwordVerification: authorization.identity().human?.provider === 'password',
+      renewVerification, performanceName, openInvitations, passwordVerification: authorization.identity().human?.provider === 'password',
     });
     current = screen;
     element.replaceChildren(button('スタッフ招待に戻る', openInvitations, 'button secondary'), screen.element);

@@ -1119,6 +1119,12 @@ select:not([multiple], [size]):enabled {
 .device-current-badge, .staff-suspended-badge { padding: 2px 9px; border-radius: 999px; font-size: .8rem; font-weight: 700; white-space: nowrap; }
 .device-current-badge { background: #dcefe7; color: #215647; }
 .staff-suspended-badge { background: #fce9ec; color: #8c2330; border: 1px solid #e4a7b0; }
+.staff-history { color: #53615f; border-top: 1px solid #d8dfdb; padding: 10px 0 0; font-size: .875rem; }
+.staff-history summary { padding: 8px 0; cursor: pointer; }
+.staff-history-list { list-style: none; padding: 0; margin: 4px 0 10px; }
+.staff-history-list li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 0; overflow-wrap: anywhere; }
+.staff-history-name { font-weight: 600; }
+.staff-history p { margin: 8px 0; }
 .device-reapplication-badge {
   display: inline-flex;
   align-items: center;

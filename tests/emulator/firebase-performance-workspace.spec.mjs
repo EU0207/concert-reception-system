@@ -487,12 +487,17 @@ test('INV263-B01 公演詳細から参加・端末再申請・除外後の再招
     await remove.click();
     await removal.getByRole('button', { name: '本人確認へ' }).click();
     await removal.getByRole('button', { name: 'Googleで本人確認して公演から外す' }).click();
+    const history = page.locator('details.staff-history');
+    const formerStaff = history.getByRole('listitem').filter({ hasText: '招待確認スタッフ' });
+    await expect(staffEntry).toHaveCount(0);
+    await expect(formerStaff).toBeHidden();
     await page.getByText('公演から外したスタッフ（1人）').click();
-    await expect(staffEntry.getByText(/公演から除外済み/)).toBeVisible();
+    await expect(formerStaff).toBeVisible();
+    await expect(formerStaff).toContainText('端末登録 2台');
     await staff.getByRole('button', { name: '承認状況を確認' }).click();
     await expect(staff.getByText(/この公演への参加が終了しています/)).toBeVisible();
 
-    await page.getByRole('button', { name: 'スタッフ招待に戻る' }).click();
+    await history.getByRole('button', { name: 'スタッフ招待を開く' }).click();
     await page.getByRole('button', { name: 'スタッフを招待', exact: true }).click();
     await form.getByLabel('招待先メールアドレス').fill(email);
     await form.getByRole('button', { name: 'リンクを発行', exact: true }).click();

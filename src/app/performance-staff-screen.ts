@@ -14,6 +14,7 @@ interface Options {
   renewVerification?: ((password?: string) => Promise<void>) | undefined;
   performanceName?: string | undefined;
   passwordVerification?: boolean;
+  openInvitations?: () => void;
 }
 
 const operationLabel = { suspend: '一時停止', resume: '一時停止を解除', remove: '公演から外す' };
@@ -156,16 +157,24 @@ export function createPerformanceStaffScreen(authorization: AuthorizationPort, o
     const grouped = staffDevices(view, now);
     const labels = staffDisplayLabels(view.inventory.roles, now, deadline);
     const cards = document.createDocumentFragment();
-    const history = el('details', 'notice');
+    const history = el('details', 'staff-history');
+    const historyList = el('ul', 'staff-history-list');
     const former = view.inventory.roles.filter(role => role.participationState === 'removed');
     history.append(el('summary', '', `公演から外したスタッフ（${former.length}人）`));
     for (const role of view.inventory.roles) {
       const { roleName, fallbackName } = labels.get(role.humanUid)!;
       const name = role.displayName?.trim() ||
         (role.humanUid === view.snapshot.role.humanUid ? authorization.identity().human?.displayName?.trim() : '') || fallbackName;
+      const devices = grouped.get(role.humanUid) ?? [];
+      if (role.participationState === 'removed') {
+        const item = el('li');
+        item.append(el('span', 'staff-history-name', name),
+          el('span', 'muted', devices.length ? `${roleName} ／ 端末登録 ${devices.length}台` : roleName));
+        historyList.append(item);
+        continue;
+      }
       const suspended = role.participationState === 'suspended';
       const entry = el('article', 'panel stack');
-      const devices = grouped.get(role.humanUid) ?? [];
       const counts = new Map<string, number>();
 
       for (const device of devices) {
@@ -174,8 +183,7 @@ export function createPerformanceStaffScreen(authorization: AuthorizationPort, o
       }
       const summary = ['承認済み', '承認待ち', '停止中', '廃止済み', '前回の登録'].filter(state => counts.has(state))
         .map(state => `${state} ${counts.get(state)}台`).join(' ／ ');
-      const state = role.participationState === 'removed' ? ' ／ 公演から除外済み'
-        : !suspended && !role.active ? ' ／ 権限停止中' : '';
+      const state = !suspended && !role.active ? ' ／ 権限停止中' : '';
       const heading = el('div', 'staff-card-heading');
       heading.append(el('h3', '', name));
       if (suspended) heading.append(el('span', 'staff-suspended-badge', '一時停止中'));
@@ -188,10 +196,6 @@ export function createPerformanceStaffScreen(authorization: AuthorizationPort, o
         for (const device of devices) registrations.append(el('li', '', `端末 ${device.deviceUid.slice(-8)} ／ ${deviceStatus(device, role)}`));
         details.append(el('summary', '', '端末の詳細'), registrations);
         entry.append(details);
-      }
-      if (role.participationState === 'removed') {
-        history.append(entry);
-        continue;
       }
       const allowed = role.humanUid !== view.snapshot.role.humanUid && !role.environmentRole &&
         (role.role === 'receptionist' || role.role === 'temporary' || (role.role === 'deputy' && view.snapshot.role.role === 'owner'));
@@ -206,7 +210,15 @@ export function createPerformanceStaffScreen(authorization: AuthorizationPort, o
       }
       cards.append(entry);
     }
-    if (former.length) cards.append(history);
+    if (former.length) {
+      history.append(historyList);
+      const canInvite = now < deadline && ['preparing', 'operating', 'stopped'].includes(view.snapshot.state);
+      if (canInvite && options.openInvitations) {
+        history.append(el('p', 'muted', '同じアカウントを再招待できます。再参加後は端末の承認が必要です。'),
+          button('スタッフ招待を開く', options.openInvitations, 'button secondary'));
+      }
+      cards.append(history);
+    }
     list.replaceChildren(cards);
     const count = view.inventory.roles.length - former.length;
     status.textContent = count ? `スタッフ ${count}人` : '参加済みのスタッフはいません。';
