@@ -358,6 +358,11 @@ export function createDeviceManagementScreen(
       const displayed = [];
       for (const device of view.inventory.devices) {
         if (humanUid && device.humanUid !== humanUid) continue;
+        const role = roles.get(device.humanUid);
+        if (role?.participationState === 'removed' || role?.participationId !== device.participationId) {
+          history.push(device);
+          continue;
+        }
         const previous = enrollment?.permits?.[device.deviceUid];
         if (device.retired && previous?.stage === 'approved') {
           history.push(device);
@@ -409,7 +414,7 @@ export function createDeviceManagementScreen(
         card.append(heading, metadata, indicators);
         const controls = el('div', 'authentication-actions');
         if (!device.retired && !pending.length) {
-          if (!device.approved && role?.role !== 'owner') controls.append(button('承認', () => choose(device, 'approve')));
+          if (!device.approved && role?.active && role.role !== 'owner') controls.append(button('承認', () => choose(device, 'approve')));
           if (device.approved && !current) controls.append(button(device.active ? '停止' : '停止解除', () => choose(device, device.active ? 'stop' : 'resume'), device.active ? 'button caution' : 'button secondary'));
           if (current) card.append(el('p', 'muted', '使用中のこの端末は停止できません。停止は別の管理端末から行ってください。'));
           controls.append(button('廃止', () => choose(device, 'retire'), 'button danger'));
@@ -431,9 +436,17 @@ export function createDeviceManagementScreen(
       root.append(cards, retired);
       if (history.length) {
         const previous = el('details', 'device-retired');
-        previous.append(el('summary', '', `再承認前の端末登録の履歴（${history.length}件）`));
+        const priorParticipation = history.some(device => {
+          const role = roles.get(device.humanUid);
+          return role?.participationState === 'removed' || role?.participationId !== device.participationId;
+        });
+        const historyLabel = priorParticipation ? '以前の端末登録の履歴' : '再承認前の端末登録の履歴';
+        previous.append(el('summary', '', `${historyLabel}（${history.length}件）`));
         for (const device of history) {
-          previous.append(el('p', 'muted', `${label(device, view, roles.get(device.humanUid))} ／ 廃止済み`));
+          const role = roles.get(device.humanUid);
+          const reason = role?.participationState === 'removed' || role?.participationId !== device.participationId
+            ? '以前の公演参加' : '廃止済み';
+          previous.append(el('p', 'muted', `${label(device, view, role)} ／ ${reason}`));
         }
         root.append(previous);
       }

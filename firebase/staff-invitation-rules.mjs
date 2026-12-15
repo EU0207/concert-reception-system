@@ -114,7 +114,9 @@ function cancellation(change, manager) {
   const next = recipientAt(after, row);
   return `(${recentManager(before, manager)} && ${value(row, 'status')} === 'pending'
     && ${canManagePurpose(before, row)}
-    && (${value(prior, 'inviteId')} === ${id} && ${value(prior, 'acceptedUid')} === '' ? !${next}.exists()
+    && (${value(prior, 'inviteId')} === ${id}
+      ? (${value(prior, 'acceptedUid')} === '' ? !${next}.exists()
+        : (${equal(prior, next, ['inviteId', 'acceptedUid'])} && ${value(next, 'expiresAt')} === 0))
       : (${equal(prior, next, ['inviteId', 'acceptedUid', 'expiresAt'])}))
     && ${consume(change)})`;
 }
@@ -124,9 +126,12 @@ function reserveRecipient(before, after, row, id) {
   const prior = recipientAt(before, row);
   const next = recipientAt(after, row);
 
-  return `(!${prior}.exists() || (${value(prior, 'acceptedUid')} === ''
+  const uid = value(prior, 'acceptedUid');
+  const previousRole = `${before}.child('roles').child(${uid})`;
+
+  return `(!${prior}.exists() || ((${uid} === '' || ${value(previousRole, 'participationState')} === 'removed')
     && (${value(prior, 'inviteId')} === ${id} || ${value(prior, 'expiresAt')} <= now)))
-    && ${value(next, 'inviteId')} === ${id} && ${value(next, 'acceptedUid')} === ''
+    && ${value(next, 'inviteId')} === ${id} && ${value(next, 'acceptedUid')} === (${prior}.exists() ? ${uid} : '')
     && ${value(next, 'expiresAt')} === ${value(row, 'expiresAt')}`;
 }
 
@@ -168,10 +173,17 @@ function acceptance({ before, after, postEnvironment, id, digest, uid, performan
   return `(${invitee(previous)} && auth.uid === ${uid} && ${open(link, before, digest)}
     && ${value(link, 'inviteId')} === ${id} && ${value(link, 'performanceId')} === ${performanceId}
     && ${consume({ before, after, postEnvironment, id, digest })}
-    && (!${priorRecipient}.exists() || (${value(priorRecipient, 'inviteId')} === ${id} && ${value(priorRecipient, 'acceptedUid')} === ''))
+    && (!${priorRecipient}.exists() || (${value(priorRecipient, 'inviteId')} === ${id}
+      && ${value(priorRecipient, 'acceptedUid')} === (${priorRole}.exists() ? ${uid} : '')))
     && ${value(nextRecipient, 'inviteId')} === ${id} && ${value(nextRecipient, 'acceptedUid')} === ${uid}
     && ${value(nextRecipient, 'expiresAt')} === 0
-    && !${priorRole}.exists() && ${revision} === 1
+    && (!${priorRole}.exists() ? (${revision} === 1 && ${value(role, 'participationId')} === null
+      && ${value(role, 'participationState')} === null && ${value(role, 'participationRevision')} === null)
+      : (${value(priorRole, 'participationState')} === 'removed' && ${value(priorRecipient, 'acceptedUid')} === ${uid}
+        && ${revision} === ${value(priorRole, 'revision')} + 1
+        && ${value(role, 'participationId')} === ${id} && ${value(role, 'participationState')} === 'active'
+        && ${value(role, 'participationRevision')} === ${value(priorRole, 'participationRevision')} + 1))
+    && ${value(role, 'participationOperationId')} === null
     && ${value(role, 'environmentId')} === $environmentId && ${value(role, 'performanceId')} === ${performanceId}
     && ${value(role, 'humanUid')} === ${uid} && ${value(role, 'lastOperationId')} === ${id}
     && ${value(role, 'candidateInviteId')} === (${value(previous, 'purpose')} === 'deputyCandidate' ? ${id} : null)
@@ -241,11 +253,13 @@ export function invitationPerformanceRules({ manager, integer }) {
     },
     recipients: {
       $emailKey: record(['inviteId', 'expiresAt', 'acceptedUid'], manager,
-        `(${recipientUid} === '' && ${recipientRow}.exists() && $emailKey === ${recipientKey(recipientRow)}
+        `(${recipientRow}.exists() && $emailKey === ${recipientKey(recipientRow)}
           && ${issuance(performanceRoot, recipientId, recipientRow, oldRecipientRow, manager, integer)}
           && ${reserveRecipient(performanceRoot, post, recipientRow, recipientId)})
         || (${recipientUid} !== '' && ${oldRecipientRow}.exists() && $emailKey === ${recipientKey(oldRecipientRow)}
-          && ${acceptance(recipientChange(recipientId, recipientUid))})`,
+          && ${acceptance(recipientChange(recipientId, recipientUid))})
+        || (${recipientUid} !== '' && ${oldRecipientRow}.exists() && $emailKey === ${recipientKey(oldRecipientRow)}
+          && ${cancellation(recipientChange(recipientId, recipientUid), manager)})`,
         `${value('data', 'acceptedUid')} === ''
           && $emailKey === ${recipientKey(rowAt(performanceRoot, value('data', 'inviteId')))}
           && ${cancellation(recipientChange(value('data', 'inviteId'), 'auth.uid'), manager)}`),

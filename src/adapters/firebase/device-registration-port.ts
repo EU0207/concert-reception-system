@@ -47,7 +47,7 @@ export function createDeviceRegistrationPort(context: Context) {
   }
 
   /** 本人と保存領域を結んだ仮登録を作成・更新する。 */
-  async function request(): Promise<DeviceRegistrationRequest> {
+  async function request(participationId?: string): Promise<DeviceRegistrationRequest> {
     const human = await context.verify();
     const [device, previous] = (await Promise.all([
       read(context.deviceDatabase, `devices/${context.deviceUid}`),
@@ -69,6 +69,7 @@ export function createDeviceRegistrationPort(context: Context) {
       previous?.storageEpoch ?? crypto.randomUUID(),
       now,
       previous,
+      participationId,
     );
 
     await set(
@@ -129,6 +130,7 @@ export function createDeviceRegistrationPort(context: Context) {
           device.approved === false &&
           device.retired === false &&
           device.storageEpoch === request.storageEpoch &&
+          device.participationId === request.participationId &&
           device.humanUid === human.uid,
         'DEVICE_ALREADY_REGISTERED',
       );

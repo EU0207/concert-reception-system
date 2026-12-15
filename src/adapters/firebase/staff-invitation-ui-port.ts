@@ -25,7 +25,7 @@ export function createStaffInvitationUiPort(
   }
 
   /** 管理者が許可した旧端末から再申請を進め、承認された資格を選択する。 */
-  async function reenrollment(old: Awaited<ReturnType<typeof createAuthorizationPort>>, device: FirebasePrincipals, performanceId: string, submit: boolean) {
+  async function reenrollment(old: Awaited<ReturnType<typeof createAuthorizationPort>>, device: FirebasePrincipals, performanceId: string, submit: boolean, participationId?: string) {
     const scope = { environmentId, performanceId };
     const permit = await old.deviceReenrollment.currentPermit();
     if (!permit) return 'retired';
@@ -40,14 +40,14 @@ export function createStaffInvitationUiPort(
     try {
       const state = await candidate.registration.status();
       if (permit.stage === 'approved' && state !== 'unregistered' && state !== 'pending') {
-        rememberReenrolledDevice(replacement);
+        rememberReenrolledDevice(replacement, participationId);
         return state;
       }
       if (state === 'pending') return state;
       if (state !== 'unregistered') return 'retired';
       if (!submit) return 'reapplicationAvailable';
 
-      await candidate.registration.request();
+      await candidate.registration.request(participationId);
       if (permit.stage === 'allowed') await old.deviceReenrollment.claim(permit, await ensureDeviceIdentity(replacement));
       await candidate.registration.bindHuman();
       return 'pending';
@@ -58,16 +58,26 @@ export function createStaffInvitationUiPort(
 
   /** 元の端末を維持し、再申請の資格を公演準備に使うのは承認後に限定する。 */
   async function requestDevice(performanceId: string, submit: boolean) {
+    const role = await (await invitationPort()).currentRole(performanceId);
+    if (role?.participationState === 'suspended') return 'participationSuspended';
+    if (!role?.active) return 'participationUnavailable';
+    const { participationId } = role;
     await principals.humanAuth.authStateReady();
-    const device = selectPerformanceDevicePrincipals(principals, performanceId);
+    const remembered = selectPerformanceDevicePrincipals(principals, performanceId, participationId);
+    const device = participationId && !remembered.reenrollment
+      ? createReenrolledDevicePrincipals(principals, performanceId, participationId) : remembered;
+    if (device !== remembered) await ensureDeviceIdentity(device);
     const authorization = await createAuthorizationPort(device, { environmentId, performanceId }, options);
     try {
       const status = await authorization.registration.status();
-      if (status === 'retired') return await reenrollment(authorization, device, performanceId, submit);
-      if (status !== 'unregistered') return status;
+      if (status === 'retired') return await reenrollment(authorization, device, performanceId, submit, participationId);
+      if (status !== 'unregistered') {
+        if (participationId && (status === 'approved' || status === 'stopped')) rememberReenrolledDevice(device, participationId);
+        return status;
+      }
 
       requireValue(!submit, 'REENROLLMENT_NOT_AVAILABLE');
-      await authorization.registration.request();
+      await authorization.registration.request(participationId);
       await authorization.registration.bindHuman();
       return 'pending';
     } finally {

@@ -77,6 +77,7 @@ export function validateAuthorization(
       device.deviceUid === snapshot.deviceAuthUid &&
       session.deviceUid === snapshot.deviceAuthUid &&
       device.humanUid === role.humanUid &&
+      device.participationId === role.participationId &&
       session.humanUid === role.humanUid,
     'PRINCIPAL_MISMATCH',
   );
@@ -305,7 +306,8 @@ export function createPersonSession(
       expiresAt <= role.endsAt,
     'INVALID_SESSION_EXPIRY',
   );
-  requireValue(device.active && device.approved && !device.retired, 'DEVICE_UNAVAILABLE');
+  requireValue(device.active && device.approved && !device.retired &&
+    device.participationId === role.participationId, 'DEVICE_UNAVAILABLE');
 
   if (previous) {
     checkScope(previous, snapshot);

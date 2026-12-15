@@ -142,20 +142,22 @@ function reenrollmentKey(principals: FirebasePrincipals, performanceId: string) 
 }
 
 /** 通常の公演画面で、承認済みの資格が選択されていれば復元する。 */
-export function selectPerformanceDevicePrincipals(principals: FirebasePrincipals, performanceId: string) {
+export function selectPerformanceDevicePrincipals(principals: FirebasePrincipals, performanceId: string, participationId?: string) {
   if (principals.reenrollment) return principals;
   const key = reenrollmentKey(principals, performanceId);
   let permitId: string | null;
-  try { permitId = localStorage.getItem(key); }
+  try { permitId = localStorage.getItem(participationId ? `${key}:${participationId}` : key); }
   catch { return principals; }
   return isId(permitId) ? createReenrolledDevicePrincipals(principals, performanceId, permitId) : principals;
 }
 
 /** 承認済みであることを確認した端末だけを、公演で次に使う資格として保存する。 */
-export function rememberReenrolledDevice(principals: FirebasePrincipals) {
+export function rememberReenrolledDevice(principals: FirebasePrincipals, participationId?: string) {
   requireValue(principals.reenrollment, 'INVALID_REENROLLMENT_SCOPE');
   const { performanceId, permitId } = principals.reenrollment;
-  localStorage.setItem(reenrollmentKey(principals, performanceId), permitId);
+  const key = reenrollmentKey(principals, performanceId);
+  if (participationId) localStorage.setItem(`${key}:${participationId}`, permitId);
+  localStorage.setItem(key, permitId);
 }
 
 /** Googleのポップアップで本人をログインさせる。 */
