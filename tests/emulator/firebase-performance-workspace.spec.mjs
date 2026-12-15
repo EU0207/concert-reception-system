@@ -375,11 +375,16 @@ test('INV263-B01 公演詳細から参加・端末再申請・除外後の再招
     const suspension = page.getByRole('dialog', { name: '一時停止', exact: true });
     await expect(suspension.getByRole('button', { name: 'キャンセル' })).toBeFocused();
     await suspension.getByRole('button', { name: '一時停止', exact: true }).click();
+    const suspensionBadge = staffEntry.locator('.staff-card-heading').getByText('一時停止中', { exact: true });
+    await expect(suspensionBadge).toBeVisible();
+    await expect(suspensionBadge).toHaveCSS('background-color', 'rgb(252, 233, 236)');
     const resumePause = staffEntry.getByRole('button', { name: '一時停止を解除', exact: true });
     await expect(resumePause).toBeVisible();
     await resumePause.click();
     await page.getByRole('dialog', { name: '一時停止を解除' }).getByRole('button', { name: '一時停止を解除' }).click();
     await expect(pause).toBeVisible();
+    await expect(suspensionBadge).toBeHidden();
+    await expect(page.getByRole('heading', { name: '代表者1のアカウント', exact: true })).toBeVisible();
 
     await staff.getByRole('button', { name: 'この端末の承認を申請' }).click();
     await expect(staff.getByText('端末の承認待ちです。')).toBeVisible();

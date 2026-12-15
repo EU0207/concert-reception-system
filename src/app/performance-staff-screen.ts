@@ -46,6 +46,19 @@ function deviceStatus(device: DeviceGrant, role: RoleGrant) {
   return device.active ? '承認済み' : '停止中';
 }
 
+/** 取得済みのスタッフを役割ごとに採番し、同じ台帳では同じ番号を表示する。 */
+function staffAccountLabels(roles: RoleGrant[], now: number, deadline: number) {
+  const labels = new Map<string, { roleName: string; accountName: string }>();
+  const countByRole = new Map<string, number>();
+  for (const role of roles.toSorted((a, b) => a.humanUid.localeCompare(b.humanUid, 'en'))) {
+    const roleName = staffRoleDisplayName(role, now, deadline);
+    const number = (countByRole.get(roleName) ?? 0) + 1;
+    countByRole.set(roleName, number);
+    labels.set(role.humanUid, { roleName, accountName: `${roleName}${number}のアカウント` });
+  }
+  return labels;
+}
+
 /** 公演内の参加者を表示し、必要に応じて既存の端末管理へつなぐ。 */
 export function createPerformanceStaffScreen(authorization: AuthorizationPort, openDevices: () => void, options: Options = {}) {
   const root = el('section', 'panel stack');
@@ -140,12 +153,16 @@ export function createPerformanceStaffScreen(authorization: AuthorizationPort, o
     if (!view || !clock) return;
     const now = clock.now(), deadline = view.snapshot.staffDeadline;
     const grouped = staffDevices(view, now);
+    const labels = staffAccountLabels(view.inventory.roles, now, deadline);
     const cards = document.createDocumentFragment();
     const history = el('details', 'notice');
     const former = view.inventory.roles.filter(role => role.participationState === 'removed');
     history.append(el('summary', '', `公演から外したスタッフ（${former.length}人）`));
     for (const role of view.inventory.roles) {
-      const name = role.displayName || (role.humanUid === view.snapshot.role.humanUid ? authorization.identity().human?.displayName : '') || '表示名未登録';
+      const { roleName, accountName } = labels.get(role.humanUid)!;
+      const name = role.displayName?.trim() ||
+        (role.humanUid === view.snapshot.role.humanUid ? authorization.identity().human?.displayName?.trim() : '') || accountName;
+      const suspended = role.participationState === 'suspended';
       const entry = el('article', 'panel stack');
       const devices = grouped.get(role.humanUid) ?? [];
       const counts = new Map<string, number>();
@@ -157,9 +174,11 @@ export function createPerformanceStaffScreen(authorization: AuthorizationPort, o
       const summary = ['承認済み', '承認待ち', '停止中', '廃止済み', '前回の登録'].filter(state => counts.has(state))
         .map(state => `${state} ${counts.get(state)}台`).join(' ／ ');
       const state = role.participationState === 'removed' ? ' ／ 公演から除外済み'
-        : role.participationState === 'suspended' ? ' ／ 一時停止中' : role.active ? '' : ' ／ 権限停止中';
-      entry.append(el('h3', '', name),
-        el('p', 'muted', staffRoleDisplayName(role, now, deadline) + state),
+        : !suspended && !role.active ? ' ／ 権限停止中' : '';
+      const heading = el('div', 'staff-card-heading');
+      heading.append(el('h3', '', name));
+      if (suspended) heading.append(el('span', 'staff-suspended-badge', '一時停止中'));
+      entry.append(heading, el('p', 'muted', roleName + state),
         el('p', '', summary || '端末申請なし'));
 
       if (devices.length) {
