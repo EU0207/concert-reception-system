@@ -196,6 +196,48 @@ test('PUBLISH104-S03 確定済み座席を暗号化保存し、再読込みと�
   expect(layoutReads).toEqual([]);
 });
 
+test('TICKET112-S01 確定座席から作った発券案を暗号化し、再読込み後も同じ操作IDと資格を復元する', async ({ page }) => {
+  const { scope, settings, actual, deviceUid } = await verifyInitialSeatPublication(page, false);
+  const operationId = randomUUID(), attendeeId = randomUUID();
+  const ownerUid = actual.operations[actual.head.operationId].humanUid;
+  const storageEpoch = actual.devices[deviceUid].storageEpoch;
+  const binding = { ...scope, humanUid: ownerUid, deviceUid, storageEpoch };
+  const first = await page.evaluate(async ({ binding, operationId, attendeeId }) => {
+    const { prepareTicketCredential } = await import('/src/domain/seats/ticket-credential.ts');
+    const { planTicketIssue } = await import('/src/domain/seats/ticket-issue.ts');
+    const { createTicketIssueJournal } = await import('/src/storage/ticket-issue-journal.ts');
+    const confirmed = await window.confirmedSeatPort.readConfirmedLayout();
+    const seat = confirmed.sections[0].seats[0];
+    const scope = { environmentId: binding.environmentId, performanceId: binding.performanceId };
+    // 来場者と割当だけを架空入力にし、確定座席は通常SDKで取得したデータを使う。
+    const candidate = prepareTicketCredential(scope, { ...scope, attendeeId, active: true },
+      { ...scope, attendeeId, seatId: seat.seatId, fixed: false, revision: 1 }, confirmed);
+    const plan = planTicketIssue(operationId, candidate, { commitRevision: 1, controlRevision: 1, state: 'preparing',
+      ticket: null, credential: null, code: null }, { kind: 'initial' });
+    const journal = createTicketIssueJournal(binding, () => {});
+    await journal.save(plan);
+    return plan;
+  }, { binding, operationId, attendeeId });
+
+  await page.reload();
+  await page.waitForFunction(() => window.deviceFixtureReady === true);
+  const restored = await page.evaluate(async ({ binding, operationId, settings }) => {
+    const { createFirebasePrincipals } = await import('/src/adapters/firebase/principals.ts');
+    const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
+    const { createTicketIssueJournal } = await import('/src/storage/ticket-issue-journal.ts');
+    const { createAuthorizationOperationJournal } = await import('/src/storage/authorization-operations.ts');
+    const principals = createFirebasePrincipals(settings, 9291);
+    const port = await createAuthorizationPort(principals, binding, { emulatorDatabasePort: 9100 });
+    await port.fetchCurrent();
+    const journal = createTicketIssueJournal(binding, () => {});
+    const plan = await journal.read(operationId);
+    const changed = { ...plan, expectedCommitRevision: 2 };
+    const rejected = await journal.save(changed).catch(error => error.message);
+    return { plan, rejected, leakedToAuthorization: (await createAuthorizationOperationJournal(binding).list(() => {})).includes(operationId) };
+  }, { binding, operationId, settings });
+  expect(restored).toEqual({ plan: first, rejected: 'OPERATION_ID_REUSED', leakedToAuthorization: false });
+});
+
 test('SHARE104-S01 未採番と5画像を通常SDKで共有し、応答喪失・明示再開と独立端末での復元を確認する', async ({ page, browser }) => {
   test.setTimeout(90000);
   const partReads = [];

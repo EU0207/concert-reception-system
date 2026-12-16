@@ -1,4 +1,4 @@
-// 認可変更の固定入力をIndexedDBへ暗号化保存し、同じ操作IDで読み出す。
+// 固定した操作入力を用途別に暗号化保存し、同じ操作IDで読み出す。
 
 import { openDeviceDatabase } from './device-database.ts';
 import { encryptRecord, decryptRecord } from './device-vault.ts';
@@ -14,7 +14,10 @@ export interface AuthorizationOperationJournal {
 /** 認可変更の固定入力を暗号化保存・読取りする窓口を作る。 */
 export function createAuthorizationOperationJournal(
   scope: DeviceKeyScope,
+  recordKind: 'authorization-operation' | 'ticket-issue-operation' = 'authorization-operation',
 ): AuthorizationOperationJournal {
+  // 既存の認可操作のキーを維持し、資格生成の固定入力だけに用途を付ける。
+  const prefix = recordKind === 'authorization-operation' ? [] : [recordKind];
   /** 操作IDを、公演・端末に結んだ暗号化レコード識別子へ変換する。 */
   const identity = (operationId: string): RecordIdentity => {
     requireValue(isId(operationId), 'INVALID_OPERATION_ID');
@@ -22,7 +25,7 @@ export function createAuthorizationOperationJournal(
     return {
       ...scope,
       schemaVersion: 1,
-      recordKind: 'authorization-operation',
+      recordKind,
       recordId: operationId,
       dataRevision: 1,
     };
@@ -30,7 +33,7 @@ export function createAuthorizationOperationJournal(
 
   /** 公演・端末と操作IDから、端末内保存の検索キーを作る。 */
   const key = (operationId: string) =>
-    JSON.stringify([scope.environmentId, scope.performanceId, scope.deviceUid, operationId]);
+    JSON.stringify([...prefix, scope.environmentId, scope.performanceId, scope.deviceUid, operationId]);
 
   /** 操作IDに対応する暗号化済みレコードをIndexedDBから読む。 */
   async function readRecord(operationId: string): Promise<EncryptedRecord | null> {
@@ -151,8 +154,11 @@ export function createAuthorizationOperationJournal(
           if (!item) return;
           try {
             const values: unknown = JSON.parse(String(item.key));
-            if (Array.isArray(values) && values.length === 4 && values[0] === scope.environmentId &&
-              values[1] === scope.performanceId && values[2] === scope.deviceUid && isId(values[3])) result.push(values[3]);
+            if (Array.isArray(values) && values.length === 4 + prefix.length) {
+              const [environmentId, performanceId, deviceUid, operationId] = values.slice(prefix.length);
+              if ((!prefix.length || values[0] === recordKind) && environmentId === scope.environmentId &&
+                performanceId === scope.performanceId && deviceUid === scope.deviceUid && isId(operationId)) result.push(operationId);
+            }
             item.continue();
           } catch { transaction.abort(); }
         };
