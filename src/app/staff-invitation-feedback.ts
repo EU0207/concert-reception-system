@@ -6,10 +6,13 @@ const checkFailed = '招待を確認できませんでした。通信状態を�
 /** 招待の拒否と、通信などで結果を確認できなかった場合を区別する。 */
 export function invitationFeedback(cause: unknown, checkRecipient = false): string | undefined {
   const message = cause instanceof Error ? cause.message : '';
+  const errorCode = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+  if (errorCode === 'INVITATION_RECENT_AUTH_REQUIRED') {
+    return '任命の受理には最近の本人確認が必要です。ログアウトし、招待されたメールアドレスでログインし直してください。';
+  }
   if (message === 'INVITATION_CHECK_FAILED') return checkFailed;
-  const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
   // RTDBの単件取得は拒否をcodeなしのErrorとして返す場合がある。
-  if (code !== 'PERMISSION_DENIED' && code !== 'permission-denied'
+  if (errorCode !== 'PERMISSION_DENIED' && errorCode !== 'permission-denied'
     && message !== 'INVITATION_NOT_AVAILABLE' && !/^permission[ _-]denied[.!]?$/i.test(message)) return undefined;
 
   return checkRecipient

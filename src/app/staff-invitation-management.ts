@@ -32,7 +32,7 @@ export function createStaffInvitationManagement(
       },
       onInvalidate: authorization.onInvalidate,
       renewVerification,
-    }, publicUrl, () => openDevices(), openStaff);
+    }, publicUrl, () => openDevices(), openStaff, performanceName);
     current = screen;
     element.replaceChildren(screen.element);
   }

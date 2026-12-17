@@ -9,7 +9,7 @@ const same = (keys, before, after) =>
 
 const participationFields = ['participationId', 'participationState', 'participationRevision', 'participationOperationId'];
 const roleFields = ['environmentId', 'performanceId', 'humanUid', 'role', 'startsAt', 'endsAt',
-  'displayName', 'candidateInviteId', 'environmentRole', 'environmentRoleRevision', 'lastOperationId', 'participationId'];
+  'displayName', 'candidateInviteId', 'invitedDeputyInviteId', 'environmentRole', 'environmentRoleRevision', 'lastOperationId', 'participationId'];
 const operations = 'staffParticipationOperations';
 const intents = 'staffRemovalIntents';
 const uuid = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/';

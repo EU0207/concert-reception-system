@@ -250,7 +250,8 @@ export function createDeputyManagerScreen(
           () => edit(target)));
       }
       detail.append(actions);
-    } else if (staffActivation) {
+    } else if (staffActivation || status.acceptedInvitation) {
+      if (status.acceptedInvitation) detail.append(el('p', 'notice', '端末の追加準備待ち'));
       detail.append(summary(performanceName, status.request), actionGroup(latest,
         button('任命を取り消す', () => finish(target, status.request, 'cancel'), 'button secondary')));
     }

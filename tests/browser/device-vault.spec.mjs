@@ -15,6 +15,62 @@ const identity = {
   dataRevision: 1,
 };
 
+test('DA352-T04 端末の追加準備を検証して暗号化保存し、再訪時に同じ内容を再取得しない', async ({ page }) => {
+  const result = await page.evaluate(async (scope) => {
+    const { prepareRoleDeviceData } = await import('/src/storage/role-device-preparation.ts');
+    const { ensureDeviceKey } = await import('/src/storage/device-vault.ts');
+    const { openDeviceDatabase } = await import('/src/storage/device-database.ts');
+    const { createAuthorizationOperationJournal } = await import('/src/storage/authorization-operations.ts');
+    await ensureDeviceKey(scope, true);
+    const payload = '[{"name":"架空準備データ"}]';
+    const bytes = new TextEncoder().encode(payload);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const sha256 = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+    const manifest = { ...scope, preparationId: crypto.randomUUID(), appointmentId: crypto.randomUUID(),
+      invitationRevision: 2, roleRevision: 1, recordCount: 1, byteLength: bytes.byteLength, sha256,
+      dataVersion: { commitRevision: 0, layoutRevision: 1, viewRevision: 0, calendarRevision: 1 } };
+    let downloads = 0, allowed = true;
+
+    /** 通信中や保存後の再試行に、現在認可を適用する。 */
+    function assertAuthorized() {
+      if (!allowed) throw Error('revoked');
+    }
+
+    /** 同じ内容を再取得したか、正しい準備IDで記録の再利用を確認する。 */
+    async function fetchPayload() {
+      downloads++;
+      return payload;
+    }
+
+    const first = await prepareRoleDeviceData(scope, manifest, fetchPayload, assertAuthorized);
+    const retry = await prepareRoleDeviceData(scope, manifest, fetchPayload, assertAuthorized);
+    const changed = await prepareRoleDeviceData(scope, { ...manifest, roleRevision: 2 }, fetchPayload, assertAuthorized)
+      .then(() => false, error => error.code === 'ROLE_PREPARATION_BINDING_MISMATCH');
+    const otherDevice = await prepareRoleDeviceData({ ...scope, deviceUid: 'another-device' }, manifest, fetchPayload, assertAuthorized)
+      .then(() => false, error => error.code === 'INVALID_ROLE_PREPARATION');
+    const wrongData = await prepareRoleDeviceData(scope, { ...manifest, preparationId: crypto.randomUUID() },
+      async () => payload.replace('架空', '別の'), assertAuthorized)
+      .then(() => false, error => error.code === 'ROLE_PREPARATION_CONTENT_MISMATCH');
+    const interrupted = await prepareRoleDeviceData(scope, { ...manifest, preparationId: crypto.randomUUID() },
+      async () => { allowed = false; return payload; }, assertAuthorized)
+      .then(() => false, error => error.message === 'revoked');
+    allowed = true;
+    const db = await openDeviceDatabase();
+    const records = await new Promise((resolve, reject) => {
+      const request = db.transaction('rolePreparations').objectStore('rolePreparations').getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    const journal = createAuthorizationOperationJournal(scope);
+    return { sameResult: first.preparationId === retry.preparationId, downloads, changed, otherDevice, wrongData,
+      interrupted, stored: records.length, encrypted: records[0]?.algorithm === 'AES-GCM' && !JSON.stringify(records).includes(payload),
+      ordinaryOperations: await journal.list(assertAuthorized) };
+  }, scope);
+  expect(result).toEqual({ sameResult: true, downloads: 1, changed: true, otherDevice: true, wrongData: true,
+    interrupted: true, stored: 1, encrypted: true, ordinaryOperations: [] });
+});
+
 test('AUTH110-B07 認可変更の固定入力を暗号化保全し、同じIDの別入力と途中失効を拒否する', async ({
   page,
 }) => {

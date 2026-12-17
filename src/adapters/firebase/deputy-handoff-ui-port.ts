@@ -8,7 +8,7 @@ import { ensureDeviceKey } from '../../storage/device-vault.ts';
 import { createAuthorizationOperationJournal } from '../../storage/authorization-operations.ts';
 import { authorizeOnline, validateAuthorization } from '../../domain/authorization/policy.ts';
 import { requireValue } from '../../domain/seats/validation.ts';
-import type { DeputyManagerPort, DeputyStaffPort, DeputyChange } from '../../app/deputy-handoff-types.ts';
+import type { DeputyManagerPort, DeputyStaffPort, DeputyChange, DeputyStatus } from '../../app/deputy-handoff-types.ts';
 
 type AuthorizationPort = Awaited<ReturnType<typeof createAuthorizationPort>>;
 
@@ -45,8 +45,16 @@ export function createDeputyManagerPort(authorization: AuthorizationPort, bindin
 
   return {
     /** 選択した人の現在の案を照会する。親パスの一覧読取りは行わない。 */
-    async status(uid) {
-      return authorization.roles.deputyStatus(uid);
+    async status(uid): Promise<DeputyStatus | null> {
+      const prior = await authorization.roles.deputyStatus(uid);
+      if (prior) return prior;
+      const appointment = await authorization.staffInvitations.appointmentFor(uid);
+      if (!appointment || appointment.endsAt <= Date.now()) return null;
+      return {
+        request: { operationId: appointment.invitationId, expectedRevision: appointment.roleRevision,
+          startsAt: appointment.startsAt, endsAt: appointment.endsAt },
+        confirmed: true, acceptedInvitation: true,
+      };
     },
 
     /** 案を固定してから発行し、競合時にはすでにある案を表示する。 */
@@ -77,6 +85,10 @@ export function createDeputyManagerPort(authorization: AuthorizationPort, bindin
         const result = await authorization.roles.receipt('roleChange', operationId);
         if (result?.targetUid === uid) return result.status;
         const pending = await authorization.roles.deputyStatus(uid);
+        if (!pending && action === 'cancel') {
+          await authorization.staffInvitations.cancelAppointment(uid, operationId);
+          return 'cancelled';
+        }
         requireValue(pending?.request.operationId === operationId, 'ROLE_REQUEST_MISSING');
         requireValue(action === 'cancel' || pending.confirmed, 'PASSWORD_IDENTITY_REQUIRED');
         requireValue(pending.request.actorUid === binding.humanUid && pending.request.actorDeviceUid === binding.deviceUid,

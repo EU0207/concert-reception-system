@@ -1,4 +1,4 @@
-// 認可変更の固定入力をIndexedDBへ暗号化保存し、同じ操作IDで読み出す。
+// 認可変更の固定入力と役割の準備用データを、それぞれの保存領域へ暗号化して保存する。
 
 import { openDeviceDatabase } from './device-database.ts';
 import { encryptRecord, decryptRecord } from './device-vault.ts';
@@ -15,6 +15,20 @@ export interface AuthorizationOperationJournal {
 export function createAuthorizationOperationJournal(
   scope: DeviceKeyScope,
 ): AuthorizationOperationJournal {
+  return createEncryptedJournal(scope, 'authorizationOperations', 'authorization-operation');
+}
+
+/** 役割の準備用データを、変更操作や業務データとは別の領域に保持する。 */
+export function createRolePreparationJournal(scope: DeviceKeyScope): AuthorizationOperationJournal {
+  return createEncryptedJournal(scope, 'rolePreparations', 'role-preparation');
+}
+
+/** 保存先と用途を分けながら、同じIDでの再試行と認可確認を共通化する。 */
+function createEncryptedJournal(
+  scope: DeviceKeyScope,
+  storeName: 'authorizationOperations' | 'rolePreparations',
+  recordKind: 'authorization-operation' | 'role-preparation',
+): AuthorizationOperationJournal {
   /** 操作IDを、公演・端末に結んだ暗号化レコード識別子へ変換する。 */
   const identity = (operationId: string): RecordIdentity => {
     requireValue(isId(operationId), 'INVALID_OPERATION_ID');
@@ -22,7 +36,7 @@ export function createAuthorizationOperationJournal(
     return {
       ...scope,
       schemaVersion: 1,
-      recordKind: 'authorization-operation',
+      recordKind,
       recordId: operationId,
       dataRevision: 1,
     };
@@ -38,8 +52,8 @@ export function createAuthorizationOperationJournal(
 
     try {
       return await new Promise((resolve, reject) => {
-        const transaction = database.transaction('authorizationOperations', 'readonly');
-        const request = transaction.objectStore('authorizationOperations').get(key(operationId));
+        const transaction = database.transaction(storeName, 'readonly');
+        const request = transaction.objectStore(storeName).get(key(operationId));
 
         transaction.oncomplete = () => resolve(request.result ?? null);
         transaction.onabort = () => reject(new Error('AUTHORIZATION_OPERATION_READ_FAILED'));
@@ -96,10 +110,10 @@ export function createAuthorizationOperationJournal(
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const transaction = database.transaction('authorizationOperations', 'readwrite', {
+        const transaction = database.transaction(storeName, 'readwrite', {
           durability: 'strict',
         });
-        const store = transaction.objectStore('authorizationOperations');
+        const store = transaction.objectStore(storeName);
         const request = store.get(key(operationId));
         let failure: unknown;
 
@@ -144,8 +158,8 @@ export function createAuthorizationOperationJournal(
     try {
       const ids = await new Promise<string[]>((resolve, reject) => {
         const result: string[] = [];
-        const transaction = database.transaction('authorizationOperations', 'readonly');
-        const cursor = transaction.objectStore('authorizationOperations').openKeyCursor();
+        const transaction = database.transaction(storeName, 'readonly');
+        const cursor = transaction.objectStore(storeName).openKeyCursor();
         cursor.onsuccess = () => {
           const item = cursor.result;
           if (!item) return;
