@@ -177,22 +177,30 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     const candidatesNow=candidates();
     const available=new Set(candidatesNow.map(row=>row.personId));
     const selectionCount=el('span','muted',selected.size+'人を選択中');
-    const chooseAll=button('全て選択',()=>{selected=new Set(candidatesNow.map(row=>row.personId));proposal=[];render()},'button secondary');
-    const clear=button('選択を解除',()=>{selected.clear();proposal=[];render()},'button secondary');
+    const selectAll=el('input');
+    selectAll.type='checkbox';
+    selectAll.setAttribute('aria-label','対象のお客様をすべて選択・解除');
+    const rowCheckboxes=new Map<string,HTMLInputElement>();
+    selectAll.addEventListener('change',()=>{
+      selected=selectAll.checked ? new Set(candidatesNow.map(row=>row.personId)) : new Set();
+      if(proposal.length){proposal=[];render();}else updateSelection();
+    });
     const planButton=button('一括割当案を作成',prepare,'button secondary');
     const execute=button(mode==='assignment'?'席設定を確定':'選択したお客様のQR資格を発行',confirm);
     const refresh=button('最新の情報を確認',()=>{void open()},'button secondary');
     /** 選択数と操作ボタンの状態を同期する。 */
     function updateSelection(){
       selectionCount.textContent=selected.size+'人を選択中';
-      chooseAll.disabled=busy||Boolean(pending)||!candidatesNow.length;
-      clear.disabled=busy||Boolean(pending)||!selected.size;
+      selectAll.checked=candidatesNow.length>0&&selected.size===candidatesNow.length;
+      selectAll.indeterminate=selected.size>0&&selected.size<candidatesNow.length;
+      selectAll.disabled=busy||Boolean(pending)||!candidatesNow.length;
+      for(const [personId,checkbox] of rowCheckboxes)checkbox.checked=selected.has(personId);
       planButton.disabled=busy||Boolean(pending)||!selected.size;
       execute.disabled=busy||Boolean(pending)||(mode==='assignment'?!proposal.length:!selected.size);
       refresh.disabled=busy||Boolean(pending);
     }
     updateSelection();
-    actions.append(actionGroup(chooseAll,clear,selectionCount),feedback.element);
+    actions.append(selectionCount,feedback.element);
     if(pending){
       const checkButton=button('確定結果を確認',()=>{void check()},'button secondary');
       const retry=button('同じ操作を再開',()=>{void submit()});
@@ -205,7 +213,11 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     actions.append(status);
     element.append(actions);
     const table=el('table','assignment-table'),header=el('thead'),headerRow=el('tr');
-    for(const name of ['選択','お客様','席','状態'])headerRow.append(el('th','',name));
+    const selectionHeader=el('th');
+    selectionHeader.scope='col';
+    selectionHeader.append(selectAll);
+    headerRow.append(selectionHeader);
+    for(const name of ['お客様','席','状態'])headerRow.append(el('th','',name));
     header.append(headerRow);table.append(header);
     const tbody=el('tbody');
     const planned=new Map(proposal.map(row=>[row.personId,row.seatId]));
@@ -219,6 +231,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
         if(checkbox.checked)selected.add(row.personId);else selected.delete(row.personId);
         if(proposal.length){proposal=[];render();}else updateSelection();
       });
+      rowCheckboxes.set(row.personId,checkbox);
       selectionCell.append(checkbox);
       const nameCell=el('td');nameCell.append(el('strong','',row.buyerName));
       if(row.displayName!==row.buyerName)nameCell.append(el('small','muted','表示名 '+row.displayName));
