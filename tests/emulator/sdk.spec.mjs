@@ -400,6 +400,34 @@ test('TICKET112-S03 確定名簿を席へ割当し、初回QR資格を一体確�
   expect(afterReload.event).toEqual(actual.event);
 });
 
+test('TICKET112-S04 同じ席と来場者への同時確定を一件だけ受理する', async ({ page }) => {
+  const { rootUrl,query,expectedSeats } = await verifyInitialSeatPublication(page,false);
+  const result = await page.evaluate(async (seatId) => {
+    const customer = window.customerPort, port = window.assignmentTicketPort;
+    const inputs = ['架空太郎','架空花子'].map(name=>({name,personId:crypto.randomUUID(),buyerId:crypto.randomUUID()}));
+    await customer.registerBatch(crypto.randomUUID(),inputs,await customer.basis());
+    const layout = await port.readConfirmedLayout();
+    const assigned = await Promise.allSettled(inputs.map(row=>port.assignInitial(crypto.randomUUID(),row.personId,seatId,layout)));
+    const winner = assigned.find(item=>item.status==='fulfilled');
+    if (!winner) throw Error('NO_ASSIGNMENT_WINNER');
+    const personId = winner.value.personId;
+    const issues = await Promise.allSettled([crypto.randomUUID(),crypto.randomUUID()].map(id=>port.issueInitial(id,personId,seatId,layout)));
+    const ticket = issues.find(item=>item.status==='fulfilled');
+    if (!ticket) throw Error('NO_ISSUE_WINNER');
+    return { personId,otherId:inputs.find(row=>row.personId!==personId).personId,credentialId:ticket.value.credentialId,
+      assignments:assigned.map(item=>item.status).sort(),issues:issues.map(item=>item.status).sort() };
+  },expectedSeats[0].seatId);
+  expect(result.assignments).toEqual(['fulfilled','rejected']);
+  expect(result.issues).toEqual(['fulfilled','rejected']);
+  const actual = await (await fetch(`${rootUrl}.json?${query}`,{headers:{authorization:'Bearer owner'}})).json();
+  expect(actual.event.seats[expectedSeats[0].seatId].personId).toBe(result.personId);
+  expect(actual.event.people[result.otherId].seatId).toBe('none');
+  expect(actual.event.tickets[result.personId].activeCredentialId).toBe(result.credentialId);
+  expect(Object.keys(actual.event.operations)).toHaveLength(2);
+  expect(Object.keys(actual.event.credentials)).toHaveLength(1);
+  expect(Object.keys(actual.event.codes)).toHaveLength(1);
+});
+
 test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
   await verifyInitialSeatPublication(page, false);
 });
