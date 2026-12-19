@@ -244,6 +244,11 @@ export function authorizationRules() {
   const business = performanceBusinessInitializationRules({ root, manager, integer });
   const customers = customerRegistrationRules({ root, manager });
   const assignmentTickets = assignmentTicketRules({ root, manager });
+  const managementPage = `${manager} && query.orderByKey && query.limitToFirst > 0 && query.limitToFirst <= 100`;
+  customers.event.people['.read'] = managementPage;
+  customers.event.profiles['.read'] = managementPage;
+  customers.customer.buyers['.read'] = managementPage;
+  customers.customer.personBuyers['.read'] = managementPage;
   const person = customers.event.people.$personId;
   person['.write'] = `(${person['.write']}) || (${assignmentTickets.personWrite})`;
   const { controlWrites, receptionStopAudits } = receptionStopRules({ root, manager, integer, strictRecord });
@@ -287,7 +292,7 @@ export function authorizationRules() {
         count: { '.read': manager, '.write': customers.countWrite },
         byOrder: { $order: { '.write': customers.orderWrite, '.validate': `${root}.child('event').exists()` } },
       },
-      reception: { ...assignmentTickets.reception,
+      reception: { ...assignmentTickets.reception, '.read': managementPage,
         '0000000000': { '.write': `(${customers.markerWrite}) || (${assignmentTickets.markerWrite})` } },
     },
     receptionStopAudits,

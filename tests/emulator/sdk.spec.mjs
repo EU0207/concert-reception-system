@@ -428,6 +428,64 @@ test('TICKET112-S04 同じ席と来場者への同時確定を一件だけ受理
   expect(Object.keys(actual.event.codes)).toHaveLength(1);
 });
 
+test('TICKET112-S05 一括割当・一括発券を各一回の更新で確定し、欠落行を拒否する', async ({page})=>{
+  const requests=[];
+  page.on('websocket',socket=>{
+    if(new URL(socket.url()).port!=='9100') return;
+    socket.on('framesent',({payload})=>{
+      if(typeof payload!=='string'||!payload.startsWith('{')||!payload.endsWith('}')) return;
+      try {
+        const request=JSON.parse(payload).d;
+        if(request?.a==='g'&&typeof request.b?.p==='string') requests.push(request.b.p);
+      } catch { /* 大きなフレームは計測対象の短い取得要求ではない。 */ }
+    });
+  });
+  const {rootUrl,query,scope,expectedSeats}=await verifyInitialSeatPublication(page,false);
+  const result=await page.evaluate(async ({scope,seatIds})=>{
+    const {getFictionalDeviceDatabase,ref,update,serverTimestamp}=await import('/tests/emulator/sdk-fixture.mjs');
+    const db=getFictionalDeviceDatabase(window.testPrincipals),root=`environments/${scope.environmentId}/performances/${scope.performanceId}`;
+    const customer=window.customerPort,port=window.assignmentTicketPort;
+    const input=seatIds.map((_,n)=>({name:'架空'+(n+1),personId:crypto.randomUUID(),buyerId:crypto.randomUUID()}));
+    const registration=await customer.registerBatch(crypto.randomUUID(),input,await customer.basis());
+    const basis=await port.readManagement();
+    const selected=input.map((row,n)=>({personId:row.personId,seatId:seatIds[n]}));
+    const first=basis.rows.find(row=>row.personId===selected[0].personId);
+    const id=crypto.randomUUID(),revision=basis.commitRevision+1,seatId=selected[0].seatId,personId=first.personId;
+    const targets=Object.fromEntries(selected.slice(0,2).map(row=>[row.personId,{seatId:row.seatId}]));
+    const partial=await update(ref(db,root),{
+      'event/commit':{revision,operationId:id},'event/reception/0000000000':revision,
+      ['event/operations/'+id]:{kind:'assignBatch',targets,expectedRevision:basis.commitRevision,resultRevision:revision,
+        sourceControlRevision:basis.controlRevision,sourceLayoutGeneration:basis.layout.generation,sourceLayoutRevision:basis.layout.layoutRevision,
+        actorUid:registration.actorUid,deviceUid:registration.deviceUid,inputDigest:'0'.repeat(64),committedAt:serverTimestamp()},
+      ['event/people/'+personId]:{active:true,seatId,displayName:first.displayName,rosterOrder:first.rosterOrder,revision},
+      ['event/seats/'+seatId]:{personId,revision},
+      ['event/view/'+seatId]:{personId,displayName:first.displayName,revision},
+      ['event/reception/i-'+personId]:{personId,seatId,active:true,displayName:first.displayName,credentialRef:'',currentCycle:0,credentialVersion:0,
+        eligible:false,revision},
+    }).then(()=>'allowed',()=> 'denied');
+    const assignId=crypto.randomUUID(),issueId=crypto.randomUUID();
+    const assignment=await port.commitBatch(assignId,'assignBatch',selected,basis).catch(error=>{throw Error('BATCH_ASSIGN: '+error.message)});
+    const assigned=await port.readManagement();
+    const issue=await port.commitBatch(issueId,'issueBatch',selected,assigned).catch(error=>{throw Error('BATCH_ISSUE: '+error.message)});
+    const current=await port.readManagement();
+    const checked=await port.checkBatch(issueId,'issueBatch');
+    const retry=await port.commitBatch(issueId,'issueBatch',selected,assigned);
+    return {partial,assignment,issue,checked,retry,current,selected};
+  },{scope,seatIds:expectedSeats.slice(0,12).map(row=>row.seatId)});
+  expect(result.partial).toBe('denied');
+  expect(result.issue.resultRevision).toBe(result.assignment.resultRevision+1);
+  expect(result.checked.status).toBe('confirmed');
+  expect(result.retry.targets).toEqual(result.issue.targets);
+  expect(result.current.rows.every(row=>row.issued&&row.seatId!=='none')).toBe(true);
+  const actual=await(await fetch(`${rootUrl}.json?${query}`,{headers:{authorization:'Bearer owner'}})).json();
+  expect(Object.keys(actual.event.operations)).toHaveLength(2);
+  expect(Object.keys(actual.event.tickets)).toHaveLength(12);
+  expect(Object.keys(actual.event.codes)).toHaveLength(12);
+  expect(Object.keys(actual.event.credentials)).toHaveLength(12);
+  expect(requests.filter(path=>/\/event\/(people|profiles|seats|tickets)\/[^/]+$/.test(path))).toEqual([]);
+  expect(requests.filter(path=>/\/(event\/(people|profiles|reception)|customer\/(buyers|personBuyers))$/.test(path))).toHaveLength(5);
+});
+
 test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
   await verifyInitialSeatPublication(page, false);
 });

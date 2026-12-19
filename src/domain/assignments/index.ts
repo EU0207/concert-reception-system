@@ -8,6 +8,7 @@ export {
   validateAllocation,
   listAssignmentCandidates,
   autoAllocate,
+  availableGeneralSeatIds,
   manualAssign,
   clearAssignment,
   splitGroup,

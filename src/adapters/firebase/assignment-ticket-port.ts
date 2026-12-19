@@ -1,6 +1,6 @@
 // 確定席への初回割当と、保存済み割当からの初回発券を通常SDKへ接続する。
 
-import { get, ref, update, serverTimestamp } from 'firebase/database';
+import { get, ref, update, serverTimestamp, query, orderByKey, startAfter, limitToFirst } from 'firebase/database';
 import type { Database } from 'firebase/database';
 import type { Scope } from '../../domain/seats/types.ts';
 import type { AuthorizationSnapshot, AuthorizedOperation } from '../../domain/authorization/types.ts';
@@ -24,6 +24,23 @@ interface PersonRow {
   active: boolean; seatId: string; displayName: string; rosterOrder: number; revision: number; groupId?: string;
 }
 
+export interface ManagementSnapshot {
+  scope:Scope; commitRevision:number; controlRevision:number; layout:ConfirmedSeatGeneration;
+  rows:(PersonRow & {personId:string;buyerName:string;paid:boolean;issued:boolean})[];
+  state:AuthorizationSnapshot['state'];
+}
+export type BatchKind='assignBatch'|'issueBatch';
+interface BatchPlan {
+  operationId:string; kind:BatchKind; expectedRevision:number; sourceControlRevision:number;
+  sourceLayoutRevision:number; sourceLayoutGeneration:string; actorUid:string; deviceUid:string;
+  rows:{personId:string;seatId:string;displayName:string;rosterOrder:number;revision:number;ticket?:ReturnType<typeof planTicketIssue>}[];
+}
+export interface BatchReceipt {
+  kind:BatchKind; targets:Record<string,{seatId:string;credentialId?:string;confirmationCode?:string;assignmentRevision?:number}>;
+  expectedRevision:number;resultRevision:number;sourceControlRevision:number;sourceLayoutGeneration:string;sourceLayoutRevision:number;
+  actorUid:string;deviceUid:string;inputDigest:string;
+}
+
 /** 現在認可と暗号化固定入力を使う割当・発券窓口を作る。 */
 export function createAssignmentTicketPort(context: {
   scope: Scope; root: string; deviceDatabase: Database;
@@ -31,6 +48,9 @@ export function createAssignmentTicketPort(context: {
   authorizationGeneration(): number;
   readConfirmedLayout(): Promise<ConfirmedSeatGeneration | null>;
 }) {
+  let managementCache:ManagementSnapshot|undefined;
+  let cachedAuthorizationGeneration=-1;
+
   /** 対象公演の認可を確認し、失効後のローカル処理も停止する。 */
   async function authorize(operation: AuthorizedOperation) {
     const { snapshot, serverNow } = await context.fetchCurrent();
@@ -189,5 +209,189 @@ export function createAssignmentTicketPort(context: {
     return receipt ? {status:'confirmed' as const,receipt} : {status:'notFound' as const};
   }
 
-  return { assignInitial, issueInitial, check, readConfirmedLayout: context.readConfirmedLayout };
+  /** 同じ取得版の管理用一覧をページ単位で読む。行ごとの追加取得は行わない。 */
+  async function readPages<T>(path: string): Promise<Record<string,T>> {
+    const rows: Record<string,T> = {};
+    let cursor: string | undefined;
+    while (true) {
+      const constraints = cursor ? [orderByKey(),startAfter(cursor),limitToFirst(100)] : [orderByKey(),limitToFirst(100)];
+      const page = await get(query(ref(context.deviceDatabase,context.root+'/'+path),...constraints));
+      let count = 0;
+      page.forEach(child => {
+        rows[child.key!] = child.val() as T;
+        cursor = child.key!;
+        count++;
+      });
+      if (count < 100) return rows;
+    }
+  }
+
+  /** 版が変わった時だけ本文を取得し、購入者名と発券状況を端末で結合する。 */
+  async function readManagement(): Promise<ManagementSnapshot> {
+    const {snapshot,assertCurrent} = await authorize('editAssignments');
+    const generation = context.authorizationGeneration();
+    const [revision,control,layout] = await Promise.all([
+      read('event/commit/revision'),read('control/controlRevision'),context.readConfirmedLayout(),
+    ]);
+    requireValue(positive(revision) && positive(control) && layout,'ASSIGNMENT_BASIS_REQUIRED');
+    if (managementCache && cachedAuthorizationGeneration === generation &&
+      managementCache.commitRevision === revision && managementCache.controlRevision === control &&
+      managementCache.layout.generation === layout.generation && managementCache.layout.layoutRevision === layout.layoutRevision) {
+      assertCurrent();
+      return structuredClone(managementCache);
+    }
+    const [people,profiles,links,buyers,reception] = await Promise.all([
+      readPages<PersonRow>('event/people'),readPages<{paid:boolean}>('event/profiles'),
+      readPages<string>('customer/personBuyers'),readPages<{name:string}>('customer/buyers'),
+      readPages<{credentialRef:string;eligible:boolean}>('event/reception'),
+    ]);
+    const [after, head] = await Promise.all([read('event/commit/revision'),read('head')]);
+    requireValue(revision === after && head?.generation === layout.generation && head?.revision === layout.layoutRevision,
+      'ASSIGNMENT_BASIS_CHANGED');
+    assertCurrent();
+    const rows = Object.entries(people).map(([personId,row]) => {
+      const buyerId=links[personId];
+      const buyer = buyerId ? buyers[buyerId] : undefined;
+      requireValue(isId(personId) && profiles[personId] && buyer && typeof buyer.name === 'string','INCOMPLETE_MANAGEMENT_ROSTER');
+      return { ...row,personId,buyerName:buyer.name,paid:profiles[personId].paid === true,
+        issued: Boolean(reception['i-'+personId]?.credentialRef) };
+    }).sort((a,b)=>a.rosterOrder-b.rosterOrder);
+    const result = { scope:context.scope,commitRevision:revision,controlRevision:control,layout,rows,state:snapshot.state };
+    managementCache = result;
+    cachedAuthorizationGeneration = generation;
+    return structuredClone(result);
+  }
+
+  /** 一括操作の不変結果と全対象を照合する。 */
+  async function lookupBatch(plan: BatchPlan, hash: string) {
+    const receipt = await read('event/operations/'+plan.operationId);
+    if (!receipt) return null;
+    requireValue(receipt.kind===plan.kind && receipt.inputDigest===hash &&
+      receipt.actorUid===plan.actorUid && receipt.deviceUid===plan.deviceUid &&
+      receipt.expectedRevision===plan.expectedRevision && receipt.resultRevision===plan.expectedRevision+1 &&
+      receipt.sourceControlRevision===plan.sourceControlRevision && receipt.sourceLayoutRevision===plan.sourceLayoutRevision &&
+      receipt.sourceLayoutGeneration===plan.sourceLayoutGeneration &&
+      Object.keys(receipt.targets??{}).length===plan.rows.length &&
+      plan.rows.every(row=>receipt.targets[row.personId]?.seatId===row.seatId &&
+        (row.ticket ? receipt.targets[row.personId]?.credentialId===row.ticket.candidate.credentialId &&
+          receipt.targets[row.personId]?.confirmationCode===row.ticket.candidate.confirmationCode &&
+          receipt.targets[row.personId]?.assignmentRevision===row.revision : true)), 'ASSIGNMENT_TICKET_OPERATION_CONFLICT');
+    return receipt;
+  }
+
+  /** 確定済み結果を端末の管理一覧に反映し、全件再取得を避ける。 */
+  function applyBatchReceipt(plan: BatchPlan) {
+    if (!managementCache || managementCache.commitRevision!==plan.expectedRevision ||
+        managementCache.layout.generation!==plan.sourceLayoutGeneration) return;
+    const changed = new Map(plan.rows.map(row=>[row.personId,row]));
+    managementCache = { ...managementCache,commitRevision:plan.expectedRevision+1,
+      rows:managementCache.rows.map(row=>{
+        const item=changed.get(row.personId);
+        return item ? { ...row,seatId:item.seatId,issued:plan.kind==='issueBatch' || row.issued,
+          revision:plan.kind==='assignBatch' ? plan.expectedRevision+1 : row.revision } : row;
+      }) };
+  }
+
+  /** 一操作の全対象を同じ版で固定し、すべてを一度に更新する。 */
+  async function submitBatch(plan: BatchPlan, previous: boolean, assertCurrent:()=>void) {
+    const hash=await digest(plan), revision=plan.expectedRevision+1;
+    assertCurrent();
+    if (previous) {
+      const found=await lookupBatch(plan,hash);
+      assertCurrent();
+      if (found) { applyBatchReceipt(plan); return found as BatchReceipt; }
+    }
+    const targets: BatchReceipt['targets']={};
+    const writes:Record<string,unknown>={ 'event/commit':{revision,operationId:plan.operationId},'event/reception/0000000000':revision };
+    for (const row of plan.rows) {
+      const { personId,seatId,displayName,ticket }=row;
+      targets[personId]={seatId,...(ticket?{credentialId:ticket.candidate.credentialId,confirmationCode:ticket.candidate.confirmationCode,
+        assignmentRevision:row.revision}:{})};
+      if (ticket) {
+        writes['event/tickets/'+personId]=ticket.ticket;
+        writes['event/credentials/'+ticket.candidate.credentialId]=ticket.credential;
+        writes['event/codes/'+ticket.candidate.confirmationCode]=ticket.code;
+      } else {
+        writes['event/people/'+personId]={active:true,seatId,displayName,rosterOrder:row.rosterOrder,revision};
+        writes['event/seats/'+seatId]={personId,revision};
+        writes['event/view/'+seatId]={personId,displayName,revision};
+      }
+      writes['event/reception/i-'+personId]={personId,active:true,seatId,displayName,
+        credentialRef:ticket?.candidate.credentialId??'',currentCycle:ticket?.ticket.cycle??0,
+        credentialVersion:ticket?.ticket.credentialVersion??0,eligible:Boolean(ticket),revision};
+    }
+    const receipt:BatchReceipt={kind:plan.kind,targets,expectedRevision:plan.expectedRevision,resultRevision:revision,
+      sourceControlRevision:plan.sourceControlRevision,sourceLayoutGeneration:plan.sourceLayoutGeneration,
+      sourceLayoutRevision:plan.sourceLayoutRevision,actorUid:plan.actorUid,deviceUid:plan.deviceUid,inputDigest:hash};
+    writes['event/operations/'+plan.operationId]={...receipt,committedAt:serverTimestamp()};
+    requireValue(new TextEncoder().encode(JSON.stringify(writes)).byteLength<16_000_000,'ASSIGNMENT_TICKET_WRITE_BUDGET');
+    assertCurrent();
+    try {
+      await update(ref(context.deviceDatabase,context.root),writes);
+    } catch(error) {
+      if (!await lookupBatch(plan,hash).catch(()=>{throw error})) throw error;
+    }
+    assertCurrent();
+    applyBatchReceipt(plan);
+    return receipt;
+  }
+
+  /** 一括割当・発券の確認済み対象を固定保存する。行ごとの通信は行わない。 */
+  async function commitBatch(operationId:string,kind:BatchKind,selected:{personId:string;seatId:string}[],basis:ManagementSnapshot) {
+    const {snapshot,binding,assertCurrent}=await authorize(kind==='assignBatch'?'editAssignments':'manageTickets');
+    requireValue(isId(operationId) && selected.length>0 && positive(basis.commitRevision),'INVALID_ASSIGNMENT_BATCH');
+    checkScope(basis.scope,context.scope);
+    const journal=createAuthorizationOperationJournal(binding,'assignment-ticket-batch');
+    const previous=await journal.read(operationId,assertCurrent) as BatchPlan|null;
+    if (previous) {
+      requireValue(previous.kind===kind && previous.rows.length===selected.length &&
+        previous.rows.every((row,index)=>row.personId===selected[index]?.personId && row.seatId===selected[index]?.seatId),
+        'ASSIGNMENT_TICKET_OPERATION_CONFLICT');
+      return submitBatch(previous,true,assertCurrent);
+    }
+    requireValue(snapshot.state==='preparing' && basis.state==='preparing','ASSIGNMENT_TICKET_UNAVAILABLE');
+    const people=new Map(basis.rows.map(row=>[row.personId,row]));
+    const occupied=new Set(basis.rows.filter(row=>row.seatId!=='none').map(row=>row.seatId));
+    const persons=new Set<string>(), seats=new Set<string>(), codes=new Set<string>(), credentials=new Set<string>();
+    const rows=selected.map(({personId,seatId})=>{
+      requireValue(isId(personId)&&isId(seatId)&&!persons.has(personId)&&!seats.has(seatId),'INVALID_ASSIGNMENT_BATCH_TARGET');
+      persons.add(personId); seats.add(seatId);
+      const row=people.get(personId);
+      requireValue(row?.active&&!row.issued,'ASSIGNMENT_TARGET_UNAVAILABLE');
+      requireSeat(basis.layout,seatId);
+      if (kind==='assignBatch') {
+        requireValue(row.seatId==='none'&&!row.groupId&&!occupied.has(seatId),'ASSIGNMENT_TARGET_UNAVAILABLE');
+        return {personId,seatId,displayName:row.displayName,rosterOrder:row.rosterOrder,revision:row.revision};
+      }
+      requireValue(row.seatId===seatId,'TICKET_ASSIGNMENT_MISMATCH');
+      const attendee={...context.scope,attendeeId:personId,active:true};
+      const assignment={...context.scope,attendeeId:personId,seatId,fixed:false,revision:row.revision};
+      let candidate=prepareTicketCredential(context.scope,attendee,assignment,basis.layout);
+      while (codes.has(candidate.confirmationCode)||credentials.has(candidate.credentialId)) {
+        candidate=prepareTicketCredential(context.scope,attendee,assignment,basis.layout);
+      }
+      codes.add(candidate.confirmationCode); credentials.add(candidate.credentialId);
+      const ticket=planTicketIssue(operationId,candidate,{commitRevision:basis.commitRevision,controlRevision:basis.controlRevision,
+        state:basis.state,ticket:null,credential:null,code:null},{kind:'initial'});
+      return {personId,seatId,displayName:row.displayName,rosterOrder:row.rosterOrder,revision:row.revision,ticket};
+    });
+    const plan:BatchPlan={operationId,kind,rows,expectedRevision:basis.commitRevision,sourceControlRevision:basis.controlRevision,
+      sourceLayoutRevision:basis.layout.layoutRevision,sourceLayoutGeneration:basis.layout.generation,
+      actorUid:snapshot.role.humanUid,deviceUid:snapshot.deviceAuthUid};
+    await journal.save(operationId,plan,assertCurrent);
+    return submitBatch(plan,false,assertCurrent);
+  }
+
+  /** 不明結果の照会だけを行い、明示操作まで書き込まない。 */
+  async function checkBatch(operationId:string,kind:BatchKind) {
+    const {binding,assertCurrent}=await authorize(kind==='assignBatch'?'editAssignments':'manageTickets');
+    const plan=await createAuthorizationOperationJournal(binding,'assignment-ticket-batch').read(operationId,assertCurrent) as BatchPlan|null;
+    requireValue(plan&&plan.kind===kind,'ASSIGNMENT_TICKET_OPERATION_REQUIRED');
+    const receipt=await lookupBatch(plan,await digest(plan));
+    assertCurrent();
+    if (receipt) applyBatchReceipt(plan);
+    return receipt?{status:'confirmed' as const,receipt:receipt as BatchReceipt}:{status:'notFound' as const};
+  }
+
+  return { assignInitial, issueInitial, check, readConfirmedLayout:context.readConfirmedLayout,readManagement,commitBatch,checkBatch };
 }
