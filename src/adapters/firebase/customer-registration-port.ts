@@ -33,8 +33,18 @@ export function createCustomerRegistrationPort(context: {
     return { commitRevision: commit, rosterCount: roster, customerRevision: customer ?? 0, controlRevision: control };
   }
 
-  /** 新しい独立の購入者を明示的に登録する。同名の既存行と統合しない。 */
-  async function register(input: { name: string; displayName?: string; operationId: string; personId: string; buyerId: string },
+  /** 管理画面で選択した購入者の正本とメンバー版を取得する。 */
+  async function readBuyer(buyerId: string) {
+    await authorize();
+    requireValue(isId(buyerId), 'INVALID_CUSTOMER_IDS');
+    const buyer = (await get(ref(context.deviceDatabase, `${context.root}/customer/buyers/${buyerId}`))).val();
+    requireValue(buyer && typeof buyer.name === 'string' && positive(buyer.revision) && positive(buyer.membershipRevision), 'CUSTOMER_BUYER_REQUIRED');
+    return { buyerId, name: buyer.name as string, revision: buyer.revision, membershipRevision: buyer.membershipRevision };
+  }
+
+  /** 新しい独立の購入者または明示選択済みの既存購入者に、一人分の名簿行を登録する。 */
+  async function register(input: { name: string; displayName?: string; operationId: string; personId: string; buyerId: string;
+    existingBuyer?: { revision: number; membershipRevision: number } },
     expected: Awaited<ReturnType<typeof basis>>) {
     const actor = await authorize();
     const generation = context.authorizationGeneration();
@@ -47,15 +57,20 @@ export function createCustomerRegistrationPort(context: {
     requireValue(positive(expected.commitRevision) && positive(expected.controlRevision) &&
       nonnegative(expected.rosterCount) && nonnegative(expected.customerRevision), 'INVALID_CUSTOMER_BASIS');
     const { operationId, personId, buyerId } = input;
+    const expectedBuyerRevision = input.existingBuyer?.revision ?? 0;
+    const expectedMembershipRevision = input.existingBuyer?.membershipRevision ?? 0;
+    requireValue(!input.existingBuyer || (positive(expectedBuyerRevision) && positive(expectedMembershipRevision)), 'INVALID_BUYER_BASIS');
     const revision = expected.commitRevision + 1, customerRevision = expected.customerRevision + 1;
     const payload = { operationId, personId, buyerId, name, displayName,
       commitRevision: expected.commitRevision, rosterCount: expected.rosterCount,
-      customerRevision: expected.customerRevision, controlRevision: expected.controlRevision };
+      customerRevision: expected.customerRevision, controlRevision: expected.controlRevision,
+      expectedBuyerRevision, expectedMembershipRevision };
     const encoded = new TextEncoder().encode(JSON.stringify(payload));
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', encoded)), byte => byte.toString(16).padStart(2,'0')).join('');
     encoded.fill(0);
     const receipt = { kind: 'register', source: 'individual', personId, buyerId, expectedCommitRevision: expected.commitRevision,
-      expectedCustomerRevision: expected.customerRevision, expectedControlRevision: expected.controlRevision, expectedRosterCount: expected.rosterCount, resultRevision: revision,
+      expectedCustomerRevision: expected.customerRevision, expectedControlRevision: expected.controlRevision, expectedRosterCount: expected.rosterCount,
+      expectedBuyerRevision, expectedMembershipRevision, resultRevision: revision,
       customerRevision, actorUid: actor.role.humanUid, deviceUid: actor.deviceAuthUid, inputDigest: digest };
     const journal = createAuthorizationOperationJournal({ ...context.scope, humanUid: actor.role.humanUid, deviceUid: actor.deviceAuthUid,
       storageEpoch: actor.device.storageEpoch }, 'customer-registration');
@@ -71,7 +86,7 @@ export function createCustomerRegistrationPort(context: {
       [`event/profiles/${personId}`]: { name, displayName, paid: false, revision },
       'customer/schemaVersion': 1,
       'customer/head': { revision: customerRevision, operationId },
-      [`customer/buyers/${buyerId}`]: { name, revision: customerRevision, membershipRevision: 1, operationId },
+      [`customer/buyers/${buyerId}`]: { name, revision: customerRevision, membershipRevision: expectedMembershipRevision + 1, operationId },
       [`customer/personBuyers/${personId}`]: buyerId,
       [`customer/buyerMembers/${buyerId}/${personId}`]: true,
       [path]: { ...receipt, committedAt: serverTimestamp() },
@@ -93,5 +108,5 @@ export function createCustomerRegistrationPort(context: {
     return receipt;
   }
 
-  return { basis, register };
+  return { basis, readBuyer, register };
 }

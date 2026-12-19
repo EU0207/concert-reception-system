@@ -116,15 +116,27 @@ test('CUSTOMER230-S01 個別登録を一体確定し、同じIDを再送して�
     const partial = await set(ref(database, `${root}/event/roster/count`), 10).then(() => 'allowed', () => 'denied');
     const second = input();
     const next = await port.register(second, await port.basis());
-    return { first, second, receipt, retry, stale, partial, next };
+    const existingBuyer = await port.readBuyer(first.buyerId);
+    const currentBasis = await port.basis();
+    const third = { ...input(), buyerId: first.buyerId, existingBuyer };
+    const wrongName = await port.register({ ...third, name: '別の氏名', operationId: crypto.randomUUID() }, currentBasis)
+      .then(() => 'allowed', () => 'denied');
+    await port.register(third, currentBasis);
+    const staleMembership = await port.register({ ...input(), buyerId: first.buyerId, existingBuyer }, await port.basis())
+      .then(() => 'allowed', () => 'denied');
+    return { first, second, third, receipt, retry, stale, partial, next, wrongName, staleMembership };
   }, { scope });
   expect(result.retry).toEqual(result.receipt);
   expect(result.stale).toBe('denied');
   expect(result.partial).toBe('denied');
+  expect(result.wrongName).toBe('denied');
+  expect(result.staleMembership).toBe('denied');
   const actual = await (await fetch(`${rootUrl}.json?${query}`, { headers: { authorization: 'Bearer owner' } })).json();
-  expect(actual.event.roster).toEqual({ count: 2, byOrder: { n0: result.first.personId, n1: result.second.personId } });
-  expect(actual.customer.personBuyers).toEqual({ [result.first.personId]: result.first.buyerId, [result.second.personId]: result.second.buyerId });
-  expect(Object.keys(actual.customer.operations)).toHaveLength(2);
+  expect(actual.event.roster).toEqual({ count: 3, byOrder: { n0: result.first.personId, n1: result.second.personId, n2: result.third.personId } });
+  expect(actual.customer.personBuyers).toEqual({ [result.first.personId]: result.first.buyerId, [result.second.personId]: result.second.buyerId, [result.third.personId]: result.first.buyerId });
+  expect(actual.customer.buyerMembers[result.first.buyerId]).toEqual({ [result.first.personId]: true, [result.third.personId]: true });
+  expect(actual.customer.buyers[result.first.buyerId]).toMatchObject({ membershipRevision: 2, name: '架空太郎' });
+  expect(Object.keys(actual.customer.operations)).toHaveLength(3);
   expect(actual.event.people[result.first.personId]).toMatchObject({ active: true, seatId: 'none', rosterOrder: 0 });
   expect(actual.event.profiles[result.first.personId]).toMatchObject({ name: '架空太郎', paid: false });
 });

@@ -27,6 +27,9 @@ export function customerRegistrationRules({ root, manager }) {
     const row = `${event}.child('people').child(${person})`;
     const profile = `${event}.child('profiles').child(${person})`;
     const purchaser = `${customer}.child('buyers').child(${buyer})`;
+    const oldBuyer = `${priorCustomer}.child('buyers').child(${buyer})`;
+    const expectedBuyer = val(op, 'expectedBuyerRevision');
+    const expectedMembership = val(op, 'expectedMembershipRevision');
     const next = `(${oldRevision}+1)`;
     const customerRevision = `(${oldCustomerRevision}+1)`;
     const same = (node, k, expected) => `${val(node,k)} === ${expected}`;
@@ -37,9 +40,12 @@ export function customerRegistrationRules({ root, manager }) {
       && !${priorCustomer}.child('operations').child(${id}).exists()
       && !${priorEvent}.child('people').child(${person}).exists()
       && !${priorEvent}.child('profiles').child(${person}).exists()
-      && !${priorCustomer}.child('buyers').child(${buyer}).exists()
+      && ((${expectedBuyer} === 0 && ${expectedMembership} === 0 && !${oldBuyer}.exists())
+        || (${oldBuyer}.exists() && ${expectedBuyer} === ${val(oldBuyer,'revision')}
+          && ${expectedMembership} === ${val(oldBuyer,'membershipRevision')}
+          && ${val(oldBuyer,'name')} === ${val(purchaser,'name')}))
       && !${priorCustomer}.child('personBuyers').child(${person}).exists()
-      && !${priorCustomer}.child('buyerMembers').child(${buyer}).exists()
+      && !${priorCustomer}.child('buyerMembers').child(${buyer}).child(${person}).exists()
       && !${priorEvent}.child('roster/byOrder').child('n'+${oldCount}).exists()
       && ${same(op,'kind',"'register'")} && ${same(op,'source',"'individual'")}
       && ${same(op,'expectedCommitRevision',oldRevision)} && ${same(op,'expectedCustomerRevision',oldCustomerRevision)}
@@ -56,7 +62,7 @@ export function customerRegistrationRules({ root, manager }) {
       && ${same(profile,'paid','false')} && ${same(profile,'revision',next)}
       && ${same(profile,'name',val(purchaser,'name'))}
       && ${same(profile,'displayName',val(row,'displayName'))}
-      && ${same(purchaser,'revision',customerRevision)} && ${same(purchaser,'membershipRevision','1')}
+      && ${same(purchaser,'revision',customerRevision)} && ${same(purchaser,'membershipRevision',`(${expectedMembership}+1)`)}
       && ${same(purchaser,'operationId',id)}
       && ${customer}.child('personBuyers').child(${person}).val() === ${buyer}
       && ${customer}.child('buyerMembers').child(${buyer}).child(${person}).val() === true)`;
@@ -75,7 +81,7 @@ export function customerRegistrationRules({ root, manager }) {
   const { person, buyer, id } = refs(post);
   const personRecord = record(['active','seatId','displayName','revision','rosterOrder'], post, `!data.exists() && $personId === ${person}`);
   const profile = record(['name','displayName','paid','revision'], post, `!data.exists() && $personId === ${person}`);
-  const buyerRecord = record(['name','revision','membershipRevision','operationId'], post, `!data.exists() && $buyerId === ${buyer}`);
+  const buyerRecord = record(['name','revision','membershipRevision','operationId'], post, `$buyerId === ${buyer}`);
   const name = { '.validate': "newData.isString() && newData.val().length > 0 && newData.val().length <= 50 && newData.val().matches(/^[^ 　](.*[^ 　])?$/)" };
   const label = { '.validate': "newData.isString() && newData.val().matches(/^[ 　]*([^ 　][ 　]*){1,6}$/)" };
   personRecord.displayName = label;
@@ -90,7 +96,7 @@ export function customerRegistrationRules({ root, manager }) {
       buyers: { $buyerId: buyerRecord },
       personBuyers: { $personId: { '.read': manager, '.write': `!data.exists() && newData.exists() && $personId === ${person} && ${atomic(post)}`, '.validate': `${priorEvent}.exists()` } },
       buyerMembers: { $buyerId: { $personId: { '.read': manager, '.write': `!data.exists() && newData.exists() && $buyerId === ${refs(leaf).buyer} && $personId === ${refs(leaf).person} && ${atomic(leaf)}`, '.validate': `${priorEvent}.exists()` } } },
-      operations: { $operationId: record(['kind','source','personId','buyerId','expectedCommitRevision','expectedCustomerRevision','expectedControlRevision','expectedRosterCount','resultRevision','customerRevision','actorUid','deviceUid','committedAt','inputDigest'], post, `!data.exists() && $operationId === ${id}`) },
+      operations: { $operationId: record(['kind','source','personId','buyerId','expectedCommitRevision','expectedCustomerRevision','expectedControlRevision','expectedRosterCount','expectedBuyerRevision','expectedMembershipRevision','resultRevision','customerRevision','actorUid','deviceUid','committedAt','inputDigest'], post, `!data.exists() && $operationId === ${id}`) },
       $other: { '.validate': false },
     },
     event: {
