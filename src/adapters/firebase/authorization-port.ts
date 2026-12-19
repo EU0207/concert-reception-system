@@ -23,6 +23,7 @@ import { ownerDeviceLinkDigest } from '../../domain/authorization/device-registr
 import { validatePerformanceCalendar } from '../../domain/authorization/performance-calendar.ts';
 import type { PerformanceCalendar } from '../../domain/authorization/performance-calendar.ts';
 import { createVenueImagePort } from './venue-image-port.ts';
+import { createAssignmentTicketPort } from './assignment-ticket-port.ts';
 import { createCustomerRegistrationPort } from './customer-registration-port.ts';
 import { createSharedSeatPort } from './shared-seat-port.ts';
 import type {
@@ -237,6 +238,7 @@ export async function createAuthorizationPort(
     images: ReturnType<typeof createVenueImagePort>;
     sharedSeats: ReturnType<typeof createSharedSeatPort>;
     customers: ReturnType<typeof createCustomerRegistrationPort>;
+    assignmentTickets: ReturnType<typeof createAssignmentTicketPort>;
   }
 > {
   requireValue(
@@ -760,6 +762,8 @@ export async function createAuthorizationPort(
   listeners.add((reason) => sharedSeats.invalidateConfirmedLayout(reason === 'network'));
 
   return {
+    assignmentTickets: createAssignmentTicketPort({ scope, root, deviceDatabase, fetchCurrent,
+      authorizationGeneration: () => authorizationGeneration, readConfirmedLayout: sharedSeats.readConfirmedLayout }),
     customers: createCustomerRegistrationPort({ scope, root, deviceDatabase, fetchCurrent,
       authorizationGeneration: () => authorizationGeneration }),
     devices: createDeviceManagementPort({ deviceDatabase, root, verify: verified, fetchCurrent }),

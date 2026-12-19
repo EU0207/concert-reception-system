@@ -83,6 +83,7 @@ async function verifyInitialSeatPublication(page, interrupted) {
     const checked = await controller.run(operationId, 'check');
     window.confirmedSeatPort = port.sharedSeats;
     window.customerPort = port.customers;
+    window.assignmentTicketPort = port.assignmentTickets;
     return { before, draftOnly, expectedSeats, incomplete: incomplete[0].status, lost, checked, operationId, waiting, wrongInput, headAfterCheck };
   }, { scope, identity: { sub: randomUUID(), email: f.person.email }, interrupted });
   expect(result).toMatchObject({ before: null, draftOnly: null, incomplete: 'rejected', lost: 'FICTIONAL_RESPONSE_LOST',
@@ -225,6 +226,264 @@ test('CUSTOMER230-S02 500行単位の一括登録で1,000人の既存名簿順�
   expect(Object.keys(actual.customer.operations)).toHaveLength(3);
   expect(businessReads.sort()).toEqual(Array.from({ length: 3 }, () =>
     ['event/commit/revision','event/roster/count','customer/head/revision']).flat().sort());
+});
+
+test('TICKET112-S01 確定座席から作った発券案を暗号化し、再読込み後も同じ操作IDと資格を復元する', async ({ page }) => {
+  const { scope, settings, actual, deviceUid } = await verifyInitialSeatPublication(page, false);
+  const operationId = randomUUID(), attendeeId = randomUUID();
+  const ownerUid = actual.operations[actual.head.operationId].humanUid;
+  const storageEpoch = actual.devices[deviceUid].storageEpoch;
+  const binding = { ...scope, humanUid: ownerUid, deviceUid, storageEpoch };
+  const first = await page.evaluate(async ({ binding, operationId, attendeeId }) => {
+    const { prepareTicketCredential } = await import('/src/domain/seats/ticket-credential.ts');
+    const { planTicketIssue } = await import('/src/domain/seats/ticket-issue.ts');
+    const { createTicketIssueJournal } = await import('/src/storage/ticket-issue-journal.ts');
+    const confirmed = await window.confirmedSeatPort.readConfirmedLayout();
+    const seat = confirmed.sections[0].seats[0];
+    const scope = { environmentId: binding.environmentId, performanceId: binding.performanceId };
+    // 来場者と割当だけを架空入力にし、確定座席は通常SDKで取得したデータを使う。
+    const candidate = prepareTicketCredential(scope, { ...scope, attendeeId, active: true },
+      { ...scope, attendeeId, seatId: seat.seatId, fixed: false, revision: 1 }, confirmed);
+    const plan = planTicketIssue(operationId, candidate, { commitRevision: 1, controlRevision: 1, state: 'preparing',
+      ticket: null, credential: null, code: null }, { kind: 'initial' });
+    const journal = createTicketIssueJournal(binding, () => {});
+    await journal.save(plan);
+    return plan;
+  }, { binding, operationId, attendeeId });
+
+  await page.reload();
+  await page.waitForFunction(() => window.deviceFixtureReady === true);
+  const restored = await page.evaluate(async ({ binding, operationId, settings }) => {
+    const { createFirebasePrincipals } = await import('/src/adapters/firebase/principals.ts');
+    const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
+    const { createTicketIssueJournal } = await import('/src/storage/ticket-issue-journal.ts');
+    const { createAuthorizationOperationJournal } = await import('/src/storage/authorization-operations.ts');
+    const principals = createFirebasePrincipals(settings, 9291);
+    const port = await createAuthorizationPort(principals, binding, { emulatorDatabasePort: 9100 });
+    await port.fetchCurrent();
+    const journal = createTicketIssueJournal(binding, () => {});
+    const plan = await journal.read(operationId);
+    const changed = { ...plan, expectedCommitRevision: 2 };
+    const rejected = await journal.save(changed).catch(error => error.message);
+    return { plan, rejected, leakedToAuthorization: (await createAuthorizationOperationJournal(binding).list(() => {})).includes(operationId) };
+  }, { binding, operationId, settings });
+  expect(restored).toEqual({ plan: first, rejected: 'OPERATION_ID_REUSED', leakedToAuthorization: false });
+});
+
+test('TICKET112-S03 確定名簿を席へ割当し、初回QR資格を一体確定する', async ({ page }) => {
+  const { rootUrl, query, scope, expectedSeats, settings } = await verifyInitialSeatPublication(page, false);
+  const result = await page.evaluate(async ({scope,seatId,secondSeatId}) => {
+    const { getFictionalDeviceDatabase, ref, set, get, update, serverTimestamp } = await import('/tests/emulator/sdk-fixture.mjs');
+    const db = getFictionalDeviceDatabase(window.testPrincipals);
+    const root = `environments/${scope.environmentId}/performances/${scope.performanceId}`;
+    const customer = window.customerPort, port = window.assignmentTicketPort;
+    const first = { name:'架空太郎', personId:crypto.randomUUID(), buyerId:crypto.randomUUID() };
+    const second = { name:'架空花子', personId:crypto.randomUUID(), buyerId:crypto.randomUUID() };
+    const registration = await customer.registerBatch(crypto.randomUUID(),[first,second],await customer.basis());
+    const layout = await port.readConfirmedLayout();
+    const unassigned = await port.issueInitial(crypto.randomUUID(),first.personId,seatId,layout).then(()=>'allowed',()=>'denied');
+    const assignmentId = crypto.randomUUID();
+    const assignment = await port.assignInitial(assignmentId,first.personId,seatId,layout);
+    const assignmentAgain = await port.assignInitial(assignmentId,first.personId,seatId,layout);
+    const assignedCheck = await port.check(assignmentId,'assignInitial');
+    const unissuedProjection = (await get(ref(db,root+'/event/reception/i-'+first.personId))).val();
+    const duplicateSeat = await port.assignInitial(crypto.randomUUID(),second.personId,seatId,layout).then(()=>'allowed',()=>'denied');
+    const issueId = crypto.randomUUID();
+    const issue = await port.issueInitial(issueId,first.personId,seatId,layout);
+    const issueAgain = await port.issueInitial(issueId,first.personId,seatId,layout);
+    const check = await port.check(issueId,'issueInitial');
+    const duplicateIssue = await port.issueInitial(crypto.randomUUID(),first.personId,seatId,layout).then(()=>'allowed',()=>'denied');
+    const direct = await set(ref(db,`${root}/event/credentials/${issue.credentialId}/active`),false).then(()=>'allowed',()=>'denied');
+    // クライアントの入力検査を迂回しても未登録席・既存割当を確定できない。
+    async function directAssign(candidateSeat, expectedRevision = issue.resultRevision, mixed = false) {
+      const id = crypto.randomUUID(), revision = expectedRevision+1;
+      const row = (await get(ref(db,root+'/event/people/'+second.personId))).val();
+      const receipt = { ...assignment, personId:second.personId, seatId:candidateSeat, expectedRevision,resultRevision:revision,
+        committedAt:serverTimestamp() };
+      const extra = {};
+      if (mixed) {
+        const personId = crypto.randomUUID(), buyerId = crypto.randomUUID(), rosterOrder = registration.rowCount;
+        const customerRevision = registration.customerRevision+1, name = '架空三郎';
+        Object.assign(extra,{
+          'event/roster/count':rosterOrder+1, ['event/roster/byOrder/n'+rosterOrder]:personId,
+          ['event/people/'+personId]:{active:true,seatId:'none',displayName:name,rosterOrder,revision},
+          ['event/profiles/'+personId]:{name,displayName:name,paid:false,revision},
+          'customer/schemaVersion':1,'customer/head':{revision:customerRevision,operationId:id},
+          ['customer/buyers/'+buyerId]:{name,revision:customerRevision,membershipRevision:1,operationId:id},
+          ['customer/personBuyers/'+personId]:buyerId, ['customer/buyerMembers/'+buyerId+'/'+personId]:true,
+          ['customer/operations/'+id]:{...registration,rowCount:1,rows:{[personId]:{buyerId,rosterOrder}},
+            buyers:{[buyerId]:{personId,expectedRevision:0,expectedMembershipRevision:0}},
+            expectedCommitRevision:expectedRevision,expectedCustomerRevision:registration.customerRevision,
+            expectedRosterCount:rosterOrder,resultRevision:revision,customerRevision,committedAt:serverTimestamp()},
+        });
+      }
+      return update(ref(db,root),{
+        ...extra,'event/commit':{revision,operationId:id}, 'event/reception/0000000000':revision,
+        ['event/operations/'+id]:receipt, ['event/people/'+second.personId]:{...row,seatId:candidateSeat,revision},
+        ['event/seats/'+candidateSeat]:{personId:second.personId,revision},
+        ['event/view/'+candidateSeat]:{personId:second.personId,displayName:row.displayName,revision},
+        ['event/reception/i-'+second.personId]:{personId:second.personId,active:true,seatId:candidateSeat,
+          displayName:row.displayName,eligible:false,credentialRef:'',currentCycle:0,credentialVersion:0,revision},
+      }).then(()=>'allowed',()=>'denied');
+    }
+    const invalidSeat = await directAssign(crypto.randomUUID());
+    const occupiedSeat = await directAssign(seatId);
+    const staleAssignment = await directAssign(secondSeatId,assignment.resultRevision);
+    const mixedOperation = await directAssign(secondSeatId,issue.resultRevision,true);
+
+    const secondAssignment = await port.assignInitial(crypto.randomUUID(),second.personId,secondSeatId,layout);
+    const { prepareTicketCredential } = await import('/src/domain/seats/ticket-credential.ts');
+    const { planTicketIssue } = await import('/src/domain/seats/ticket-issue.ts');
+    const candidate = prepareTicketCredential(scope,{...scope,attendeeId:second.personId,active:true},
+      {...scope,attendeeId:second.personId,seatId:secondSeatId,fixed:false,revision:secondAssignment.resultRevision},layout);
+    const id = crypto.randomUUID();
+    const plan = planTicketIssue(id,candidate,{commitRevision:secondAssignment.resultRevision,controlRevision:issue.sourceControlRevision,
+      state:'preparing',ticket:null,credential:null,code:null},{kind:'initial'});
+    const revision = plan.ticket.revision;
+    const partialIssue = await update(ref(db,root),{
+      'event/commit':{revision,operationId:id}, 'event/reception/0000000000':revision,
+      ['event/operations/'+id]:{...issue,personId:second.personId,seatId:secondSeatId,expectedRevision:secondAssignment.resultRevision,
+        resultRevision:revision,assignmentRevision:secondAssignment.resultRevision,credentialId:candidate.credentialId,
+        confirmationCode:candidate.confirmationCode,committedAt:serverTimestamp()},
+      ['event/tickets/'+second.personId]:plan.ticket,
+      ['event/credentials/'+candidate.credentialId]:plan.credential,
+      ['event/reception/i-'+second.personId]:{personId:second.personId,active:true,seatId:secondSeatId,displayName:second.name,
+        eligible:true,credentialRef:candidate.credentialId,currentCycle:1,credentialVersion:1,revision},
+    }).then(()=>'allowed',()=>'denied');
+    return { first,second,assignment,assignmentAgain,assignedCheck,issue,issueAgain,check,unassigned,duplicateSeat,duplicateIssue,direct,
+      invalidSeat,occupiedSeat,partialIssue,unissuedProjection,secondAssignment,staleAssignment,mixedOperation,assignmentId,issueId };
+  }, {scope,seatId:expectedSeats[0].seatId,secondSeatId:expectedSeats[1].seatId});
+  expect(result.unassigned).toBe('denied');
+  expect(result.duplicateSeat).toBe('denied');
+  expect(result.duplicateIssue).toBe('denied');
+  expect(result.direct).toBe('denied');
+  expect(result.invalidSeat).toBe('denied');
+  expect(result.occupiedSeat).toBe('denied');
+  expect(result.staleAssignment).toBe('denied');
+  expect(result.mixedOperation).toBe('denied');
+  expect(result.partialIssue).toBe('denied');
+  expect(result.unissuedProjection).toMatchObject({eligible:false,credentialRef:'',currentCycle:0});
+  expect(result.assignmentAgain).toEqual(result.assignment);
+  expect(result.issueAgain).toEqual(result.issue);
+  expect(result.assignedCheck.status).toBe('confirmed');
+  expect(result.check.status).toBe('confirmed');
+  const actual = await (await fetch(`${rootUrl}.json?${query}`, {headers:{authorization:'Bearer owner'}})).json();
+  const seatId = expectedSeats[0].seatId, personId = result.first.personId;
+  expect(actual.event.people[personId]).toMatchObject({seatId,revision:result.assignment.resultRevision});
+  expect(actual.event.seats[seatId]).toMatchObject({personId,revision:result.assignment.resultRevision});
+  expect(actual.event.tickets[personId]).toMatchObject({activeCredentialId:result.issue.credentialId,confirmationCode:result.issue.confirmationCode});
+  expect(actual.event.credentials[result.issue.credentialId]).toMatchObject({attendeeId:personId,active:true});
+  expect(actual.event.codes[result.issue.confirmationCode]).toMatchObject({credentialId:result.issue.credentialId,active:true});
+  expect(actual.event.reception['i-'+personId]).toMatchObject({personId,seatId,eligible:true,credentialRef:result.issue.credentialId});
+  expect(actual.event.people[result.second.personId].seatId).toBe(expectedSeats[1].seatId);
+  expect(actual.event.tickets[result.second.personId]).toBeUndefined();
+  expect(Object.keys(actual.event.operations)).toHaveLength(3);
+  expect(actual.event.roster.count).toBe(2);
+  expect(Object.keys(actual.customer.operations)).toHaveLength(1);
+
+  // 実際に確定した発券を再読込み後の別接続から照会し、固定資格をそのまま返す。
+  await page.reload();
+  await page.waitForFunction(() => window.deviceFixtureReady === true);
+  const recovered = await page.evaluate(async ({scope,settings,assignmentId,issueId,personId,seatId}) => {
+    const { createFirebasePrincipals } = await import('/src/adapters/firebase/principals.ts');
+    const { createAuthorizationPort } = await import('/src/adapters/firebase/authorization-port.ts');
+    const principals = createFirebasePrincipals(settings,9291);
+    const port = await createAuthorizationPort(principals,scope,{emulatorDatabasePort:9100});
+    return { assignment:await port.assignmentTickets.check(assignmentId,'assignInitial'),
+      ticket:await port.assignmentTickets.check(issueId,'issueInitial'),
+      retry:await port.assignmentTickets.issueInitial(issueId,personId,seatId,null) };
+  }, {scope,settings,assignmentId:result.assignmentId,issueId:result.issueId,personId,seatId});
+  expect(recovered.assignment.status).toBe('confirmed');
+  expect(recovered.ticket.status).toBe('confirmed');
+  expect(recovered.retry).toEqual(result.issue);
+  const afterReload = await (await fetch(`${rootUrl}.json?${query}`, {headers:{authorization:'Bearer owner'}})).json();
+  expect(afterReload.event).toEqual(actual.event);
+});
+
+test('TICKET112-S04 同じ席と来場者への同時確定を一件だけ受理する', async ({ page }) => {
+  const { rootUrl,query,expectedSeats } = await verifyInitialSeatPublication(page,false);
+  const result = await page.evaluate(async (seatId) => {
+    const customer = window.customerPort, port = window.assignmentTicketPort;
+    const inputs = ['架空太郎','架空花子'].map(name=>({name,personId:crypto.randomUUID(),buyerId:crypto.randomUUID()}));
+    await customer.registerBatch(crypto.randomUUID(),inputs,await customer.basis());
+    const layout = await port.readConfirmedLayout();
+    const assigned = await Promise.allSettled(inputs.map(row=>port.assignInitial(crypto.randomUUID(),row.personId,seatId,layout)));
+    const winner = assigned.find(item=>item.status==='fulfilled');
+    if (!winner) throw Error('NO_ASSIGNMENT_WINNER');
+    const personId = winner.value.personId;
+    const issues = await Promise.allSettled([crypto.randomUUID(),crypto.randomUUID()].map(id=>port.issueInitial(id,personId,seatId,layout)));
+    const ticket = issues.find(item=>item.status==='fulfilled');
+    if (!ticket) throw Error('NO_ISSUE_WINNER');
+    return { personId,otherId:inputs.find(row=>row.personId!==personId).personId,credentialId:ticket.value.credentialId,
+      assignments:assigned.map(item=>item.status).sort(),issues:issues.map(item=>item.status).sort() };
+  },expectedSeats[0].seatId);
+  expect(result.assignments).toEqual(['fulfilled','rejected']);
+  expect(result.issues).toEqual(['fulfilled','rejected']);
+  const actual = await (await fetch(`${rootUrl}.json?${query}`,{headers:{authorization:'Bearer owner'}})).json();
+  expect(actual.event.seats[expectedSeats[0].seatId].personId).toBe(result.personId);
+  expect(actual.event.people[result.otherId].seatId).toBe('none');
+  expect(actual.event.tickets[result.personId].activeCredentialId).toBe(result.credentialId);
+  expect(Object.keys(actual.event.operations)).toHaveLength(2);
+  expect(Object.keys(actual.event.credentials)).toHaveLength(1);
+  expect(Object.keys(actual.event.codes)).toHaveLength(1);
+});
+
+test('TICKET112-S05 一括割当・一括発券を各一回の更新で確定し、欠落行を拒否する', async ({page})=>{
+  const requests=[];
+  page.on('websocket',socket=>{
+    if(new URL(socket.url()).port!=='9100') return;
+    socket.on('framesent',({payload})=>{
+      if(typeof payload!=='string'||!payload.startsWith('{')||!payload.endsWith('}')) return;
+      try {
+        const request=JSON.parse(payload).d;
+        if(request?.a==='g'&&typeof request.b?.p==='string') requests.push(request.b.p);
+      } catch { /* 大きなフレームは計測対象の短い取得要求ではない。 */ }
+    });
+  });
+  const {rootUrl,query,scope,expectedSeats}=await verifyInitialSeatPublication(page,false);
+  const result=await page.evaluate(async ({scope,seatIds})=>{
+    const {getFictionalDeviceDatabase,ref,update,serverTimestamp}=await import('/tests/emulator/sdk-fixture.mjs');
+    const db=getFictionalDeviceDatabase(window.testPrincipals),root=`environments/${scope.environmentId}/performances/${scope.performanceId}`;
+    const customer=window.customerPort,port=window.assignmentTicketPort;
+    const input=seatIds.map((_,n)=>({name:'架空'+(n+1),personId:crypto.randomUUID(),buyerId:crypto.randomUUID()}));
+    const registration=await customer.registerBatch(crypto.randomUUID(),input,await customer.basis());
+    const basis=await port.readManagement();
+    const selected=input.map((row,n)=>({personId:row.personId,seatId:seatIds[n]}));
+    const first=basis.rows.find(row=>row.personId===selected[0].personId);
+    const id=crypto.randomUUID(),revision=basis.commitRevision+1,seatId=selected[0].seatId,personId=first.personId;
+    const targets=Object.fromEntries(selected.slice(0,2).map(row=>[row.personId,{seatId:row.seatId}]));
+    const partial=await update(ref(db,root),{
+      'event/commit':{revision,operationId:id},'event/reception/0000000000':revision,
+      ['event/operations/'+id]:{kind:'assignBatch',targets,expectedRevision:basis.commitRevision,resultRevision:revision,
+        sourceControlRevision:basis.controlRevision,sourceLayoutGeneration:basis.layout.generation,sourceLayoutRevision:basis.layout.layoutRevision,
+        actorUid:registration.actorUid,deviceUid:registration.deviceUid,inputDigest:'0'.repeat(64),committedAt:serverTimestamp()},
+      ['event/people/'+personId]:{active:true,seatId,displayName:first.displayName,rosterOrder:first.rosterOrder,revision},
+      ['event/seats/'+seatId]:{personId,revision},
+      ['event/view/'+seatId]:{personId,displayName:first.displayName,revision},
+      ['event/reception/i-'+personId]:{personId,seatId,active:true,displayName:first.displayName,credentialRef:'',currentCycle:0,credentialVersion:0,
+        eligible:false,revision},
+    }).then(()=>'allowed',()=> 'denied');
+    const assignId=crypto.randomUUID(),issueId=crypto.randomUUID();
+    const assignment=await port.commitBatch(assignId,'assignBatch',selected,basis).catch(error=>{throw Error('BATCH_ASSIGN: '+error.message)});
+    const assigned=await port.readManagement();
+    const issue=await port.commitBatch(issueId,'issueBatch',selected,assigned).catch(error=>{throw Error('BATCH_ISSUE: '+error.message)});
+    const current=await port.readManagement();
+    const checked=await port.checkBatch(issueId,'issueBatch');
+    const retry=await port.commitBatch(issueId,'issueBatch',selected,assigned);
+    return {partial,assignment,issue,checked,retry,current,selected};
+  },{scope,seatIds:expectedSeats.slice(0,12).map(row=>row.seatId)});
+  expect(result.partial).toBe('denied');
+  expect(result.issue.resultRevision).toBe(result.assignment.resultRevision+1);
+  expect(result.checked.status).toBe('confirmed');
+  expect(result.retry.targets).toEqual(result.issue.targets);
+  expect(result.current.rows.every(row=>row.issued&&row.seatId!=='none')).toBe(true);
+  const actual=await(await fetch(`${rootUrl}.json?${query}`,{headers:{authorization:'Bearer owner'}})).json();
+  expect(Object.keys(actual.event.operations)).toHaveLength(2);
+  expect(Object.keys(actual.event.tickets)).toHaveLength(12);
+  expect(Object.keys(actual.event.codes)).toHaveLength(12);
+  expect(Object.keys(actual.event.credentials)).toHaveLength(12);
+  expect(requests.filter(path=>/\/event\/(people|profiles|seats|tickets)\/[^/]+$/.test(path))).toEqual([]);
+  expect(requests.filter(path=>/\/(event\/(people|profiles|reception)|customer\/(buyers|personBuyers))$/.test(path))).toHaveLength(5);
 });
 
 test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {

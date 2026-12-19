@@ -7,6 +7,7 @@ import { authorizeOnline } from '../domain/authorization/policy.ts';
 import type { FirebasePrincipals } from '../adapters/firebase/principals.ts';
 import type { PerformanceSummary } from '../domain/authorization/performance-directory.ts';
 import { isId } from '../domain/seats/validation.ts';
+import { createAssignmentTicketScreen } from './assignment-ticket-screen.ts';
 import { createAuthenticationScreen } from './authentication-screen.ts';
 import { APP_VERSION } from './config.ts';
 import { actionGroup, button, el, formError } from './dom.ts';
@@ -41,6 +42,7 @@ export function createFirebasePerformanceWorkspace(
   let management: ReturnType<typeof createSeatEditorManagement> | undefined;
   let creation: HTMLDialogElement | undefined;
   let staffScreen: { dispose(): void } | undefined;
+  let assignmentScreen: ReturnType<typeof createAssignmentTicketScreen> | undefined;
   let initialDevice: ReturnType<typeof createInitialManagementDeviceScreen> | undefined;
 
   /** 離れた画面の処理・認可が後から反映されないよう接続を閉じる。 */
@@ -49,6 +51,8 @@ export function createFirebasePerformanceWorkspace(
     activePage = undefined;
     creation?.close();
     creation = undefined;
+    assignmentScreen?.dispose();
+    assignmentScreen=undefined;
     staffScreen?.dispose();
     staffScreen = undefined;
     initialDevice?.dispose();
@@ -184,7 +188,7 @@ export function createFirebasePerformanceWorkspace(
       }
 
       const row = rows.find((candidate) => candidate.performanceId === performanceId);
-      if (!row || !isId(performanceId) || ![undefined, 'seats', 'staff-invitations'].includes(screen) ||
+      if (!row || !isId(performanceId) || ![undefined, 'seats', 'staff-invitations', 'assignments', 'ticket-output'].includes(screen) ||
         route !== '/events/' + performanceId + (screen ? '/' + screen : '')) {
         body.replaceChildren(view.routeLink('← 公演一覧へ', '/events', 'back-link'),
           el('p', 'notice', '担当する公演を公演一覧から選んでください。'));
@@ -202,6 +206,8 @@ export function createFirebasePerformanceWorkspace(
         );
         body.append(initialDevice.element, actionGroup(
           view.routeLink('座席編集を開く', '/events/' + performanceId + '/seats', 'button'),
+          view.routeLink('お客様の席を設定', '/events/' + performanceId + '/assignments', 'button secondary'),
+          view.routeLink('チケットデータ出力', '/events/' + performanceId + '/ticket-output', 'button secondary'),
           view.routeLink('スタッフ招待を開く', '/events/' + performanceId + '/staff-invitations', 'button secondary'),
         ));
         return;
@@ -214,6 +220,19 @@ export function createFirebasePerformanceWorkspace(
         const panel = el('div', 'stack');
         body.append(view.routeLink('← 公演詳細へ', '/events/' + performanceId, 'back-link'), panel);
         await openStaffManagement(next, panel, isCurrent, row.name);
+        return;
+      }
+
+      if(screen==='assignments'||screen==='ticket-output') {
+        const mode=screen==='assignments'?'assignment':'ticket';
+        const editor=createAssignmentTicketScreen(next.assignmentTickets,mode);
+        assignmentScreen=editor;
+        next.onInvalidate(reason=>{if(reason!=='network')editor.invalidate()});
+        body.append(actionGroup(view.routeLink('← 公演詳細へ','/events/'+performanceId,'button secondary'),
+          view.routeLink(mode==='assignment'?'チケットデータ出力へ':'お客様の席を設定へ',
+            '/events/'+performanceId+(mode==='assignment'?'/ticket-output':'/assignments'),'button secondary')),editor.element);
+        view.setEditor(editor);
+        await editor.open();
         return;
       }
 

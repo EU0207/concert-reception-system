@@ -468,6 +468,20 @@ p {
   margin: 24px 0 0;
 }
 
+/* 一括座席設定・発券は対象一覧と状態を同じ行で表示する。 */
+.assignment-summary { display: grid; grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); gap: 10px; }
+.assignment-count { display: grid; gap: 4px; border: 1px solid #dce2d8; padding: 12px 14px; border-radius: 8px; }
+.assignment-count strong { font-size: 1.4rem; }
+.assignment-table-scroll { overflow-x: auto; }
+.assignment-table { width: 100%; border-collapse: collapse; font-size: .9rem; text-align: left; }
+.assignment-table th, .assignment-table td { padding: 10px; border-bottom: 1px solid #dce2d8; vertical-align: middle; }
+.assignment-table th { background: #f2f5ef; white-space: nowrap; }
+.assignment-table td:first-child { width: 3.5rem; }
+.assignment-table input[type='checkbox'] { width: 18px; height: 18px; accent-color: #477458; }
+.assignment-table td small { display: block; margin-top: 4px; }
+.assignment-state { display: inline-block; color: #526150; padding: 3px 6px; white-space: nowrap; }
+.assignment-small-button { margin-left: 8px; min-height: 30px; padding: 3px 8px; }
+
 /* 公演準備の情報枠と機能ボタン。 */
 .stack:where(:not([hidden])) {
   display: grid;
