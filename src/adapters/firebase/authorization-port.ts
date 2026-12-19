@@ -23,6 +23,7 @@ import { ownerDeviceLinkDigest } from '../../domain/authorization/device-registr
 import { validatePerformanceCalendar } from '../../domain/authorization/performance-calendar.ts';
 import type { PerformanceCalendar } from '../../domain/authorization/performance-calendar.ts';
 import { createVenueImagePort } from './venue-image-port.ts';
+import { createCustomerRegistrationPort } from './customer-registration-port.ts';
 import { createSharedSeatPort } from './shared-seat-port.ts';
 import type {
   AuthorizationSnapshot,
@@ -235,6 +236,7 @@ export async function createAuthorizationPort(
     staffInvitations: ReturnType<typeof createStaffInvitationManagerPort>;
     images: ReturnType<typeof createVenueImagePort>;
     sharedSeats: ReturnType<typeof createSharedSeatPort>;
+    customers: ReturnType<typeof createCustomerRegistrationPort>;
   }
 > {
   requireValue(
@@ -282,12 +284,14 @@ export async function createAuthorizationPort(
   }
 
   const root = `environments/${scope.environmentId}/performances/${scope.performanceId}`;
+  let authorizationGeneration = 0;
   const listeners = new Set<(reason?: 'authorization' | 'network' | 'identity') => void>();
   const disposers: (() => void)[] = [];
   let disposed = false;
 
   /** 認可の再確認が必要になった理由を、登録した処理へ通知する。 */
   const invalidate = (reason: 'authorization' | 'network' | 'identity' = 'authorization') => {
+    authorizationGeneration++;
     for (const listener of listeners) listener(reason);
   };
 
@@ -756,6 +760,8 @@ export async function createAuthorizationPort(
   listeners.add((reason) => sharedSeats.invalidateConfirmedLayout(reason === 'network'));
 
   return {
+    customers: createCustomerRegistrationPort({ scope, root, deviceDatabase, fetchCurrent,
+      authorizationGeneration: () => authorizationGeneration }),
     devices: createDeviceManagementPort({ deviceDatabase, root, verify: verified, fetchCurrent }),
     deviceReenrollment: createDeviceReenrollmentPort({ deviceDatabase, root, deviceUid, verify: verified, serverNow, fetchCurrent }),
     registration,

@@ -1,6 +1,7 @@
 // 製品の認可境界を生成し、本人証跡と実装済みの保存だけを許可して未接続の業務は拒否する。
 
 import { staffParticipationRules } from './staff-participation-rules.mjs';
+import { customerRegistrationRules } from './customer-registration-rules.mjs';
 import { roleManagementRules } from './role-management-rules.mjs';
 import { deviceManagementRules } from './device-management-rules.mjs';
 import { addDeviceReenrollmentRules } from './device-reenrollment-rules.mjs';
@@ -240,6 +241,7 @@ export function authorizationRules() {
   const initialization = performanceInitializationRules({ root, preparedAuthorization, integer });
   const preparation = receptionPreparationRules({ root, manager, integer, strictRecord });
   const business = performanceBusinessInitializationRules({ root, manager, integer });
+  const customers = customerRegistrationRules({ root, manager });
   const { controlWrites, receptionStopAudits } = receptionStopRules({ root, manager, integer, strictRecord });
   const venueImages = venueImageRules({ root, manager, preparedAuthorization, integer });
   const sharedSeats = sharedSeatRules({ root, manager, integer });
@@ -268,12 +270,20 @@ export function authorizationRules() {
     ...sharedSeats.seatRules,
     ...preparation,
     ...initialSeatPublication,
+    customer: customers.customer,
     event: {
-      ...business.event,
+      ...business.event, ...customers.event,
       commit: {
         ...business.event.commit,
+        '.write': customers.commitWrite,
+        '.read': manager,
         revision: preparation.event.commit.revision,
       },
+      roster: { ...business.event.roster,
+        count: { '.read': manager, '.write': customers.countWrite },
+        byOrder: { $order: { '.write': customers.orderWrite, '.validate': `${root}.child('event').exists()` } },
+      },
+      reception: { ...business.event.reception, '0000000000': { '.write': customers.markerWrite } },
     },
     receptionStopAudits,
     sessions: {
