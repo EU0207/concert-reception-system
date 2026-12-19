@@ -1,0 +1,111 @@
+// 確定済み座席と今回の割当案を、同じ座席表に表示する。
+
+import type { ManagementSnapshot } from '../adapters/firebase/assignment-ticket-port.ts';
+import type { CellKind } from '../domain/seats/types.ts';
+import { displayNumber } from '../domain/seats/validation.ts';
+import { formatSeatDisplayName } from '../domain/seats/display-name.ts';
+import { button,el } from './dom.ts';
+import { createSeatGrid } from './seat-grid.ts';
+import { mountSeatCanvasNavigation } from './seat-canvas-navigation.ts';
+import type { SeatCanvasView } from './seat-canvas-navigation.ts';
+
+type Target={personId:string;seatId:string};
+const cellLabels={unset:'未',seat:'席',gap:'欠番',space:'空間',aisle:'通路'} satisfies Record<CellKind,string>;
+const legends=[['available','空席'],['confirmed','設定済み'],['planned','今回の割当予定'],['unavailable','割当対象外']] as const;
+
+/** 区画・倍率と表示位置を保持しながら、現在の座席表の状態を描画する。 */
+export function createAssignmentSeatCanvas() {
+  const element=el('section','seat-section stack assignment-seat-map');
+  const views=new Map<string,SeatCanvasView>();
+  let sectionId:string|undefined;
+  let selectedCellId:string|undefined;
+
+  /** 一覧から指定された割当予定席を座席表の選択対象にする。 */
+  function focusSeat(snapshot:ManagementSnapshot,seatId:string,select=true) {
+    const section=snapshot.layout.sections.find(model=>model.seats.some(seat=>seat.seatId===seatId));
+    if(!section)return;
+    sectionId=section.section.sectionId;
+    selectedCellId=select?section.section.cells.find(cell=>cell.seatId===seatId)?.cellId:undefined;
+  }
+
+  /** 保存済みの状態と確定前の案を重ね、選択可能な席を表示する。 */
+  function render(snapshot:ManagementSnapshot,proposal:readonly Target[],targetPersonId:string|undefined,
+    disabled:boolean,onSeat:(seatId:string)=>void) {
+    const previous=element.querySelector<HTMLElement>('.seat-canvas');
+    const previousView=previous?.dataset.sectionId?views.get(previous.dataset.sectionId):undefined;
+    if(previous?.isConnected&&previousView){previousView.left=previous.scrollLeft;previousView.top=previous.scrollTop;}
+    element.replaceChildren(el('h3','','座席表'));
+    const models=[...snapshot.layout.sections].sort((a,b)=>a.section.displayOrder-b.section.displayOrder);
+    const model=models.find(item=>item.section.sectionId===sectionId)??models[0];
+    if(!model){element.append(el('p','muted','確定済みの座席表がありません。'));return;}
+    const {section,seats}=model;
+    sectionId=section.sectionId;
+    const sectionChoice=el('select');
+    sectionChoice.setAttribute('aria-label','表示する区画');
+    for(const item of models){
+      const option=el('option','',item.section.name);
+      option.value=item.section.sectionId;
+      sectionChoice.append(option);
+    }
+    sectionChoice.value=sectionId;
+    sectionChoice.addEventListener('change',()=>{
+      sectionId=sectionChoice.value;
+      selectedCellId=undefined;
+      render(snapshot,proposal,targetPersonId,disabled,onSeat);
+    });
+    const field=el('label','seat-field','区画');
+    field.append(sectionChoice);
+    const legend=el('div','assignment-map-legend');
+    for(const [state,label] of legends)legend.append(el('span','assignment-legend-item assignment-map-'+state,label));
+    const people=new Map(snapshot.rows.map(row=>[row.personId,row]));
+    const confirmed=new Map(snapshot.rows.filter(row=>row.seatId!=='none').map(row=>[row.seatId,row]));
+    const planned=new Map(proposal.map(row=>[row.seatId,row.personId]));
+    const seatsById=new Map(seats.map(seat=>[seat.seatId,seat]));
+    const target=targetPersonId?people.get(targetPersonId):undefined;
+    const guide=el('p','muted',target
+      ? target.buyerName+'さんの席を選択中です。変更先・割当先の空席を選んでください。'
+      : '割当予定席を選択すると空席へ変更できます。個別に割り当てる場合はお客様を1人選択してください。');
+    element.append(field,legend,guide);
+    const {canvas,map}=createSeatGrid(section,cell=>{
+      const seat=cell.seatId?seatsById.get(cell.seatId):undefined;
+      const line=section.lineSettings[section.axis==='horizontal'?cell.row:cell.column];
+      const number=seat?displayNumber(seat):cell.consumedNumber===undefined?undefined:`${line?.prefix??''}${cell.consumedNumber}`;
+      const label=number??cellLabels[cell.kind];
+      const assigned=seat?confirmed.get(seat.seatId):undefined;
+      const plannedPerson=seat?planned.get(seat.seatId):undefined;
+      const plannedRow=plannedPerson?people.get(plannedPerson):undefined;
+      const state=assigned?'confirmed':plannedRow?'planned':seat?.usable&&seat.category==='general'?'available':'unavailable';
+      const stateLabel=state==='available'?'空席':state==='confirmed'?'設定済み':state==='planned'?'今回の割当予定':
+        seat?.category==='reserved'?'確保席':seat?.category==='special'?'特別席':seat?'利用不可':cellLabels[cell.kind];
+      const person=assigned??plannedRow;
+      const tile=button(label,()=>{
+        if(!seat)return;
+        selectedCellId=cell.cellId;
+        onSeat(seat.seatId);
+      },`seat-tile cell-${cell.kind} assignment-map-${state}`);
+      tile.dataset.cellId=cell.cellId;
+      if(seat)tile.dataset.seatId=seat.seatId;
+      tile.disabled=disabled||!seat||(state!=='available'&&state!=='planned');
+      tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.buyerName:''}`);
+      tile.setAttribute('aria-pressed',String(cell.cellId===selectedCellId));
+      tile.title=stateLabel+(person?' ／ '+person.buyerName:'');
+      if(person){
+        for(const nameLine of formatSeatDisplayName(person.displayName).lines)tile.append(el('span','',nameLine));
+      }else if(seat||number)tile.append(el('span','',stateLabel));
+      return tile;
+    });
+    const view=views.get(section.sectionId)??{scale:1,left:0,top:0};
+    views.set(section.sectionId,view);
+    element.append(canvas,mountSeatCanvasNavigation(canvas,map,view,()=>selectedCellId));
+  }
+
+  /** 一覧で変更を選んだ席を画面内へ戻す。 */
+  function revealSelected() {
+    if(selectedCellId)element.querySelector<HTMLElement>(`[data-cell-id="${selectedCellId}"]`)?.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+
+  /** 確定や案の解除後には選択枠を外す。 */
+  function clearSelection(){selectedCellId=undefined;}
+
+  return {element,render,focusSeat,revealSelected,clearSelection};
+}

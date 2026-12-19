@@ -43,7 +43,11 @@ async function prepare() {
   const source=createSection(createLayout(scope),{name:'1階 ホール',rows:3,columns:6,axis:'horizontal',seatOrder:'forward',
     lines:[{name:'A'},{name:'B'},{name:'C'}]}).after;
   const section=source.sections[0].section;
-  const layout=numberInitial(source,section.sectionId,Object.fromEntries(section.cells.map(cell=>[cell.cellId,'seat']))).after;
+  const firstLayout=numberInitial(source,section.sectionId,Object.fromEntries(section.cells.map(cell=>[cell.cellId,'seat']))).after;
+  const secondLayout=createSection(firstLayout,{name:'2階 バルコニー',rows:2,columns:3,axis:'horizontal',seatOrder:'forward',
+    lines:[{name:'D'},{name:'E'}]}).after;
+  const secondSection=secondLayout.sections.find(model=>model.section.sectionId!==section.sectionId).section;
+  const layout=numberInitial(secondLayout,secondSection.sectionId,Object.fromEntries(secondSection.cells.map(cell=>[cell.cellId,'seat']))).after;
   const basis=await port.sharedSeats.initialPublication.basis(),operationId=crypto.randomUUID();
   const plan=planSharedDraft({layout},basis,operationId,{});
   const versions={layoutRevision:0,assignmentRevision:0,ticketRevision:0,attendeeRevision:0,

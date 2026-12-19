@@ -19,6 +19,7 @@ import type { EditorSession, LeaveChoice } from './navigation.ts';
 import { createSectionForm, openSectionExtension, openSectionForm, setSeatOptions } from './seat-layout-form.ts';
 import { planSectionSettings } from './seat-section-settings.ts';
 import { mountSeatCanvasNavigation } from './seat-canvas-navigation.ts';
+import { createSeatGrid } from './seat-grid.ts';
 import type { SeatCanvasView } from './seat-canvas-navigation.ts';
 import { openSectionSlide } from './seat-section-slide.ts';
 import { openIndividualSeatEdit } from './seat-individual-edit.ts';
@@ -500,10 +501,6 @@ export async function openSeatEditor(
     const mode = el('select');
     const modeLabel = el('label', 'seat-field', '選択方法');
     const card = el('section', 'seat-section');
-    const canvas = el('div', 'seat-canvas');
-    canvas.dataset.sectionId = section.sectionId;
-    const map = el('div', `seat-map stage-${section.stagePosition}`);
-    const grid = el('div', 'seat-grid');
     const seatsById = new Map(seats.map((seat) => [seat.seatId, seat]));
     const cells = section.cells.filter((cell) => selected.has(cell.cellId));
     const single = cells.length === 1 ? cells[0] : undefined;
@@ -607,9 +604,7 @@ export async function openSeatEditor(
     sectionDetails.append(slide);
     card.append(el('h3', '', '座席キャンバス'));
 
-    const rows = Array.from({ length: section.rows }, () => el('div', 'seat-row'));
-    // スライド後も配列の格納順は変わらないため、現在の座標順で描画する。
-    for (const cell of [...section.cells].sort((a, b) => a.row - b.row || a.column - b.column)) {
+    const {canvas,map}=createSeatGrid(section,cell=>{
       const current = cell.seatId ? seatsById.get(cell.seatId) : undefined;
       const line = section.lineSettings[section.axis === 'horizontal' ? cell.row : cell.column];
       const number = current ? displayNumber(current) : cell.consumedNumber === undefined
@@ -626,11 +621,8 @@ export async function openSeatEditor(
         ? `${section.name}の席 ${label} を選択`
         : `${cell.row + 1}行${cell.column + 1}列 ${kind}${number ? ` ${number}` : ''}`);
       if (number) tile.append(el('span', '', manual ? '手動' : kind));
-      rows[cell.row]?.append(tile);
-    }
-    grid.append(...rows);
-    map.append(el('div', 'seat-stage-label', '舞台'), grid);
-    canvas.append(map);
+      return tile;
+    });
     card.append(canvas);
     selection.append(images.element);
     sections.append(selection, card);
