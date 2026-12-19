@@ -9,6 +9,35 @@ import { formatSeatDisplayName } from '../../domain/seats/display-name.ts';
 import { checkScope, isId, nonnegative, positive, requireValue, text } from '../../domain/seats/validation.ts';
 import { createAuthorizationOperationJournal } from '../../storage/authorization-operations.ts';
 
+interface FixedCustomerRow {
+  personId: string;
+  buyerId: string;
+  name: string;
+  displayName: string;
+  expectedRevision: number;
+  expectedMembershipRevision: number;
+}
+
+interface FixedCustomerRegistration {
+  operationId: string;
+  rows: FixedCustomerRow[];
+  commitRevision: number;
+  rosterCount: number;
+  customerRevision: number;
+  controlRevision: number;
+}
+
+/** 固定入力をダイジェストへ変換する。 */
+async function inputDigest(payload: FixedCustomerRegistration): Promise<string> {
+  const encoded = new TextEncoder().encode(JSON.stringify(payload));
+  try {
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', encoded)),
+      byte => byte.toString(16).padStart(2, '0')).join('');
+  } finally {
+    encoded.fill(0);
+  }
+}
+
 /** 個別登録の通常SDKを作る。 */
 export function createCustomerRegistrationPort(context: {
   scope: Scope; root: string; deviceDatabase: Database;
@@ -42,12 +71,60 @@ export function createCustomerRegistrationPort(context: {
     return { buyerId, name: buyer.name as string, revision: buyer.revision, membershipRevision: buyer.membershipRevision };
   }
 
+  /** 操作IDから暗号化保存済みの固定入力を取り出す。 */
+  async function fixedRegistration(operationId: string) {
+    const actor = await authorize();
+    const generation = context.authorizationGeneration();
+    /** 認可変更後の復号と結果照会を拒否する。 */
+    const assertAuthorized = () => requireValue(context.authorizationGeneration() === generation, 'AUTHORIZATION_CHANGED');
+    requireValue(isId(operationId), 'INVALID_CUSTOMER_IDS');
+    const journal = createAuthorizationOperationJournal({ ...context.scope, humanUid: actor.role.humanUid,
+      deviceUid: actor.deviceAuthUid, storageEpoch: actor.device.storageEpoch }, 'customer-registration');
+    const payload = await journal.read(operationId, assertAuthorized) as FixedCustomerRegistration | null;
+    requireValue(payload && payload.operationId === operationId && Array.isArray(payload.rows) && payload.rows.length > 0,
+      'CUSTOMER_OPERATION_REQUIRED');
+    return { actor, payload, assertAuthorized };
+  }
+
+  /** 不明な結果の照会のみ行う。操作未確認時も再送しない。 */
+  async function check(operationId: string) {
+    const { actor, payload, assertAuthorized } = await fixedRegistration(operationId);
+    const digest = await inputDigest(payload);
+    assertAuthorized();
+    const receipt = (await get(ref(context.deviceDatabase, `${context.root}/customer/operations/${operationId}`))).val();
+    assertAuthorized();
+    if (!receipt) return { status: 'notFound' as const };
+    requireValue(receipt.kind === 'register' && receipt.source === 'individual' &&
+      receipt.actorUid === actor.role.humanUid && receipt.deviceUid === actor.deviceAuthUid &&
+      receipt.inputDigest === digest && receipt.resultRevision === payload.commitRevision + 1 &&
+      receipt.customerRevision === payload.customerRevision + 1 && receipt.rowCount === payload.rows.length &&
+      Object.keys(receipt.rows ?? {}).length === payload.rows.length &&
+      payload.rows.every((row,index) => receipt.rows[row.personId]?.buyerId === row.buyerId &&
+        receipt.rows[row.personId]?.rosterOrder === payload.rosterCount + index), 'CUSTOMER_OPERATION_CONFLICT');
+    return { status: 'confirmed' as const, resultRevision: receipt.resultRevision as number,
+      customerRevision: receipt.customerRevision as number };
+  }
+
+  /** 保存済み入力から明示的に操作を再開する。 */
+  async function retry(operationId: string) {
+    const { payload, assertAuthorized } = await fixedRegistration(operationId);
+    const inputs = payload.rows.map(row => ({
+      name: row.name, displayName: row.displayName, personId: row.personId, buyerId: row.buyerId,
+      ...(row.expectedRevision ? { existingBuyer: { revision: row.expectedRevision,
+        membershipRevision: row.expectedMembershipRevision } } : {}),
+    }));
+    assertAuthorized();
+    return commitRegistration(operationId, inputs, { commitRevision: payload.commitRevision, rosterCount: payload.rosterCount,
+      customerRevision: payload.customerRevision, controlRevision: payload.controlRevision }, assertAuthorized);
+  }
+
   /** 確認済みの全行を一度に固定し、同じ操作IDで一体確定する。 */
-  async function registerBatch(operationId: string, inputs: {
+  async function commitRegistration(operationId: string, inputs: {
     name: string; displayName?: string; personId: string; buyerId: string;
     existingBuyer?: { revision: number; membershipRevision: number };
-  }[], expected: Awaited<ReturnType<typeof basis>>) {
+  }[], expected: Awaited<ReturnType<typeof basis>>, assertOriginalAuthorization?: () => void) {
     const actor = await authorize();
+    assertOriginalAuthorization?.();
     const generation = context.authorizationGeneration();
     /** 認可変更後に保存や送信が進行することを防ぐ。 */
     const assertAuthorized = () => requireValue(context.authorizationGeneration() === generation, 'AUTHORIZATION_CHANGED');
@@ -101,9 +178,7 @@ export function createCustomerRegistrationPort(context: {
     });
     const payload = { operationId, rows: normalized, commitRevision: expected.commitRevision,
       rosterCount: expected.rosterCount, customerRevision: expected.customerRevision, controlRevision: expected.controlRevision };
-    const encoded = new TextEncoder().encode(JSON.stringify(payload));
-    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', encoded)), byte => byte.toString(16).padStart(2, '0')).join('');
-    encoded.fill(0);
+    const digest = await inputDigest(payload);
     const receipt = { kind: 'register', source: 'individual', rowCount: inputs.length, rows, buyers,
       expectedCommitRevision: expected.commitRevision, expectedCustomerRevision: expected.customerRevision,
       expectedControlRevision: expected.controlRevision, expectedRosterCount: expected.rosterCount, resultRevision: revision,
@@ -149,11 +224,17 @@ export function createCustomerRegistrationPort(context: {
     return receipt;
   }
 
+  /** 新規操作の入口も明示再開と同じ確定処理を使う。 */
+  async function registerBatch(operationId: string, inputs: Parameters<typeof commitRegistration>[1],
+    expected: Awaited<ReturnType<typeof basis>>) {
+    return commitRegistration(operationId, inputs, expected);
+  }
+
   /** 一人の登録にも同じ全件確定処理を使う。 */
   async function register(input: Parameters<typeof registerBatch>[1][number] & { operationId: string },
     expected: Awaited<ReturnType<typeof basis>>) {
     return registerBatch(input.operationId, [input], expected);
   }
 
-  return { basis, readBuyer, register, registerBatch };
+  return { basis, readBuyer, register, registerBatch, check, retry };
 }

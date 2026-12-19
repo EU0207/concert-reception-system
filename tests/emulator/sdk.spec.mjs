@@ -112,7 +112,10 @@ test('CUSTOMER230-S01 個別登録を一体確定し、同じIDを再送して�
     const first = input();
     const receipt = await port.register(first, basis);
     const retry = await port.register(first, basis);
-    const stale = await port.register(input(), basis).then(() => 'allowed', () => 'denied');
+    const staleInput = input();
+    const stale = await port.register(staleInput, basis).then(() => 'allowed', () => 'denied');
+    const unconfirmed = await port.check(staleInput.operationId);
+    const confirmed = await port.check(first.operationId);
     const partial = await set(ref(database, `${root}/event/roster/count`), 10).then(() => 'allowed', () => 'denied');
     const second = input();
     const next = await port.register(second, await port.basis());
@@ -131,7 +134,7 @@ test('CUSTOMER230-S01 個別登録を一体確定し、同じIDを再送して�
     const sixth = input();
     const batchId = crypto.randomUUID();
     const batch = await port.registerBatch(batchId, [fourth, fifth, sixth], batchBasis);
-    const batchRetry = await port.registerBatch(batchId, [fourth, fifth, sixth], batchBasis);
+    const batchRetry = await port.retry(batchId);
 
     // 有効な末尾だけを直接送って先頭行を欠落させる試行を拒否する。
     const fresh = await port.basis(), omitted = input(), resultRevision = fresh.commitRevision + 1;
@@ -156,10 +159,13 @@ test('CUSTOMER230-S01 個別登録を一体確定し、同じIDを再送して�
       [`customer/operations/${omitted.operationId}`]: bypassReceipt,
     }).then(() => 'allowed', () => 'denied');
     return { first, second, third, fourth, fifth, sixth, receipt, retry, stale, partial, next,
-      wrongName, staleMembership, batch, batchRetry, missingFirst };
+      wrongName, staleMembership, batch, batchRetry, missingFirst, unconfirmed, confirmed };
   }, { scope });
   expect(result.retry).toEqual(result.receipt);
   expect(result.stale).toBe('denied');
+  expect(result.unconfirmed).toEqual({ status: 'notFound' });
+  expect(result.confirmed).toEqual({ status: 'confirmed', resultRevision: result.receipt.resultRevision,
+    customerRevision: result.receipt.customerRevision });
   expect(result.partial).toBe('denied');
   expect(result.wrongName).toBe('denied');
   expect(result.staleMembership).toBe('denied');
