@@ -82,6 +82,7 @@ async function verifyInitialSeatPublication(page, interrupted) {
     const lost = await controller.run(operationId, interrupted ? 'retry' : 'send').catch((error) => error.message);
     const checked = await controller.run(operationId, 'check');
     window.confirmedSeatPort = port.sharedSeats;
+    window.customerPort = port.customers;
     return { before, draftOnly, expectedSeats, incomplete: incomplete[0].status, lost, checked, operationId, waiting, wrongInput, headAfterCheck };
   }, { scope, identity: { sub: randomUUID(), email: f.person.email }, interrupted });
   expect(result).toMatchObject({ before: null, draftOnly: null, incomplete: 'rejected', lost: 'FICTIONAL_RESPONSE_LOST',
@@ -96,6 +97,37 @@ async function verifyInitialSeatPublication(page, interrupted) {
 
   return { rootUrl, query, actual, scope, expectedSeats: result.expectedSeats, settings: f.settings, deviceUid: f.deviceUid };
 }
+
+test('CUSTOMER230-S01 個別登録を一体確定し、同じIDを再送しても重複しない', async ({ page }) => {
+  const { rootUrl, query, scope } = await verifyInitialSeatPublication(page, false);
+  const result = await page.evaluate(async ({ scope }) => {
+    const { getFictionalDeviceDatabase, ref, set } = await import('/tests/emulator/sdk-fixture.mjs');
+    const database = getFictionalDeviceDatabase(window.testPrincipals);
+    const root = `environments/${scope.environmentId}/performances/${scope.performanceId}`;
+    const port = window.customerPort;
+    /** 一人分の入力と固定IDを作る。 */
+    const input = () => ({ name: '架空太郎', operationId: crypto.randomUUID(),
+      personId: crypto.randomUUID(), buyerId: crypto.randomUUID() });
+    const basis = await port.basis();
+    const first = input();
+    const receipt = await port.register(first, basis);
+    const retry = await port.register(first, basis);
+    const stale = await port.register(input(), basis).then(() => 'allowed', () => 'denied');
+    const partial = await set(ref(database, `${root}/event/roster/count`), 10).then(() => 'allowed', () => 'denied');
+    const second = input();
+    const next = await port.register(second, await port.basis());
+    return { first, second, receipt, retry, stale, partial, next };
+  }, { scope });
+  expect(result.retry).toEqual(result.receipt);
+  expect(result.stale).toBe('denied');
+  expect(result.partial).toBe('denied');
+  const actual = await (await fetch(`${rootUrl}.json?${query}`, { headers: { authorization: 'Bearer owner' } })).json();
+  expect(actual.event.roster).toEqual({ count: 2, byOrder: { n0: result.first.personId, n1: result.second.personId } });
+  expect(actual.customer.personBuyers).toEqual({ [result.first.personId]: result.first.buyerId, [result.second.personId]: result.second.buyerId });
+  expect(Object.keys(actual.customer.operations)).toHaveLength(2);
+  expect(actual.event.people[result.first.personId]).toMatchObject({ active: true, seatId: 'none', rosterOrder: 0 });
+  expect(actual.event.profiles[result.first.personId]).toMatchObject({ name: '架空太郎', paid: false });
+});
 
 test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
   await verifyInitialSeatPublication(page, false);
