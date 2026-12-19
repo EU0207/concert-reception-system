@@ -101,7 +101,7 @@ async function verifyInitialSeatPublication(page, interrupted) {
 test('CUSTOMER230-S01 個別登録を一体確定し、同じIDを再送しても重複しない', async ({ page }) => {
   const { rootUrl, query, scope } = await verifyInitialSeatPublication(page, false);
   const result = await page.evaluate(async ({ scope }) => {
-    const { getFictionalDeviceDatabase, ref, set } = await import('/tests/emulator/sdk-fixture.mjs');
+    const { getFictionalDeviceDatabase, ref, set, update, serverTimestamp } = await import('/tests/emulator/sdk-fixture.mjs');
     const database = getFictionalDeviceDatabase(window.testPrincipals);
     const root = `environments/${scope.environmentId}/performances/${scope.performanceId}`;
     const port = window.customerPort;
@@ -124,21 +124,101 @@ test('CUSTOMER230-S01 個別登録を一体確定し、同じIDを再送して�
     await port.register(third, currentBasis);
     const staleMembership = await port.register({ ...input(), buyerId: first.buyerId, existingBuyer }, await port.basis())
       .then(() => 'allowed', () => 'denied');
-    return { first, second, third, receipt, retry, stale, partial, next, wrongName, staleMembership };
+    const batchBasis = await port.basis();
+    const confirmedBuyer = await port.readBuyer(first.buyerId);
+    const fourth = { ...input(), buyerId: first.buyerId, existingBuyer: confirmedBuyer };
+    const fifth = { ...input(), buyerId: first.buyerId, existingBuyer: confirmedBuyer };
+    const sixth = input();
+    const batchId = crypto.randomUUID();
+    const batch = await port.registerBatch(batchId, [fourth, fifth, sixth], batchBasis);
+    const batchRetry = await port.registerBatch(batchId, [fourth, fifth, sixth], batchBasis);
+
+    // 有効な末尾だけを直接送って先頭行を欠落させる試行を拒否する。
+    const fresh = await port.basis(), omitted = input(), resultRevision = fresh.commitRevision + 1;
+    const customerRevision = fresh.customerRevision + 1, order = fresh.rosterCount + 1;
+    const bypassReceipt = { ...batch, rowCount: 2, rows: { [omitted.personId]: { buyerId: omitted.buyerId, rosterOrder: order } },
+      buyers: { [omitted.buyerId]: { personId: omitted.personId, expectedRevision: 0, expectedMembershipRevision: 0 } },
+      expectedCommitRevision: fresh.commitRevision, expectedCustomerRevision: fresh.customerRevision,
+      expectedControlRevision: fresh.controlRevision, expectedRosterCount: fresh.rosterCount,
+      resultRevision, customerRevision, committedAt: serverTimestamp() };
+    const missingFirst = await update(ref(database, root), {
+      'event/commit': { revision: resultRevision, operationId: omitted.operationId },
+      'event/roster/count': order + 1,
+      'event/reception/0000000000': resultRevision,
+      [`event/roster/byOrder/n${order}`]: omitted.personId,
+      [`event/people/${omitted.personId}`]: { active: true, seatId: 'none', displayName: omitted.name, rosterOrder: order, revision: resultRevision },
+      [`event/profiles/${omitted.personId}`]: { name: omitted.name, displayName: omitted.name, paid: false, revision: resultRevision },
+      'customer/schemaVersion': 1,
+      'customer/head': { revision: customerRevision, operationId: omitted.operationId },
+      [`customer/buyers/${omitted.buyerId}`]: { name: omitted.name, revision: customerRevision, membershipRevision: 1, operationId: omitted.operationId },
+      [`customer/personBuyers/${omitted.personId}`]: omitted.buyerId,
+      [`customer/buyerMembers/${omitted.buyerId}/${omitted.personId}`]: true,
+      [`customer/operations/${omitted.operationId}`]: bypassReceipt,
+    }).then(() => 'allowed', () => 'denied');
+    return { first, second, third, fourth, fifth, sixth, receipt, retry, stale, partial, next,
+      wrongName, staleMembership, batch, batchRetry, missingFirst };
   }, { scope });
   expect(result.retry).toEqual(result.receipt);
   expect(result.stale).toBe('denied');
   expect(result.partial).toBe('denied');
   expect(result.wrongName).toBe('denied');
   expect(result.staleMembership).toBe('denied');
+  expect(result.batchRetry).toEqual(result.batch);
+  expect(result.missingFirst).toBe('denied');
   const actual = await (await fetch(`${rootUrl}.json?${query}`, { headers: { authorization: 'Bearer owner' } })).json();
-  expect(actual.event.roster).toEqual({ count: 3, byOrder: { n0: result.first.personId, n1: result.second.personId, n2: result.third.personId } });
-  expect(actual.customer.personBuyers).toEqual({ [result.first.personId]: result.first.buyerId, [result.second.personId]: result.second.buyerId, [result.third.personId]: result.first.buyerId });
-  expect(actual.customer.buyerMembers[result.first.buyerId]).toEqual({ [result.first.personId]: true, [result.third.personId]: true });
-  expect(actual.customer.buyers[result.first.buyerId]).toMatchObject({ membershipRevision: 2, name: '架空太郎' });
-  expect(Object.keys(actual.customer.operations)).toHaveLength(3);
+  const people = [result.first, result.second, result.third, result.fourth, result.fifth, result.sixth];
+  expect(actual.event.roster).toEqual({ count: people.length, byOrder: Object.fromEntries(people.map((row,index) => ['n'+index,row.personId])) });
+  expect(actual.customer.personBuyers).toEqual(Object.fromEntries(people.map(row => [row.personId,row.buyerId])));
+  expect(actual.customer.buyerMembers[result.first.buyerId]).toEqual({ [result.first.personId]: true, [result.third.personId]: true,
+    [result.fourth.personId]: true, [result.fifth.personId]: true });
+  expect(actual.customer.buyers[result.first.buyerId]).toMatchObject({ membershipRevision: 3, name: '架空太郎' });
+  expect(Object.keys(actual.customer.operations)).toHaveLength(4);
   expect(actual.event.people[result.first.personId]).toMatchObject({ active: true, seatId: 'none', rosterOrder: 0 });
   expect(actual.event.profiles[result.first.personId]).toMatchObject({ name: '架空太郎', paid: false });
+});
+
+test('CUSTOMER230-S02 500行単位の一括登録で1,000人の既存名簿順を保持する', async ({ page }) => {
+  // 大量名簿を保持したまま他の試験を続けると、エミュレータのヒープへ影響する。
+  test.skip(process.env.CUSTOMER_LOAD_TEST !== '1', '専用のエミュレータ実行で負荷を確認する');
+  test.setTimeout(120_000);
+  const businessReads = [];
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).port !== '9100') return;
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.startsWith('{') || !payload.endsWith('}') || !payload.includes('"a":"g"')) return;
+      const request = JSON.parse(payload).d;
+      const match = /\/(event|customer)\/(.+)$/.exec(request?.b?.p ?? '');
+      if (request?.a === 'g' && match) businessReads.push(match[1] + '/' + match[2]);
+    });
+  });
+  const { rootUrl, query } = await verifyInitialSeatPublication(page, false);
+  businessReads.length = 0;
+  const batches = await page.evaluate(async () => {
+    const port = window.customerPort;
+    const result = [];
+    for (const count of [500,100,400]) {
+      const basis = await port.basis();
+      const rows = Array.from({ length: count }, () => ({
+        name: '架空太郎', personId: crypto.randomUUID(), buyerId: crypto.randomUUID(),
+      }));
+      const receipt = await port.registerBatch(crypto.randomUUID(), rows, basis);
+      result.push({ count, firstOrder: receipt.rows[rows[0].personId].rosterOrder,
+        lastOrder: receipt.rows[rows.at(-1).personId].rosterOrder });
+    }
+    return result;
+  });
+  expect(batches).toEqual([
+    { count: 500, firstOrder: 0, lastOrder: 499 },
+    { count: 100, firstOrder: 500, lastOrder: 599 },
+    { count: 400, firstOrder: 600, lastOrder: 999 },
+  ]);
+  const actual = await (await fetch(`${rootUrl}.json?${query}`, { headers: { authorization: 'Bearer owner' } })).json();
+  expect(actual.event.roster.count).toBe(1000);
+  expect(Object.keys(actual.event.people)).toHaveLength(1000);
+  expect(Object.keys(actual.customer.personBuyers)).toHaveLength(1000);
+  expect(Object.keys(actual.customer.operations)).toHaveLength(3);
+  expect(businessReads.sort()).toEqual(Array.from({ length: 3 }, () =>
+    ['event/commit/revision','event/roster/count','customer/head/revision']).flat().sort());
 });
 
 test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {

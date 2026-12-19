@@ -42,71 +42,118 @@ export function createCustomerRegistrationPort(context: {
     return { buyerId, name: buyer.name as string, revision: buyer.revision, membershipRevision: buyer.membershipRevision };
   }
 
-  /** 新しい独立の購入者または明示選択済みの既存購入者に、一人分の名簿行を登録する。 */
-  async function register(input: { name: string; displayName?: string; operationId: string; personId: string; buyerId: string;
-    existingBuyer?: { revision: number; membershipRevision: number } },
-    expected: Awaited<ReturnType<typeof basis>>) {
+  /** 確認済みの全行を一度に固定し、同じ操作IDで一体確定する。 */
+  async function registerBatch(operationId: string, inputs: {
+    name: string; displayName?: string; personId: string; buyerId: string;
+    existingBuyer?: { revision: number; membershipRevision: number };
+  }[], expected: Awaited<ReturnType<typeof basis>>) {
     const actor = await authorize();
     const generation = context.authorizationGeneration();
     /** 認可変更後に保存や送信が進行することを防ぐ。 */
     const assertAuthorized = () => requireValue(context.authorizationGeneration() === generation, 'AUTHORIZATION_CHANGED');
-    requireValue(isId(input.operationId) && isId(input.personId) && isId(input.buyerId), 'INVALID_CUSTOMER_IDS');
-    text(input.name.trim(), 50, 'INVALID_CUSTOMER_NAME');
-    const name = input.name.trim();
-    const displayName = formatSeatDisplayName(input.displayName?.trim() || name).raw;
-    requireValue(positive(expected.commitRevision) && positive(expected.controlRevision) &&
-      nonnegative(expected.rosterCount) && nonnegative(expected.customerRevision), 'INVALID_CUSTOMER_BASIS');
-    const { operationId, personId, buyerId } = input;
-    const expectedBuyerRevision = input.existingBuyer?.revision ?? 0;
-    const expectedMembershipRevision = input.existingBuyer?.membershipRevision ?? 0;
-    requireValue(!input.existingBuyer || (positive(expectedBuyerRevision) && positive(expectedMembershipRevision)), 'INVALID_BUYER_BASIS');
+    requireValue(isId(operationId) && inputs.length > 0, 'INVALID_CUSTOMER_IDS');
+    requireValue(positive(expected.commitRevision + 1) && positive(expected.commitRevision) &&
+      positive(expected.controlRevision) && nonnegative(expected.rosterCount) &&
+      nonnegative(expected.customerRevision) && positive(expected.customerRevision + 1) &&
+      nonnegative(expected.rosterCount + inputs.length), 'INVALID_CUSTOMER_BASIS');
+
     const revision = expected.commitRevision + 1, customerRevision = expected.customerRevision + 1;
-    const payload = { operationId, personId, buyerId, name, displayName,
-      commitRevision: expected.commitRevision, rosterCount: expected.rosterCount,
-      customerRevision: expected.customerRevision, controlRevision: expected.controlRevision,
-      expectedBuyerRevision, expectedMembershipRevision };
+    const rows: Record<string, { buyerId: string; rosterOrder: number }> = {};
+    const buyers: Record<string, { personId: string; expectedRevision: number; expectedMembershipRevision: number }> = {};
+    const buyerNames = new Map<string, string>();
+    const path = `customer/operations/${operationId}`;
+    const writes: Record<string, unknown> = {
+      'event/commit': { revision, operationId },
+      'event/roster/count': expected.rosterCount + inputs.length,
+      'event/reception/0000000000': revision,
+      'customer/schemaVersion': 1,
+      'customer/head': { revision: customerRevision, operationId },
+    };
+    const normalized = inputs.map((input, index) => {
+      const { personId, buyerId } = input;
+      requireValue(isId(personId) && isId(buyerId) && !rows[personId], 'INVALID_CUSTOMER_IDS');
+      const name = input.name.trim();
+      text(name, 50, 'INVALID_CUSTOMER_NAME');
+      const displayName = formatSeatDisplayName(input.displayName?.trim() || name).raw;
+      const expectedRevision = input.existingBuyer?.revision ?? 0;
+      const expectedMembershipRevision = input.existingBuyer?.membershipRevision ?? 0;
+      requireValue(!input.existingBuyer || (positive(expectedRevision) && positive(expectedMembershipRevision) &&
+        positive(expectedMembershipRevision + 1)), 'INVALID_BUYER_BASIS');
+      const rosterOrder = expected.rosterCount + index;
+      rows[personId] = { buyerId, rosterOrder };
+      const registeredBuyer = buyers[buyerId];
+      if (registeredBuyer) {
+        requireValue(registeredBuyer.expectedRevision === expectedRevision &&
+          registeredBuyer.expectedMembershipRevision === expectedMembershipRevision && buyerNames.get(buyerId) === name,
+          'CUSTOMER_BUYER_CONFLICT');
+      } else {
+        buyers[buyerId] = { personId, expectedRevision, expectedMembershipRevision };
+        buyerNames.set(buyerId, name);
+        writes[`customer/buyers/${buyerId}`] = { name, revision: customerRevision,
+          membershipRevision: expectedMembershipRevision + 1, operationId };
+      }
+      writes[`event/roster/byOrder/n${rosterOrder}`] = personId;
+      writes[`event/people/${personId}`] = { active: true, seatId: 'none', displayName, rosterOrder, revision };
+      writes[`event/profiles/${personId}`] = { name, displayName, paid: false, revision };
+      writes[`customer/personBuyers/${personId}`] = buyerId;
+      writes[`customer/buyerMembers/${buyerId}/${personId}`] = true;
+      return { personId, buyerId, name, displayName, expectedRevision, expectedMembershipRevision };
+    });
+    const payload = { operationId, rows: normalized, commitRevision: expected.commitRevision,
+      rosterCount: expected.rosterCount, customerRevision: expected.customerRevision, controlRevision: expected.controlRevision };
     const encoded = new TextEncoder().encode(JSON.stringify(payload));
-    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', encoded)), byte => byte.toString(16).padStart(2,'0')).join('');
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', encoded)), byte => byte.toString(16).padStart(2, '0')).join('');
     encoded.fill(0);
-    const receipt = { kind: 'register', source: 'individual', personId, buyerId, expectedCommitRevision: expected.commitRevision,
-      expectedCustomerRevision: expected.customerRevision, expectedControlRevision: expected.controlRevision, expectedRosterCount: expected.rosterCount,
-      expectedBuyerRevision, expectedMembershipRevision, resultRevision: revision,
+    const receipt = { kind: 'register', source: 'individual', rowCount: inputs.length, rows, buyers,
+      expectedCommitRevision: expected.commitRevision, expectedCustomerRevision: expected.customerRevision,
+      expectedControlRevision: expected.controlRevision, expectedRosterCount: expected.rosterCount, resultRevision: revision,
       customerRevision, actorUid: actor.role.humanUid, deviceUid: actor.deviceAuthUid, inputDigest: digest };
+    writes[path] = { ...receipt, committedAt: serverTimestamp() };
+
+    // SDK一回の書込み上限を越える案は分割して部分確定せず、通信前に拒否する。
+    requireValue(new TextEncoder().encode(JSON.stringify(writes)).byteLength < 16_000_000, 'CUSTOMER_WRITE_BUDGET');
     const journal = createAuthorizationOperationJournal({ ...context.scope, humanUid: actor.role.humanUid, deviceUid: actor.deviceAuthUid,
       storageEpoch: actor.device.storageEpoch }, 'customer-registration');
     const previous = await journal.read(operationId, assertAuthorized);
     await journal.save(operationId, payload, assertAuthorized);
-    const path = `customer/operations/${operationId}`;
-    const writes = {
-      'event/commit': { revision, operationId },
-      'event/roster/count': expected.rosterCount + 1,
-      [`event/roster/byOrder/n${expected.rosterCount}`]: personId,
-      'event/reception/0000000000': revision,
-      [`event/people/${personId}`]: { active: true, seatId: 'none', displayName, rosterOrder: expected.rosterCount, revision },
-      [`event/profiles/${personId}`]: { name, displayName, paid: false, revision },
-      'customer/schemaVersion': 1,
-      'customer/head': { revision: customerRevision, operationId },
-      [`customer/buyers/${buyerId}`]: { name, revision: customerRevision, membershipRevision: expectedMembershipRevision + 1, operationId },
-      [`customer/personBuyers/${personId}`]: buyerId,
-      [`customer/buyerMembers/${buyerId}/${personId}`]: true,
-      [path]: { ...receipt, committedAt: serverTimestamp() },
-    };
+
+    /** 不変の対象・版・入力ダイジェストを照合して二重確定を防止する。 */
+    function receiptMatches(stored: typeof receipt | null) {
+      if (!stored || !stored.rows || !stored.buyers) return false;
+      const { rows: storedRows, buyers: storedBuyers, ...rest } = stored;
+      const { rows: expectedRows, buyers: expectedBuyers, ...expectedRest } = receipt;
+      return Object.entries(expectedRest).every(([key, value]) => rest[key as keyof typeof rest] === value) &&
+        Object.keys(storedRows).length === Object.keys(expectedRows).length &&
+        Object.keys(storedBuyers).length === Object.keys(expectedBuyers).length &&
+        Object.entries(expectedRows).every(([key, row]) => storedRows[key]?.buyerId === row.buyerId &&
+          storedRows[key]?.rosterOrder === row.rosterOrder) &&
+        Object.entries(expectedBuyers).every(([key, buyer]) => storedBuyers[key]?.personId === buyer.personId &&
+          storedBuyers[key]?.expectedRevision === buyer.expectedRevision &&
+          storedBuyers[key]?.expectedMembershipRevision === buyer.expectedMembershipRevision);
+    }
+
     assertAuthorized();
     if (previous) {
       const stored = (await get(ref(context.deviceDatabase, context.root + '/' + path))).val();
       assertAuthorized();
-      if (stored && Object.entries(receipt).every(([key,value]) => stored[key] === value)) return receipt;
+      if (receiptMatches(stored)) return receipt;
       requireValue(!stored, 'CUSTOMER_OPERATION_CONFLICT');
     }
     try {
       await update(ref(context.deviceDatabase, context.root), writes);
     } catch (error) {
       const stored = (await get(ref(context.deviceDatabase, context.root + '/' + path)).catch(() => { throw error; })).val();
-      if (!stored || !Object.entries(receipt).every(([key,value]) => stored[key] === value)) throw error;
+      if (!receiptMatches(stored)) throw error;
     }
     assertAuthorized();
     return receipt;
   }
 
-  return { basis, readBuyer, register };
+  /** 一人の登録にも同じ全件確定処理を使う。 */
+  async function register(input: Parameters<typeof registerBatch>[1][number] & { operationId: string },
+    expected: Awaited<ReturnType<typeof basis>>) {
+    return registerBatch(input.operationId, [input], expected);
+  }
+
+  return { basis, readBuyer, register, registerBatch };
 }
