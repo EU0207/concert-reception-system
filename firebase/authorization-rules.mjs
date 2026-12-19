@@ -2,6 +2,7 @@
 
 import { staffParticipationRules } from './staff-participation-rules.mjs';
 import { customerRegistrationRules } from './customer-registration-rules.mjs';
+import { assignmentTicketRules } from './assignment-ticket-rules.mjs';
 import { roleManagementRules } from './role-management-rules.mjs';
 import { deviceManagementRules } from './device-management-rules.mjs';
 import { addDeviceReenrollmentRules } from './device-reenrollment-rules.mjs';
@@ -242,6 +243,9 @@ export function authorizationRules() {
   const preparation = receptionPreparationRules({ root, manager, integer, strictRecord });
   const business = performanceBusinessInitializationRules({ root, manager, integer });
   const customers = customerRegistrationRules({ root, manager });
+  const assignmentTickets = assignmentTicketRules({ root, manager });
+  const person = customers.event.people.$personId;
+  person['.write'] = `(${person['.write']}) || (${assignmentTickets.personWrite})`;
   const { controlWrites, receptionStopAudits } = receptionStopRules({ root, manager, integer, strictRecord });
   const venueImages = venueImageRules({ root, manager, preparedAuthorization, integer });
   const sharedSeats = sharedSeatRules({ root, manager, integer });
@@ -272,10 +276,10 @@ export function authorizationRules() {
     ...initialSeatPublication,
     customer: customers.customer,
     event: {
-      ...business.event, ...customers.event,
+      ...business.event, ...customers.event, ...assignmentTickets.event,
       commit: {
         ...business.event.commit,
-        '.write': customers.commitWrite,
+        '.write': `(${customers.commitWrite}) || (${assignmentTickets.commitWrite})`,
         '.read': manager,
         revision: preparation.event.commit.revision,
       },
@@ -283,7 +287,8 @@ export function authorizationRules() {
         count: { '.read': manager, '.write': customers.countWrite },
         byOrder: { $order: { '.write': customers.orderWrite, '.validate': `${root}.child('event').exists()` } },
       },
-      reception: { ...business.event.reception, '0000000000': { '.write': customers.markerWrite } },
+      reception: { ...assignmentTickets.reception,
+        '0000000000': { '.write': `(${customers.markerWrite}) || (${assignmentTickets.markerWrite})` } },
     },
     receptionStopAudits,
     sessions: {

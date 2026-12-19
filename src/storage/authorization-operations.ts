@@ -14,7 +14,7 @@ export interface AuthorizationOperationJournal {
 /** 認可変更の固定入力を暗号化保存・読取りする窓口を作る。 */
 export function createAuthorizationOperationJournal(
   scope: DeviceKeyScope,
-  recordKind: 'authorization-operation' | 'customer-registration' = 'authorization-operation',
+  recordKind: 'authorization-operation' | 'customer-registration' | 'seat-assignment-operation' | 'ticket-issue-operation' = 'authorization-operation',
 ): AuthorizationOperationJournal {
   const prefix = recordKind === 'authorization-operation' ? [] : [recordKind];
   /** 操作IDを、公演・端末に結んだ暗号化レコード識別子へ変換する。 */

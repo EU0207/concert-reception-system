@@ -36,6 +36,7 @@ export function customerRegistrationRules({ root, manager }) {
     return all([
       manager, priorEvent + '.exists()', op + '.exists()', equals(root, 'control/state', "'preparing'"),
       id + '.matches(' + uuid + ')', absent(child(priorCustomer + ".child('operations')", id)),
+      absent(child(event + ".child('operations')",id)),
       equals(op, 'kind', "'register'"), equals(op, 'source', "'individual'"),
       count + ' >= 1', count + ' % 1 === 0', end + ' <= 9007199254740991',
       equals(op, 'expectedCommitRevision', oldRevision), equals(op, 'expectedCustomerRevision', oldCustomerRevision),
@@ -53,7 +54,7 @@ export function customerRegistrationRules({ root, manager }) {
   function operationGate(post) {
     const { event, id, op } = refs(post);
     return all([priorEvent + '.exists()', equals(event,'commit/revision',next),
-      op + '.exists()', absent(child(priorCustomer + ".child('operations')",id))]);
+      op + '.exists()', absent(child(priorCustomer + ".child('operations')",id)), absent(child(event + ".child('operations')",id))]);
   }
 
   /** 操作に含まれる来場者か確認する。各証跡自身の検査で全参照を照合する。 */
