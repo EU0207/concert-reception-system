@@ -1,6 +1,6 @@
 // 名簿と席構成から席設定の変更案・履歴案を計算する。実際の保存と履歴の確定は保存層が行う。
 
-import type { Id, Scope, Seat, SeatAssignment } from '../seats/types.ts';
+import type { Id, Scope, Seat, SeatAssignment, SectionModel } from '../seats/types.ts';
 import {
   checkScope,
   isId,
@@ -279,7 +279,7 @@ interface LocatedSeat {
 }
 
 /** 区画の表示順・列順と採番方向に従い、配置候補の席を並べる。 */
-function orderedSeats(s: AllocationSnapshot): LocatedSeat[] {
+function orderedSeats(s: {layout:{sections:SectionModel[]}}): LocatedSeat[] {
   return s.layout.sections
     .flatMap((m) => {
       const section = m.section;
@@ -310,8 +310,13 @@ function orderedSeats(s: AllocationSnapshot): LocatedSeat[] {
 }
 
 /** 自動配置に使える、利用可能な未割当の一般席か判定する。 */
-const available = (occupied: Set<Id>, v: LocatedSeat) =>
+const available = (occupied: ReadonlySet<Id>, v: LocatedSeat) =>
   v.seat.category === 'general' && v.seat.usable && !occupied.has(v.seat.seatId);
+
+/** 初回個別配置でも既存の自動配置と同じ席順・空席条件を使う。 */
+export function availableGeneralSeatIds(sections:SectionModel[], occupied:ReadonlySet<Id>):Id[] {
+  return orderedSeats({layout:{sections}}).filter(row=>available(occupied,row)).map(row=>row.seat.seatId);
+}
 
 /** 同一区画・同じ列にある、必要人数分の連続した一般席を探す。 */
 function contiguous(s: AllocationSnapshot, ordered: LocatedSeat[], count: number) {
