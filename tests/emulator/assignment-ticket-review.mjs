@@ -60,7 +60,22 @@ async function prepare() {
     assertAuthorized(){},withOwnership:withSeatOperationOwnership});
   await controller.run(operationId,'send');
   const names=['架空太郎','架空花子','架空次郎','架空美咲','架空三郎','架空さくら','架空みどり','架空健'];
-  await port.customers.registerBatch(crypto.randomUUID(),names.map(name=>({name,personId:crypto.randomUUID(),buyerId:crypto.randomUUID()})),await port.customers.basis());
+  const people=names.map(name=>({name,personId:crypto.randomUUID(),buyerId:crypto.randomUUID()}));
+  const registration=await port.customers.registerBatch(crypto.randomUUID(),people,await port.customers.basis());
+  // #230のExcel所属登録が未接続のため、架空テストにだけ承認済み所属形式を投入する。
+  if(new URL(location.href).searchParams.has('groups')){
+    const fixtures={};
+    for(const [index,memberCount] of [3,2].entries()){
+      const groupId=crypto.randomUUID(),members=people.slice(index===0?0:3,index===0?3:5).map(row=>row.personId);
+      fixtures['event/groupInfo/'+groupId]={count:memberCount,importGroupLabel:'架空グループ '+(index+1),
+        members:Object.fromEntries(members.map((id,n)=>['m'+n,id]))};
+      fixtures['event/groupStates/'+groupId]={fixed:false,manualReason:'',revision:registration.resultRevision,lastOperationId:''};
+      for(const personId of members)fixtures['event/people/'+personId+'/groupId']=groupId;
+    }
+    const seeded=await fetch(root+'/performances/'+performanceId+'.json?ns=demo-concert-reception-product-default-rtdb',{
+      method:'PATCH',headers:{authorization:'Bearer owner','content-type':'application/json'},body:JSON.stringify(fixtures)});
+    if(!seeded.ok)throw Error('GROUP_FIXTURE_REQUIRED');
+  }
   await setPreparedPersistence(principals,true);
   port.dispose();
   location.replace('/#/events/'+performanceId+'/assignments');

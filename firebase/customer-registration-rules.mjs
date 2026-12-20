@@ -103,7 +103,7 @@ export function customerRegistrationRules({ root, manager }) {
       child(orders,"'n'+" + order) + '.val() === ' + person,
       '(' + order + ' === ' + oldCount + ' || ' + child(orders,"'n'+(" + order + '-1)') + '.exists())',
       equals(row,'active','true'), equals(row,'seatId',"'none'"), equals(row,'rosterOrder',order),
-      equals(row,'groupId','null'), equals(row,'revision',next), equals(profile,'paid','false'), equals(profile,'revision',next),
+      equals(row,'groupId','null'), equals(row,'allocationRevision','null'), equals(row,'revision',next), equals(profile,'paid','false'), equals(profile,'revision',next),
       equals(profile,'name',val(child(customer + ".child('buyers')",buyer),'name')),
       equals(profile,'displayName',val(row,'displayName')),
       child(customer + ".child('personBuyers')",person) + '.val() === ' + buyer,
@@ -134,6 +134,8 @@ export function customerRegistrationRules({ root, manager }) {
   const name = { '.validate': "newData.isString() && newData.val().length > 0 && newData.val().length <= 50 && newData.val().matches(/^[^ 　](.*[^ 　])?$/)" };
   const label = { '.validate': "newData.isString() && newData.val().matches(/^[ 　]*([^ 　][ 　]*){1,6}$/)" };
   personRecord.displayName = label;
+  personRecord.groupId={'.validate':`newData.val().matches(${uuid})`};
+  personRecord.allocationRevision={'.validate': 'newData.isNumber() && newData.val() >= 0 && newData.val() % 1 === 0'};
   profile.displayName = label;
   profile.name = name;
   buyerRecord.name = name;

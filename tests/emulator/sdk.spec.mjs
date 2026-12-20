@@ -552,6 +552,60 @@ test('ASSIGN106-S01 席交換の片側更新と発券済みの解除を拒否し
   }
 });
 
+test('GROUP106-S01 グループの欠落・発券済み変更を拒否し、固定解除は名簿を書き換えない',async({page})=>{
+  const {rootUrl,query,scope}=await verifyInitialSeatPublication(page,false);
+  const registration=await page.evaluate(async ()=>{
+    const customer=window.customerPort;
+    const people=['架空一','架空二','架空三'].map(name=>({name,personId:crypto.randomUUID(),buyerId:crypto.randomUUID()}));
+    const receipt=await customer.registerBatch(crypto.randomUUID(),people,await customer.basis());
+    return {people,receipt};
+  });
+  const groupId=randomUUID(),members=registration.people.map(row=>row.personId);
+  const fixture={['event/groupInfo/'+groupId]:{count:members.length,importGroupLabel:'架空グループ',members:Object.fromEntries(members.map((id,index)=>['m'+index,id]))},
+    ['event/groupStates/'+groupId]:{fixed:false,manualReason:'',revision:registration.receipt.resultRevision,lastOperationId:''}};
+  for(const id of members)fixture['event/people/'+id+'/groupId']=groupId;
+  expect((await fetch(`${rootUrl}.json?${query}`,{method:'PATCH',headers:{authorization:'Bearer owner','content-type':'application/json'},body:JSON.stringify(fixture)})).ok).toBe(true);
+  const result=await page.evaluate(async({scope,groupId})=>{
+    const {getFictionalDeviceDatabase,ref,update,serverTimestamp}=await import('/tests/emulator/sdk-fixture.mjs');
+    const db=getFictionalDeviceDatabase(window.testPrincipals),root=`environments/${scope.environmentId}/performances/${scope.performanceId}`;
+    const port=window.assignmentTicketPort,basis=await port.readManagement();
+    const plan=await port.prepareGroup(crypto.randomUUID(),'allocateGroup',groupId,basis);
+    const revision=plan.expectedRevision+1,row=plan.rows[0],targets={[row.personId]:{
+      seatId:row.seatId,oldSeatId:row.oldSeatId,displayName:row.displayName,memberIndex:row.memberIndex,
+      oldAllocationRevision:row.oldAllocationRevision,allocationRevision:row.allocationRevision}};
+    const partial=await update(ref(db,root),{
+      'event/commit':{revision,operationId:plan.operationId},'event/reception/0000000000':revision,
+      ['event/groupStates/'+groupId]:{fixed:false,manualReason:'',revision,lastOperationId:plan.operationId,lastAction:'allocateGroup'},
+      ['event/operations/'+plan.operationId]:{kind:'groupChange',group:plan.group,targets,expectedRevision:basis.commitRevision,resultRevision:revision,
+        sourceControlRevision:basis.controlRevision,sourceLayoutGeneration:basis.layout.generation,sourceLayoutRevision:basis.layout.layoutRevision,
+        actorUid:plan.actorUid,deviceUid:plan.deviceUid,inputDigest:'0'.repeat(64),committedAt:serverTimestamp()},
+      ['event/people/'+row.personId]:{active:true,groupId,seatId:row.seatId,displayName:row.displayName,rosterOrder:row.rosterOrder,revision,allocationRevision:row.allocationRevision},
+      ['event/seats/'+row.seatId]:{personId:row.personId,revision},
+      ['event/view/'+row.seatId]:{personId:row.personId,displayName:row.displayName,revision},
+      ['event/reception/i-'+row.personId]:{personId:row.personId,active:true,seatId:row.seatId,displayName:row.displayName,credentialRef:'',currentCycle:0,credentialVersion:0,eligible:false,revision},
+    }).then(()=>'allowed',()=> 'denied');
+    const settled=await port.commitGroup(plan),retry=await port.commitGroup(plan);
+    const assigned=await port.readManagement(),seats=assigned.rows.map(row=>row.seatId);
+    await port.commitGroup(await port.prepareGroup(crypto.randomUUID(),'splitGroup',groupId,assigned,seats,'架空理由'));
+    const fixed=await port.readManagement();
+    const unlock=await port.prepareGroup(crypto.randomUUID(),'unlockGroup',groupId,fixed);
+    await port.commitGroup(unlock);
+    const unlocked=await port.readManagement();
+    const revisionsUnchanged=fixed.rows.every(row=>unlocked.rows.find(other=>other.personId===row.personId).revision===row.revision);
+    await port.commitGroup(await port.prepareGroup(crypto.randomUUID(),'reallocateGroup',groupId,unlocked));
+    const reallocated=await port.readManagement();
+    await port.commitGroup(await port.prepareGroup(crypto.randomUUID(),'undoReallocation',groupId,reallocated));
+    const restored=await port.readManagement(),first=restored.rows[0];
+    await port.commitBatch(crypto.randomUUID(),'issueBatch',[{personId:first.personId,seatId:first.seatId}],restored);
+    const protectedBasis=await port.readManagement();
+    const protectedGroup=await port.prepareGroup(crypto.randomUUID(),'unlockGroup',groupId,protectedBasis).then(()=>'allowed',()=> 'denied');
+    const stale=await port.commitGroup({...unlock,operationId:crypto.randomUUID()}).then(()=>'allowed',()=> 'denied');
+    return {partial,settled:settled.targets,retry:retry.targets,revisionsUnchanged,protectedGroup,stale,restoredFixed:restored.groups[0].fixed};
+  },{scope,groupId});
+  expect(result.retry).toEqual(result.settled);
+  expect(result).toMatchObject({partial:'denied',revisionsUnchanged:true,protectedGroup:'denied',stale:'denied',restoredFixed:true});
+});
+
 test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
   await verifyInitialSeatPublication(page, false);
 });

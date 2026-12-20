@@ -8,6 +8,8 @@ import type { ConfirmedSeatGeneration } from './shared-seat-port.ts';
 import { authorizeOnline } from '../../domain/authorization/policy.ts';
 import { checkScope, isId, positive, requireValue } from '../../domain/seats/validation.ts';
 import { prepareTicketCredential } from '../../domain/seats/ticket-credential.ts';
+import { autoAllocate, splitGroup, unlockGroup, reallocateGroup, undoReallocation } from '../../domain/assignments/index.ts';
+import type { AllocationSnapshot, AssignmentEvent, AssignmentPlan } from '../../domain/assignments/index.ts';
 import { formatSeatDisplayName } from '../../domain/seats/display-name.ts';
 import { planTicketIssue } from '../../domain/seats/ticket-issue.ts';
 import { createAuthorizationOperationJournal } from '../../storage/authorization-operations.ts';
@@ -22,16 +24,24 @@ type AssignmentInput = CommitInput & { kind: 'assignInitial'; rosterOrder: numbe
 type TicketPlan = ReturnType<typeof planTicketIssue> & { delivery: CommitInput };
 
 interface PersonRow {
-  active: boolean; seatId: string; displayName: string; rosterOrder: number; revision: number; groupId?: string;
+  active: boolean; seatId: string; displayName: string; rosterOrder: number; revision: number; groupId?: string; allocationRevision?: number;
 }
+
+export interface ManagementGroup {
+  groupId:string; importGroupLabel:string; members:string[];
+  fixed:boolean; manualReason:string; revision:number; lastOperationId:string; lastAction?:GroupAction;
+}
+export type GroupAction='allocateGroup'|'splitGroup'|'unlockGroup'|'reallocateGroup'|'undoReallocation';
+type GroupReceipt={groupId:string;action:GroupAction;fixed:boolean;manualReason:string;oldFixed:boolean;oldReason:string;referenceOperationId:string};
 
 export interface ManagementSnapshot {
   scope:Scope; commitRevision:number; controlRevision:number; layout:ConfirmedSeatGeneration;
   rows:(PersonRow & {personId:string;buyerName:string;paid:boolean;issued:boolean;credentialRef:string;currentCycle:number;credentialVersion:number;eligible:boolean})[];
   state:AuthorizationSnapshot['state'];
+  groups:ManagementGroup[];
 }
 export type RevisionKind='moveSeat'|'swapSeats'|'clearSeat'|'renameSeat';
-export type BatchKind='assignBatch'|'issueBatch'|RevisionKind;
+export type BatchKind='assignBatch'|'issueBatch'|RevisionKind|'groupChange';
 export type AssignmentTarget={personId:string;seatId:string;displayName?:string};
 export interface AssignmentDraft {
   commitRevision:number; controlRevision:number; layoutGeneration:string; layoutRevision:number;
@@ -41,10 +51,12 @@ interface BatchPlan {
   operationId:string; kind:BatchKind; expectedRevision:number; sourceControlRevision:number;
   sourceLayoutRevision:number; sourceLayoutGeneration:string; actorUid:string; deviceUid:string;
   reason?:string;
-  rows:{personId:string;seatId:string;displayName:string;rosterOrder:number;revision:number;oldSeatId?:string;credentialRef?:string;currentCycle?:number;credentialVersion?:number;eligible?:boolean;ticket?:ReturnType<typeof planTicketIssue>}[];
+  group?:GroupReceipt;
+  rows:{personId:string;seatId:string;displayName:string;rosterOrder:number;revision:number;oldSeatId?:string;memberIndex?:number;oldAllocationRevision?:number;allocationRevision?:number;credentialRef?:string;currentCycle?:number;credentialVersion?:number;eligible?:boolean;ticket?:ReturnType<typeof planTicketIssue>}[];
 }
 export interface BatchReceipt {
-  kind:BatchKind; targets:Record<string,{seatId:string;credentialId?:string;confirmationCode?:string;assignmentRevision?:number;oldSeatId?:string;displayName?:string}>;
+  kind:BatchKind; targets:Record<string,{seatId:string;credentialId?:string;confirmationCode?:string;assignmentRevision?:number;oldSeatId?:string;displayName?:string;memberIndex?:number;oldAllocationRevision?:number;allocationRevision?:number}>;
+  group?:GroupReceipt;
   reason?:string;
   expectedRevision:number;resultRevision:number;sourceControlRevision:number;sourceLayoutGeneration:string;sourceLayoutRevision:number;
   actorUid:string;deviceUid:string;inputDigest:string;
@@ -258,6 +270,11 @@ export function createAssignmentTicketPort(context: {
       readPages<string>('customer/personBuyers'),readPages<{name:string}>('customer/buyers'),
       readPages<{credentialRef:string;eligible:boolean;currentCycle:number;credentialVersion:number}>('event/reception'),
     ]);
+    const hasGroups=Object.values(people).some(row=>row.groupId);
+    const [groupInfo,groupStates]=hasGroups?await Promise.all([
+      readPages<{count:number;members:Record<string,string>;importGroupLabel?:string}>('event/groupInfo'),
+      readPages<Omit<ManagementGroup,'groupId'|'members'|'importGroupLabel'>>('event/groupStates'),
+    ]):[{},{}];
     const [after, head] = await Promise.all([read('event/commit/revision'),read('head')]);
     requireValue(revision === after && head?.generation === layout.generation && head?.revision === layout.layoutRevision,
       'ASSIGNMENT_BASIS_CHANGED');
@@ -271,7 +288,18 @@ export function createAssignmentTicketPort(context: {
         credentialRef:reception['i-'+personId]?.credentialRef??'',eligible:reception['i-'+personId]?.eligible??false,
         currentCycle:reception['i-'+personId]?.currentCycle??0,credentialVersion:reception['i-'+personId]?.credentialVersion??0 };
     }).sort((a,b)=>a.rosterOrder-b.rosterOrder);
-    const result = { scope:context.scope,commitRevision:revision,controlRevision:control,layout,rows,state:snapshot.state };
+    const grouped=new Map<string,string[]>();
+    for(const row of rows)if(row.groupId){
+      const members=grouped.get(row.groupId)??[];
+      members.push(row.personId);grouped.set(row.groupId,members);
+    }
+    const groups=[...grouped].map(([groupId,members])=>{
+      const info=groupInfo[groupId],state=groupStates[groupId];
+      requireValue(info&&state&&info.count===members.length&&members.every((id,index)=>info.members['m'+index]===id)&&
+        typeof state.fixed==='boolean'&&typeof state.manualReason==='string','INCOMPLETE_GROUP_MEMBERSHIP');
+      return {groupId,members,importGroupLabel:info.importGroupLabel??'',...state};
+    });
+    const result = { scope:context.scope,commitRevision:revision,controlRevision:control,layout,rows,state:snapshot.state,groups };
     managementCache = result;
     draftAccess=access;
     cachedAuthorizationGeneration = generation;
@@ -301,10 +329,12 @@ export function createAssignmentTicketPort(context: {
       receipt.expectedRevision===plan.expectedRevision && receipt.resultRevision===plan.expectedRevision+1 &&
       receipt.sourceControlRevision===plan.sourceControlRevision && receipt.sourceLayoutRevision===plan.sourceLayoutRevision &&
       receipt.sourceLayoutGeneration===plan.sourceLayoutGeneration &&
-      receipt.reason===plan.reason && Object.keys(receipt.targets??{}).length===plan.rows.length &&
+      receipt.reason===plan.reason && (!plan.group||Object.entries(plan.group).every(([key,value])=>receipt.group?.[key]===value)) && Object.keys(receipt.targets??{}).length===plan.rows.length &&
       plan.rows.every(row=>receipt.targets[row.personId]?.seatId===row.seatId &&
         (!row.oldSeatId || (receipt.targets[row.personId]?.oldSeatId===row.oldSeatId &&
           receipt.targets[row.personId]?.displayName===row.displayName)) &&
+        (row.memberIndex===undefined||(receipt.targets[row.personId]?.memberIndex===row.memberIndex&&
+          receipt.targets[row.personId]?.oldAllocationRevision===row.oldAllocationRevision&&receipt.targets[row.personId]?.allocationRevision===row.allocationRevision)) &&
         (row.ticket ? receipt.targets[row.personId]?.credentialId===row.ticket.candidate.credentialId &&
           receipt.targets[row.personId]?.confirmationCode===row.ticket.candidate.confirmationCode &&
           receipt.targets[row.personId]?.assignmentRevision===row.revision : true)), 'ASSIGNMENT_TICKET_OPERATION_CONFLICT');
@@ -317,10 +347,12 @@ export function createAssignmentTicketPort(context: {
         managementCache.layout.generation!==plan.sourceLayoutGeneration) return;
     const changed = new Map(plan.rows.map(row=>[row.personId,row]));
     managementCache = { ...managementCache,commitRevision:plan.expectedRevision+1,
+      groups:managementCache.groups.map(group=>group.groupId===plan.group?.groupId?
+        {...group,fixed:plan.group.fixed,manualReason:plan.group.manualReason,revision:plan.expectedRevision+1,lastOperationId:plan.operationId,lastAction:plan.group.action}:group),
       rows:managementCache.rows.map(row=>{
-        const item=changed.get(row.personId);
+        const item=plan.group?.action==='unlockGroup'?undefined:changed.get(row.personId);
         return item ? { ...row,seatId:item.seatId,issued:plan.kind==='issueBatch' || row.issued,
-          displayName:item.displayName,
+          displayName:item.displayName,...(item.allocationRevision!==undefined?{allocationRevision:item.allocationRevision}:{}),
           credentialRef:item.ticket?.candidate.credentialId??row.credentialRef,
           currentCycle:item.ticket?.ticket.cycle??row.currentCycle,
           credentialVersion:item.ticket?.ticket.credentialVersion??row.credentialVersion,
@@ -342,21 +374,24 @@ export function createAssignmentTicketPort(context: {
     const writes:Record<string,unknown>={ 'event/commit':{revision,operationId:plan.operationId},'event/reception/0000000000':revision };
     // 先に移動元を解放する。交換先への書込みで同じキーを上書きする。
     for (const row of plan.rows) {
-      if(row.oldSeatId && row.oldSeatId!==row.seatId) {
+      if(plan.group?.action!=='unlockGroup'&&row.oldSeatId && row.oldSeatId!=='none' && row.oldSeatId!==row.seatId) {
         writes['event/seats/'+row.oldSeatId]=null;
         writes['event/view/'+row.oldSeatId]=null;
       }
     }
     for (const row of plan.rows) {
       const { personId,seatId,displayName,ticket }=row;
-      targets[personId]={seatId,...(row.oldSeatId?{oldSeatId:row.oldSeatId,displayName}:{}),...(ticket?{credentialId:ticket.candidate.credentialId,confirmationCode:ticket.candidate.confirmationCode,
+      targets[personId]={seatId,...(row.memberIndex!==undefined?{memberIndex:row.memberIndex,oldAllocationRevision:row.oldAllocationRevision,allocationRevision:row.allocationRevision}:{}),
+        ...(row.oldSeatId?{oldSeatId:row.oldSeatId,displayName}:{}),...(ticket?{credentialId:ticket.candidate.credentialId,confirmationCode:ticket.candidate.confirmationCode,
         assignmentRevision:row.revision}:{})};
+      if(plan.group?.action==='unlockGroup')continue;
       if (ticket) {
         writes['event/tickets/'+personId]=ticket.ticket;
         writes['event/credentials/'+ticket.candidate.credentialId]=ticket.credential;
         writes['event/codes/'+ticket.candidate.confirmationCode]=ticket.code;
       } else {
-        writes['event/people/'+personId]={active:true,seatId,displayName,rosterOrder:row.rosterOrder,revision};
+        writes['event/people/'+personId]={active:true,seatId,displayName,rosterOrder:row.rosterOrder,revision,
+          ...(plan.group?{groupId:plan.group.groupId,allocationRevision:row.allocationRevision}: {})};
         if(seatId!=='none') {
           writes['event/seats/'+seatId]={personId,revision};
           writes['event/view/'+seatId]={personId,displayName,revision};
@@ -366,7 +401,8 @@ export function createAssignmentTicketPort(context: {
         credentialRef:ticket?.candidate.credentialId??row.credentialRef??'',currentCycle:ticket?.ticket.cycle??row.currentCycle??0,
         credentialVersion:ticket?.ticket.credentialVersion??row.credentialVersion??0,eligible:Boolean(ticket)||Boolean(row.eligible),revision};
     }
-    const receipt:BatchReceipt={kind:plan.kind,targets,...(plan.reason!==undefined?{reason:plan.reason}:{}),expectedRevision:plan.expectedRevision,resultRevision:revision,
+    if(plan.group)writes['event/groupStates/'+plan.group.groupId]={fixed:plan.group.fixed,manualReason:plan.group.manualReason,revision,lastOperationId:plan.operationId,lastAction:plan.group.action};
+    const receipt:BatchReceipt={kind:plan.kind,targets,...(plan.group?{group:plan.group}:{}),...(plan.reason!==undefined?{reason:plan.reason}:{}),expectedRevision:plan.expectedRevision,resultRevision:revision,
       sourceControlRevision:plan.sourceControlRevision,sourceLayoutGeneration:plan.sourceLayoutGeneration,
       sourceLayoutRevision:plan.sourceLayoutRevision,actorUid:plan.actorUid,deviceUid:plan.deviceUid,inputDigest:hash};
     writes['event/operations/'+plan.operationId]={...receipt,committedAt:serverTimestamp()};
@@ -380,6 +416,98 @@ export function createAssignmentTicketPort(context: {
     assertCurrent();
     applyBatchReceipt(plan);
     return receipt;
+  }
+
+  /** 管理画面の同一版全名簿を、既存の配置計算の型へ変換する。 */
+  function allocationSnapshot(basis:ManagementSnapshot):AllocationSnapshot {
+    const versions={commit:basis.commitRevision,layout:basis.layout.layoutRevision,source:basis.layout.layoutRevision,
+      assignment:basis.commitRevision,attendee:1,ticket:1,control:basis.controlRevision,reception:basis.commitRevision};
+    const states=new Map(basis.groups.map(group=>[group.groupId,group]));
+    return {versions,people:basis.rows.map(row=>({...basis.scope,attendeeId:row.personId,groupId:row.groupId??null,
+      rosterOrder:row.rosterOrder,attendancePlan:row.active?'planned':'cancelled',paid:row.paid})),
+      groupStates:basis.groups.map(group=>({groupId:group.groupId,fixed:group.fixed,manualReason:group.manualReason||null})),
+      layout:{...basis.scope,sections:basis.layout.sections,
+        assignments:basis.rows.filter(row=>row.seatId!=='none').map(row=>({...basis.scope,attendeeId:row.personId,seatId:row.seatId,
+          ...(row.groupId?{groupId:row.groupId}:{}),fixed:row.groupId?states.get(row.groupId)?.fixed===true:false,
+          revision:(row.allocationRevision??row.revision)+(row.groupId&&states.get(row.groupId)?.lastAction==='unlockGroup'?1:0)})),
+        ticketProtections:basis.rows.map(row=>({...basis.scope,attendeeId:row.personId,issued:row.issued,sent:false,
+          hasIssuedHistory:row.issued,activeCredentialId:row.credentialRef||null}))}};
+  }
+
+  /** 確定操作の証跡から計算に必要な旧席・固定状態・直前版を復元する。 */
+  function groupHistory(basis:ManagementSnapshot,operationId:string,receipt:BatchReceipt):AssignmentEvent {
+    const group=receipt.group;
+    requireValue(receipt.kind==='groupChange'&&group&&(group.action==='unlockGroup'||group.action==='reallocateGroup'),'INVALID_GROUP_HISTORY');
+    const versions=allocationSnapshot(basis).versions;
+    const expectedVersions={...versions,commit:receipt.expectedRevision,assignment:receipt.expectedRevision,reception:receipt.expectedRevision};
+    const projection=(before:boolean)=>({
+      groups:[{groupId:group.groupId,fixed:before?group.oldFixed:group.fixed,manualReason:(before?group.oldReason:group.manualReason)||null}],
+      rows:Object.entries(receipt.targets).map(([attendeeId,target])=>{
+        const seatId=before?target.oldSeatId:target.seatId;
+        const revision=before?target.oldAllocationRevision:target.allocationRevision;
+        return {attendeeId,assignment:seatId&&seatId!=='none'?{...basis.scope,attendeeId,seatId,groupId:group.groupId,
+          fixed:before?group.oldFixed:group.fixed,revision:revision!}:null};
+      })
+    });
+    const before=projection(true),after=projection(false);
+    return {...basis.scope,operationId,actorId:receipt.actorUid,deviceId:receipt.deviceUid,requestedAt:1,kind:group.action,
+      groupId:group.groupId,expectedVersions,resultVersions:versions,before,after,individualOrder:[],problems:[],
+      ...(group.action==='reallocateGroup'?{undoTarget:{...before,groups:[{groupId:group.groupId,fixed:true,manualReason:group.oldReason||null}],
+        rows:before.rows.map(row=>({attendeeId:row.attendeeId,assignment:row.assignment?{...row.assignment,fixed:true,revision:row.assignment.revision-1}:null}))},
+        referenceOperationId:group.referenceOperationId}: {})};
+  }
+
+  /** 席案を既存計算から作り、全員の変更を端末の確認画面に返す。 */
+  async function prepareGroup(operationId:string,action:GroupAction,groupId:string,basis:ManagementSnapshot,seatIds:string[]=[],reason='') {
+    requireValue(basis.state==='preparing','GROUP_OPERATION_UNAVAILABLE');
+    const allocation=allocationSnapshot(basis),group=basis.groups.find(item=>item.groupId===groupId);
+    requireValue(group,'INVALID_GROUP');
+    const access=draftAccess;
+    requireValue(access,'ASSIGNMENT_BASIS_REQUIRED');access.assertCurrent();
+    const command={...basis.scope,operationId,actorId:access.snapshot.role.humanUid,deviceId:access.snapshot.deviceAuthUid,
+      requestedAt:Date.now(),expectedVersions:allocation.versions,groupId};
+    let plan:AssignmentPlan;
+    if(action==='allocateGroup')plan=autoAllocate(allocation,{...command,mode:'roster'});
+    else if(action==='splitGroup')plan=splitGroup(allocation,{...command,seatIds,reason});
+    else if(action==='unlockGroup')plan=unlockGroup(allocation,command);
+    else {
+      const source=await read('event/operations/'+group.lastOperationId) as BatchReceipt;
+      access.assertCurrent();
+      requireValue(source?.resultRevision===basis.commitRevision&&source.sourceControlRevision===basis.controlRevision&&source.sourceLayoutRevision===basis.layout.layoutRevision&&source.sourceLayoutGeneration===basis.layout.generation,'NOT_LAST_GROUP_OPERATION');
+      const history=groupHistory(basis,group.lastOperationId,source);
+      const readHistory=(id:string)=>id===history.operationId?history:undefined;
+      plan=action==='reallocateGroup'?reallocateGroup(allocation,command,history.operationId,readHistory):
+        undoReallocation(allocation,command,history.operationId,readHistory);
+    }
+    const nextState=plan.after.groupStates.find(state=>state.groupId===groupId)!;
+    const assignments=new Map(plan.after.layout.assignments.map(row=>[row.attendeeId,row]));
+    const existing=new Map(allocation.layout.assignments.map(row=>[row.attendeeId,row]));
+    const rows=group.members.map((personId,memberIndex)=>{
+      const row=basis.rows.find(item=>item.personId===personId)!;
+      requireValue(row.active&&!row.issued,'GROUP_ISSUED');
+      const before=existing.get(personId),after=assignments.get(personId);
+      if(action==='allocateGroup')requireValue(after&&!before,'GROUP_ALLOCATION_UNAVAILABLE');
+      return {personId,memberIndex,seatId:after?.seatId??'none',oldSeatId:before?.seatId??'none',
+        oldAllocationRevision:before?.revision??0,allocationRevision:after?.revision??0,displayName:row.displayName,
+        rosterOrder:row.rosterOrder,revision:row.revision,credentialRef:row.credentialRef,currentCycle:row.currentCycle,
+        credentialVersion:row.credentialVersion,eligible:row.eligible};
+    });
+    access.assertCurrent();
+    const groupProof:GroupReceipt={groupId,action,fixed:nextState.fixed,manualReason:nextState.manualReason??'',oldFixed:group.fixed,
+      oldReason:group.manualReason,referenceOperationId:plan.event.referenceOperationId??''};
+    return {operationId,kind:'groupChange' as const,rows,group:groupProof,expectedRevision:basis.commitRevision,sourceControlRevision:basis.controlRevision,
+      sourceLayoutRevision:basis.layout.layoutRevision,sourceLayoutGeneration:basis.layout.generation,
+      actorUid:access.snapshot.role.humanUid,deviceUid:access.snapshot.deviceAuthUid};
+  }
+
+  /** 確認したグループ案を固定してから従来の一体確定へ渡す。 */
+  async function commitGroup(plan:Awaited<ReturnType<typeof prepareGroup>>) {
+    const {snapshot,binding,assertCurrent}=await authorize('editAssignments');
+    requireValue(plan.actorUid===snapshot.role.humanUid&&plan.deviceUid===snapshot.deviceAuthUid,'AUTHORIZATION_CHANGED');
+    const journal=createAuthorizationOperationJournal(binding,'assignment-ticket-batch');
+    const previous=await journal.read(plan.operationId,assertCurrent) as BatchPlan|null;
+    await journal.save(plan.operationId,plan,assertCurrent);
+    return submitBatch(plan,Boolean(previous),assertCurrent);
   }
 
   /** 確定済みの席の前後関係を検証し、受付資格を変えずに修正対象を固定する。 */
@@ -412,6 +540,7 @@ export function createAssignmentTicketPort(context: {
     const {snapshot,binding,assertCurrent}=await authorize(kind==='issueBatch'?'manageTickets':'editAssignments');
     requireValue(isId(operationId) && selected.length>0 && positive(basis.commitRevision),'INVALID_ASSIGNMENT_BATCH');
     checkScope(basis.scope,context.scope);
+    requireValue(kind!=='groupChange','GROUP_OPERATION_REQUIRED');
     const revisionKind=kind!=='assignBatch'&&kind!=='issueBatch';
     if(revisionKind)reason=reason??'';
     else requireValue(reason===undefined,'INVALID_ASSIGNMENT_REVISION');
@@ -476,5 +605,5 @@ export function createAssignmentTicketPort(context: {
     return receipt?{status:'confirmed' as const,receipt:receipt as BatchReceipt}:{status:'notFound' as const};
   }
 
-  return { assignInitial, issueInitial, check, readConfirmedLayout:context.readConfirmedLayout,readManagement,readDraft,saveDraft,commitBatch,checkBatch };
+  return { assignInitial, issueInitial, check, readConfirmedLayout:context.readConfirmedLayout,readManagement,readDraft,saveDraft,prepareGroup,commitGroup,commitBatch,checkBatch };
 }

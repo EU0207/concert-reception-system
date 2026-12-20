@@ -30,7 +30,7 @@ export function createAssignmentSeatCanvas() {
 
   /** 保存済みの状態と確定前の案を重ね、選択可能な席を表示する。 */
   function render(snapshot:ManagementSnapshot,proposal:readonly Target[],targetPersonId:string|undefined,
-    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false) {
+    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false,groupMode=false) {
     const previous=element.querySelector<HTMLElement>('.seat-canvas');
     const previousView=previous?.dataset.sectionId?views.get(previous.dataset.sectionId):undefined;
     if(previous?.isConnected&&previousView){previousView.left=previous.scrollLeft;previousView.top=previous.scrollTop;}
@@ -51,7 +51,7 @@ export function createAssignmentSeatCanvas() {
     sectionChoice.addEventListener('change',()=>{
       sectionId=sectionChoice.value;
       selectedCellId=undefined;
-      render(snapshot,proposal,targetPersonId,disabled,onSeat,revisionMode);
+      render(snapshot,proposal,targetPersonId,disabled,onSeat,revisionMode,groupMode);
     });
     const field=el('label','seat-field','区画');
     field.append(sectionChoice);
@@ -62,7 +62,7 @@ export function createAssignmentSeatCanvas() {
     const planned=new Map(proposal.map(row=>[row.seatId,row.personId]));
     const seatsById=new Map(seats.map(seat=>[seat.seatId,seat]));
     const target=targetPersonId?people.get(targetPersonId):undefined;
-    const guide=el('p','muted',target
+    const guide=el('p','muted',groupMode?'グループの席設定案を確認できます。個別指定では名簿順に座席を選んでください。':target
       ? target.buyerName+'さんの席を選択中です。'+(revisionMode?'移動先の空席、または交換先の席を選んでください。':'変更先・割当先の空席を選んでください。')
       : revisionMode?'席替えするお客様の設定済み席を選んでください。':'割当予定席を選択すると空席へ変更できます。個別に割り当てる場合はお客様を1人選択してください。');
     element.append(field,legend,guide);
@@ -74,10 +74,10 @@ export function createAssignmentSeatCanvas() {
       const assigned=seat?confirmed.get(seat.seatId):undefined;
       const plannedPerson=seat?planned.get(seat.seatId):undefined;
       const plannedRow=plannedPerson?people.get(plannedPerson):undefined;
-      const state=assigned?'confirmed':plannedRow?'planned':seat?.usable&&seat.category==='general'?'available':'unavailable';
+      const state=groupMode&&plannedRow?'planned':assigned?'confirmed':plannedRow?'planned':seat?.usable&&seat.category==='general'?'available':'unavailable';
       const stateLabel=state==='available'?'空席':state==='confirmed'?'設定済み':state==='planned'?'今回の割当予定':
         seat?.category==='reserved'?'確保席':seat?.category==='special'?'特別席':seat?'利用不可':cellLabels[cell.kind];
-      const person=assigned??plannedRow;
+      const person=groupMode&&plannedRow?plannedRow:assigned??plannedRow;
       const tile=button(label,()=>{
         if(!seat)return;
         selectedCellId=cell.cellId;
@@ -85,7 +85,7 @@ export function createAssignmentSeatCanvas() {
       },`seat-tile cell-${cell.kind} assignment-map-${state}`);
       tile.dataset.cellId=cell.cellId;
       if(seat)tile.dataset.seatId=seat.seatId;
-      tile.disabled=disabled||!seat||(state!=='available'&&state!=='planned'&&!(revisionMode&&state==='confirmed'));
+      tile.disabled=disabled||!seat||(state!=='available'&&state!=='planned'&&!(revisionMode&&state==='confirmed')&&!(groupMode&&seat.usable));
       tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.buyerName:''}`);
       tile.setAttribute('aria-pressed',String(cell.cellId===selectedCellId));
       tile.title=stateLabel+(person?' ／ '+person.buyerName:'');

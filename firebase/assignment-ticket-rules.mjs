@@ -31,13 +31,13 @@ export function assignmentTicketRules({ root, manager }) {
   }
 
   /** 現行世代の既存ID索引から座席実体を照合する。 */
-  function confirmedSeat(seat) {
+  function confirmedSeat(seat,general=true) {
     const generation = child(root + ".child('generations')",v(head,'generation'));
     const index = child(generation + ".child('ids')",seat);
     const item = child(child(generation + ".child('parts')",v(index,'part')) + ".child('slots')",v(index,'slot'));
     return `(${v(generation,'meta/phase')} === 'ready' && ${v(item,'id')} === ${seat}
       && ${v(item,'seatId')} === ${seat} && ${v(item,'kind')} === 'seat' && ${v(item,'usable')} === true
-      && ${v(item,'category')} === 'general')`;
+      && ${general?`${v(item,'category')} === 'general'`:`${v(item,'category')} !== 'unusable'`})`;
   }
 
   /** 席変更の操作種別を判定する。 */
@@ -75,7 +75,7 @@ export function assignmentTicketRules({ root, manager }) {
       && ${op}.exists() && !${child(prior + ".child('operations')",id)}.exists()
       && !${child(post + ".child('customer/operations')",id)}.exists()
       && ${kind==='issue' ? '(' + ['issueInitial','issueBatch'].map(k => v(op,'kind') + " === '" + k + "'").join(' || ') + ')'
-        : '(' + (kind==='assign'?['assignInitial','assignBatch','moveSeat','swapSeats','clearSeat','renameSeat']:['assignInitial','issueInitial','assignBatch','issueBatch','moveSeat','swapSeats','clearSeat','renameSeat']).map(k => v(op,'kind') + " === '" + k + "'").join(' || ') + ')'})`;
+        : '(' + (kind==='assign'?['assignInitial','assignBatch','moveSeat','swapSeats','clearSeat','renameSeat','groupChange']:['assignInitial','issueInitial','assignBatch','issueBatch','moveSeat','swapSeats','clearSeat','renameSeat','groupChange']).map(k => v(op,'kind') + " === '" + k + "'").join(' || ') + ')'})`;
   }
 
   /** 受付用投影を同じ確定版に結び付ける。未発券は受付不可とする。 */
@@ -92,12 +92,12 @@ export function assignmentTicketRules({ root, manager }) {
   function assign(post, targetPerson) {
     const {op,target,person,seat,row,priorRow,reverse,priorReverse,view,priorTicket} = refs(post,targetPerson);
     return `(${targetCommon(post,targetPerson)} && ${v(op,'kind')} === '${targetPerson ? 'assignBatch' : 'assignInitial'}'
-      && ${v(target,'oldSeatId')} === null && ${v(target,'displayName')} === null && ${v(target,'credentialId')} === null && ${v(target,'confirmationCode')} === null && ${v(target,'assignmentRevision')} === null
+      && ${v(target,'memberIndex')} === null && ${v(target,'oldSeatId')} === null && ${v(target,'displayName')} === null && ${v(target,'credentialId')} === null && ${v(target,'confirmationCode')} === null && ${v(target,'assignmentRevision')} === null
       && ${v(priorRow,'seatId')} === 'none' && ${v(priorRow,'groupId')} === null
       && !${priorTicket}.exists() && !${priorReverse}.exists()
       && ${v(row,'active')} === true && ${v(row,'seatId')} === ${seat}
       && ${v(row,'displayName')} === ${v(priorRow,'displayName')} && ${v(row,'rosterOrder')} === ${v(priorRow,'rosterOrder')}
-      && ${v(row,'groupId')} === null && ${v(row,'revision')} === ${next}
+      && ${v(row,'groupId')} === null && ${v(row,'allocationRevision')} === null && ${v(row,'revision')} === ${next}
       && ${v(reverse,'personId')} === ${person} && ${v(reverse,'revision')} === ${next}
       && ${v(view,'personId')} === ${person} && ${v(view,'displayName')} === ${v(priorRow,'displayName')}
       && ${v(view,'revision')} === ${next} &&  ${reception(post,false,targetPerson)})`;
@@ -135,7 +135,7 @@ export function assignmentTicketRules({ root, manager }) {
       && ${v(target,'credentialId')} === null && ${v(target,'confirmationCode')} === null && ${v(target,'assignmentRevision')} === null
       && ${target}.child('displayName').isString() && ${name}.matches(/^[ 　]*([^ 　][ 　]*){1,6}$/)
       && ${v(row,'active')} === true && ${v(row,'seatId')} === ${seat} && ${v(row,'displayName')} === ${name}
-      && ${v(row,'rosterOrder')} === ${v(priorRow,'rosterOrder')} && ${v(row,'groupId')} === null && ${v(row,'revision')} === ${next}
+      && ${v(row,'rosterOrder')} === ${v(priorRow,'rosterOrder')} && ${v(row,'groupId')} === null && ${v(row,'allocationRevision')} === null && ${v(row,'revision')} === ${next}
       && ${v(projection,'personId')} === ${person} && ${v(projection,'active')} === true
       && ${v(projection,'seatId')} === ${seat} && ${v(projection,'displayName')} === ${name} && ${v(projection,'revision')} === ${next}
       && ${['credentialRef','currentCycle','credentialVersion','eligible'].map(field=>v(projection,field)+' === '+v(oldProjection,field)).join(' && ')}
@@ -147,9 +147,99 @@ export function assignmentTicketRules({ root, manager }) {
     const {op}=refs(post);
     const previous=child(op+".child('targets')",v('data','personId'));
     const target=child(op+".child('targets')",v('newData','personId'));
-    return `(${isRevision(op)} && ${gate(post,'assign')} &&
+    return `((${isRevision(op)} || (${v(op,'kind')} === 'groupChange' && ${v(op,'group/action')} !== 'unlockGroup')) && ${gate(post,'assign')} &&
       (newData.exists() ? (${target}.exists() && ${v(target,'seatId')} === $seatId)
       : (data.exists() && ${previous}.exists() && ${v(previous,'oldSeatId')} === $seatId && ${v(previous,'seatId')} !== $seatId)))`;
+  }
+
+  /** 空白だけの理由を拒否する。Rulesの文字列置換でUnicode空白も除去する。 */
+  function nonblank(value) {
+    const whitespace=[' ','\t','\n','\r','\v','\f','\u00a0','\u1680',...Array.from({length:11},(_,i)=>String.fromCharCode(0x2000+i)),
+      '\u2028','\u2029','\u202f','\u205f','\u3000','\ufeff'];
+    const literal=character=>JSON.stringify(character).replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+    return `${value}${whitespace.map(character=>'.replace('+literal(character)+', "")').join('')}.length > 0`;
+  }
+
+  /** グループの全所属を最終メンバーの証跡と各行の前行照合で検査する。 */
+  function groupCommon(post) {
+    const {event,op,id}=refs(post), g=op+".child('group')", groupId=v(g,'groupId'), action=v(g,'action');
+    const info=child(prior+".child('groupInfo')",groupId), count=v(info,'count');
+    const oldState=child(prior+".child('groupStates')",groupId), state=child(event+".child('groupStates')",groupId);
+    const source=child(prior+".child('operations')",v(g,'referenceOperationId'));
+    const lastPerson=child(info+".child('members')","'m'+("+count+"-1)")+'.val()';
+    const sourceType=v(source,'group/action');
+    const sameSource=`(${v(g,'referenceOperationId')} === ${v(prior,'commit/operationId')} && ${v(source,'kind')} === 'groupChange'
+      && ${v(source,'group/groupId')} === ${groupId} && ${v(source,'resultRevision')} === ${oldCommit}
+      && ${v(source,'sourceControlRevision')} === ${v(root,'control/controlRevision')}
+      && ${v(source,'sourceLayoutGeneration')} === ${v(head,'generation')} && ${v(source,'sourceLayoutRevision')} === ${v(head,'revision')})`;
+    const retained=`${v(g,'manualReason')} === ${v(oldState,'manualReason')}`;
+    const split=`(${action} === 'splitGroup' && ${v(g,'fixed')} === true && ${nonblank(v(g,'manualReason'))}
+      && ${v(g,'referenceOperationId')} === '')`;
+    const unlock=`(${action} === 'unlockGroup' && ${v(oldState,'fixed')} === true && ${v(g,'fixed')} === false && ${retained}
+      && ${v(g,'referenceOperationId')} === '')`;
+    const allocate=`(${action} === 'allocateGroup' && ${count} <= 10 && ${v(oldState,'fixed')} === false && ${v(g,'fixed')} === false
+      && ${retained} && ${v(g,'referenceOperationId')} === '')`;
+    const reallocate=`(${action} === 'reallocateGroup' && ${count} <= 10 && ${v(oldState,'fixed')} === false && ${v(g,'fixed')} === false
+      && ${retained} && ${sameSource} && ${sourceType} === 'unlockGroup')`;
+    const undo=`(${action} === 'undoReallocation' && ${v(oldState,'fixed')} === false && ${v(g,'fixed')} === true
+      && ${retained} && ${sameSource} && ${sourceType} === 'reallocateGroup')`;
+    return `(${v(op,'kind')} === 'groupChange' && ${groupId}.matches(${uuid}) && ${count} > 0 && ${count} % 1 === 0
+      && ${oldState}.exists() && ${v(g,'oldFixed')} === ${v(oldState,'fixed')} && ${v(g,'oldReason')} === ${v(oldState,'manualReason')}
+      && ${g}.child('manualReason').isString() && ${v(g,'manualReason')}.length <= 200
+      && ${child(op+".child('targets')",lastPerson)}.exists()
+      && ${v(state,'fixed')} === ${v(g,'fixed')} && ${v(state,'manualReason')} === ${v(g,'manualReason')}
+      && ${v(state,'revision')} === ${next} && ${v(state,'lastOperationId')} === ${id} && ${v(state,'lastAction')} === ${action}
+      && (${split} || ${unlock} || ${allocate} || ${reallocate} || ${undo}))`;
+  }
+
+  /** 同一区画・同一列の隣接セルを検証する。 */
+  function adjacent(seat,previousSeat) {
+    const generation=child(root+".child('generations')",v(head,'generation'));
+    const slot=id=>{const index=child(generation+".child('ids')",id);return child(child(generation+".child('parts')",v(index,'part'))+".child('slots')",v(index,'slot'));};
+    const current=slot(seat),previous=slot(previousSeat),section=child(generation+".child('sections')",v(current,'sectionId'));
+    const step=`(${v(section,'seatOrder')} === 'forward' ? 1 : -1)`;
+    return `(${v(current,'sectionId')} === ${v(previous,'sectionId')} && ${v(current,'lineId')} === ${v(previous,'lineId')}
+      && (${v(section,'axis')} === 'horizontal' ?
+        (${v(current,'row')} === ${v(previous,'row')} && ${v(current,'column')} === ${v(previous,'column')}+${step}) :
+        (${v(current,'column')} === ${v(previous,'column')} && ${v(current,'row')} === ${v(previous,'row')}+${step})))`;
+  }
+
+  /** 各メンバーの席・版・受付投影と直前履歴を検証して部分確定を拒否する。 */
+  function groupMember(post,personKey) {
+    const {event,op,target,person,seat,row,priorRow,reverse,view,priorReverse,projection,priorTicket}=refs(post,personKey);
+    const g=op+".child('group')",gid=v(g,'groupId'),action=v(g,'action'),index=v(target,'memberIndex');
+    const info=child(prior+".child('groupInfo')",gid),oldSeat=v(target,'oldSeatId'),name=v(target,'displayName');
+    const previousPerson=child(info+".child('members')","'m'+("+index+"-1)")+'.val()';
+    const previousTarget=child(op+".child('targets')",previousPerson);
+    const oldReverse=child(prior+".child('seats')",oldSeat);
+    const nextOldReverse=child(event+".child('seats')",oldSeat),nextOldView=child(event+".child('view')",oldSeat);
+    const source=child(prior+".child('operations')",v(g,'referenceOperationId'));
+    const old=child(source+".child('targets')",person);
+    const auto=`(${action} === 'allocateGroup' || ${action} === 'reallocateGroup')`;
+    const oldState=child(prior+".child('groupStates')",gid);
+    const unlocking=`${action} === 'unlockGroup'`;
+    const allocationRev=`(${oldSeat} === 'none' ? 0 : (${priorRow}.child('allocationRevision').exists() ? ${v(priorRow,'allocationRevision')} : ${v(priorRow,'revision')})+(${v(oldState,'lastAction')} === 'unlockGroup' ? 1 : 0))`;
+    const dest=`(${seat}.matches(${uuid}) && ${confirmedSeat(seat,false)} && (!${auto} || ${confirmedSeat(seat)})
+      && (!${priorReverse}.exists() || ${child(op+".child('targets')",v(priorReverse,'personId'))}.exists())
+      && ${v(reverse,'personId')} === ${person} && ${v(reverse,'revision')} === ${next}
+      && ${v(view,'personId')} === ${person} && ${v(view,'displayName')} === ${name} && ${v(view,'revision')} === ${next})`;
+    return `(${v(op,'kind')} === 'groupChange' && ${person}.matches(${uuid}) && ${index} >= 0 && ${index} % 1 === 0 && ${index} < ${v(info,'count')}
+      && ${child(info+".child('members')","'m'+ "+index)}.val() === ${person} && (${index} === 0 || ${previousTarget}.exists())
+      && ${v(priorRow,'active')} === true && ${v(priorRow,'groupId')} === ${gid} && !${priorTicket}.exists()
+      && ${v(target,'credentialId')} === null && ${v(target,'confirmationCode')} === null && ${v(target,'assignmentRevision')} === null
+      && ${v(priorRow,'seatId')} === ${oldSeat} && ${v(priorRow,'displayName')} === ${name}
+      && (${oldSeat} === 'none' || ${v(oldReverse,'personId')} === ${person})
+      && ${v(target,'oldAllocationRevision')} === ${allocationRev}
+      && (${seat} === 'none' ? (${action} === 'unlockGroup' || ${action} === 'undoReallocation') && ${v(target,'allocationRevision')} === 0
+        : (${unlocking} || ${dest}) && ${v(target,'allocationRevision')} === (${action} === 'undoReallocation' && ${allocationRev} < ${v(old,'oldAllocationRevision')} ? ${v(old,'oldAllocationRevision')} : ${allocationRev})+1)
+      && (${oldSeat} === 'none' || ${oldSeat} === ${seat} || (${v(nextOldReverse,'personId')} !== ${person} && ${v(nextOldView,'personId')} !== ${person}))
+      && (${action} !== 'unlockGroup' || ${seat} === ${oldSeat}) && (${action} !== 'allocateGroup' || ${oldSeat} === 'none')
+      && (${action} !== 'undoReallocation' || (${seat} === ${v(old,'oldSeatId')} && ${oldSeat} === ${v(old,'seatId')}))
+      && (!${auto} || ${index} === 0 || ${adjacent(seat,v(previousTarget,'seatId'))})
+      && ${v(row,'active')} === true && ${v(row,'groupId')} === ${gid} && ${v(row,'seatId')} === ${seat}
+      && ${v(row,'displayName')} === ${name} && ${v(row,'rosterOrder')} === ${v(priorRow,'rosterOrder')}
+      && (${unlocking} ? (${v(row,'revision')} === ${v(priorRow,'revision')} && ${v(row,'allocationRevision')} === ${v(priorRow,'allocationRevision')})
+        : (${v(row,'revision')} === ${next} && ${v(row,'allocationRevision')} === ${v(target,'allocationRevision')} && ${reception(post,false,personKey)})))`;
   }
 
   /** 初回発券は現在割当と未使用資格・コードを一体検査する。 */
@@ -159,7 +249,7 @@ export function assignmentTicketRules({ root, manager }) {
     const reservation = child(event + ".child('codes')",code);
     const scoped = node => `(${v(node,'environmentId')} === $environmentId && ${v(node,'performanceId')} === $performanceId)`;
     return `(${targetCommon(post,targetPerson)} && ${v(op,'kind')} === '${targetPerson ? 'issueBatch' : 'issueInitial'}'
-      && ${v(target,'oldSeatId')} === null && ${v(target,'displayName')} === null && ${v(priorRow,'seatId')} === ${seat} && ${v(priorReverse,'personId')} === ${person}
+      && ${v(target,'memberIndex')} === null && ${v(target,'oldSeatId')} === null && ${v(target,'displayName')} === null && ${v(priorRow,'seatId')} === ${seat} && ${v(priorReverse,'personId')} === ${person}
       && ${v(priorReverse,'revision')} === ${v(priorRow,'revision')} && ${v(target,'assignmentRevision')} === ${v(priorRow,'revision')}
       && !${priorTicket}.exists() && !${child(prior + ".child('credentials')",credentialId)}.exists()
       && !${child(prior + ".child('codes')",code)}.exists()
@@ -190,7 +280,7 @@ export function assignmentTicketRules({ root, manager }) {
     const {op} = refs(p);
     const batch = `(${op}.child('targets').exists() && ${v(op,'personId')} === null && ${v(op,'seatId')} === null
       && ${v(op,'credentialId')} === null && ${v(op,'confirmationCode')} === null && ${v(op,'assignmentRevision')} === null
-      && (${v(op,'kind')} === 'assignBatch' || ${v(op,'kind')} === 'issueBatch' || (${isRevision(op)} && ${op}.child('reason').isString() && ${v(op,'reason')}.length <= 500)))`;
+      && (${v(op,'kind')} === 'assignBatch' || ${v(op,'kind')} === 'issueBatch' || (${isRevision(op)} && ${op}.child('reason').isString() && ${v(op,'reason')}.length <= 500) || ${groupCommon(p)}))`;
     return `(${common(p)} && (${op}.child('targets').exists() ? ${batch} : (${assign(p)} || ${issue(p)})))`;
   }
 
@@ -204,22 +294,27 @@ export function assignmentTicketRules({ root, manager }) {
   const proofPost = 'newData.parent().parent().parent().parent().parent()';
   const opRecord = record(['kind','expectedRevision','resultRevision','sourceControlRevision','sourceLayoutRevision','sourceLayoutGeneration',
     'actorUid','deviceUid','committedAt','inputDigest'], `!data.exists() && $operationId === ${id} && ${gate(post)}`,
-    ['personId','seatId','credentialId','confirmationCode','assignmentRevision','targets','reason']);
+    ['personId','seatId','credentialId','confirmationCode','assignmentRevision','targets','reason','group']);
   opRecord.targets = { '.validate':'newData.hasChildren()', $personId: {
-    '.validate': `newData.hasChildren(['seatId']) && (${assign(proofPost,'$personId')} || ${issue(proofPost,'$personId')} || ${revise(proofPost,'$personId')})`,
-    seatId: {'.validate':true}, oldSeatId:{'.validate':true}, displayName:{'.validate':true}, credentialId:{'.validate':true}, confirmationCode:{'.validate':true}, assignmentRevision:{'.validate':true},
+    '.validate': `newData.hasChildren(['seatId']) && (${assign(proofPost,'$personId')} || ${issue(proofPost,'$personId')} || ${revise(proofPost,'$personId')} || ${groupMember(proofPost,'$personId')})`,
+    seatId: {'.validate':true}, memberIndex:{'.validate':true}, oldAllocationRevision:{'.validate':true}, allocationRevision:{'.validate':true}, oldSeatId:{'.validate':true}, displayName:{'.validate':true}, credentialId:{'.validate':true}, confirmationCode:{'.validate':true}, assignmentRevision:{'.validate':true},
     $other:{'.validate':false},
   }};
   const seatRecord=record(['personId','revision'],`!data.exists() && ${targetMatch(post,v('newData','personId'),'seatId','$seatId')} && ${gate(post,'assign')}`);
   const viewRecord=record(['personId','displayName','revision'],`!data.exists() && ${targetMatch(post,v('newData','personId'),'seatId','$seatId')} && ${gate(post,'assign')}`);
   for(const item of [seatRecord,viewRecord])item['.write']='('+item['.write']+') || '+reviseSeatWrite(post);
+  const groupFields=['groupId','action','fixed','manualReason','oldFixed','oldReason','referenceOperationId'];
+  opRecord.group={'.validate':`newData.hasChildren(${JSON.stringify(groupFields)})`,...Object.fromEntries(groupFields.map(key=>[key,{'.validate':true}])),$other:{'.validate':false}};
   const scope = ['environmentId','performanceId'];
   return {
     commitWrite: either(rootPost),
     markerWrite: gate(post),
-    personWrite: `(${person} === $personId || ${refs(post,'$personId').target}.exists()) && ${gate(post,'assign')}`,
+    personWrite: `(${person} === $personId || ${refs(post,'$personId').target}.exists()) && ${gate(post,'assign')} && ${v(refs(post).op,'group/action')} !== 'unlockGroup'`,
     event: {
       operations: { $operationId: opRecord },
+      groupInfo: {'.read':manager},
+      groupStates: {'.read':manager,$groupId:record(['fixed','manualReason','revision','lastOperationId','lastAction'],
+        `${gate(post)} && ${v(refs(post).op,'kind')} === 'groupChange' && ${v(refs(post).op,'group/groupId')} === $groupId`) },
       seats: { $seatId: seatRecord },
       view: { $seatId: viewRecord },
       tickets: { $personId: record([...scope,'attendeeId','revision','cycle','cycleClosed','credentialVersion','activeCredentialId',
@@ -230,6 +325,6 @@ export function assignmentTicketRules({ root, manager }) {
         `!data.exists() && ${targetMatch(post,v(child(refs(post).event + ".child('credentials')",v('newData','credentialId')),'attendeeId'),'confirmationCode','$code')} && ${gate(post,'issue')}`) },
     },
     reception: { $row: record(['personId','active','seatId','displayName','credentialRef','currentCycle','credentialVersion','eligible','revision'],
-      `$row === 'i-'+${v('newData','personId')} && (${person} === ${v('newData','personId')} || ${refs(post,v('newData','personId')).target}.exists()) && ${gate(post)}`) },
+      `$row === 'i-'+${v('newData','personId')} && (${person} === ${v('newData','personId')} || ${refs(post,v('newData','personId')).target}.exists()) && ${gate(post)} && ${v(refs(post).op,'group/action')} !== 'unlockGroup'`) },
   };
 }

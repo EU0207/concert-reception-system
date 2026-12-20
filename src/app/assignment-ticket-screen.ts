@@ -1,6 +1,6 @@
 // 確定名簿の一括座席割当と初回QR資格の発行を操作する管理画面。
 
-import type { createAssignmentTicketPort, ManagementSnapshot, BatchKind, BatchReceipt, RevisionKind, AssignmentTarget } from '../adapters/firebase/assignment-ticket-port.ts';
+import type { createAssignmentTicketPort, ManagementSnapshot, BatchKind, BatchReceipt, RevisionKind, AssignmentTarget, GroupAction } from '../adapters/firebase/assignment-ticket-port.ts';
 import { availableGeneralSeatIds } from '../domain/assignments/index.ts';
 import { formatSeatDisplayName } from '../domain/seats/display-name.ts';
 import { displayNumber } from '../domain/seats/validation.ts';
@@ -27,7 +27,14 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   let activePersonId:string|undefined;
   let pending:Pending|undefined;
   let latestReceipt:BatchReceipt|undefined;
-  let tab:'unassigned'|'assigned'='unassigned';
+  let tab:'unassigned'|'assigned'|'groups'='unassigned';
+  type GroupPlan=Awaited<ReturnType<Port['prepareGroup']>>;
+  let groupId:string|undefined;
+  let groupPlan:GroupPlan|undefined;
+  let groupPending:GroupPlan|undefined;
+  let groupResultNotFound=false;
+  let manualGroupSeats:string[]|undefined;
+  let groupReason='';
   let revisionPersonId:string|undefined;
   let filter:'paid'|'unpaid'|'all'='paid';
   let busy=false,disposed=false,locked=false;
@@ -36,7 +43,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   /** 現在表示する対象と一括選択可能な行を取得する。 */
   function candidates() {
     if(!snapshot)return [];
-    if(mode==='assignment'&&tab==='assigned')return [];
+    if(mode==='assignment'&&tab!=='unassigned')return [];
     return snapshot.rows.filter(row=>row.active&&(!row.issued)&&(mode==='assignment'
       ? row.seatId==='none'&&!row.groupId&&(filter==='all'||row.paid===(filter==='paid'))
       : row.seatId!=='none'));
@@ -95,6 +102,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   /** 端末に割当案を保存する。確定処理やRTDBの読書きは行わない。 */
   async function saveLocalDraft():Promise<boolean> {
     if(!snapshot||busy||pending||locked||mode!=='assignment')return false;
+    if(groupPlan||manualGroupSeats||groupPending){feedback.show('グループの変更案は確定または取り消してから移動してください。');return false;}
     busy=true;render();
     try {
       await port.saveDraft({commitRevision:snapshot.commitRevision,controlRevision:snapshot.controlRevision,
@@ -164,16 +172,31 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     render();
   }
 
+  /** グループ所属の席からは同じ座席表のグループ操作へ移動する。 */
+  function openGroup(id:string) {
+    if(!snapshot||busy||pending||groupPending)return;
+    if(id!==groupId&&(groupPlan||manualGroupSeats)){
+      const body=el('p','','編集中のグループ案を取り消して別のグループを開きますか？');
+      dialog=showDialog('グループを切り替える',body,[button('切り替える',()=>{
+        groupPlan=undefined;manualGroupSeats=undefined;groupReason='';
+        dialog?.close();openGroup(id);
+      })],'入力に戻る');return;
+    }
+    groupId=id;tab='groups';revisionPersonId=undefined;seatCanvas.clearSelection();feedback.show('');render();
+  }
+
   /** 設定済みの席を変更対象として選び、移動先の席を選択する。 */
   function chooseRevisionSeat(seatId:string) {
     if(!snapshot||busy||pending||locked)return;
     const row=snapshot.rows.find(item=>item.active&&item.seatId===seatId);
     if(!revisionPersonId){
+      if(row?.groupId){openGroup(row.groupId);return;}
       if(!row){feedback.show('席替えをするお客様の席を選択してください。');return;}
       selectRevisionPerson(row.personId);return;
     }
     const current=snapshot.rows.find(item=>item.personId===revisionPersonId);
     if(!current||current.seatId===seatId){revisionPersonId=undefined;seatCanvas.clearSelection();render();return;}
+    if(row?.groupId){feedback.show('グループのお客様の席はグループの席設定から変更してください。');return;}
     if(row) showRevision('swapSeats', [{personId:current.personId,seatId},{personId:row.personId,seatId:current.seatId}]);
     else showRevision('moveSeat',[{personId:current.personId,seatId}]);
   }
@@ -222,9 +245,135 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     },revisionKind==='clearSeat'?'button danger':'button primary')],'入力に戻る');
   }
 
+  /** グループの人数・所属を変更せずに、指定した操作の確認案を作る。 */
+  async function previewGroup(action:GroupAction) {
+    if(!snapshot||!groupId||busy||groupPending)return;
+    busy=true;feedback.show('');render();
+    try {
+      groupPlan=await port.prepareGroup(crypto.randomUUID(),action,groupId,snapshot,manualGroupSeats??[],groupReason.trim());
+      manualGroupSeats=undefined;
+      status.textContent='グループの変更案を確認して確定してください。';
+    }catch(error){
+      const code=error instanceof Error?error.message:'';
+      const messages:Record<string,string>={GROUP_ISSUED:'発券済みのお客様を含むグループは固定・再配置できません。',
+        GROUP_CANCELLED:'不参加のお客様を含むグループです。',GROUP_SIZE:'11名以上のグループは自動配置できません。',
+        NO_CONTIGUOUS_GENERAL_SEATS:'連続した一般席が不足しています。',NOT_LAST_GROUP_OPERATION:'直前の固定解除・再配置から別の変更が行われました。',
+        GROUP_ALLOCATION_UNAVAILABLE:'このグループの連席を確保できません。個別指定を行ってください。',
+        INVALID_REASON:'個別指定の理由を入力してください。',INVALID_GROUP_SEAT_COUNT:'グループ全員の席を指定してください。'};
+      feedback.show(messages[code]??'グループの変更案を作成できませんでした。現在の席と設定を確認してください。');
+    }finally{busy=false;render();}
+  }
+
+  /** 座席表をクリックした順にグループの各メンバーへ席を指定する。 */
+  function chooseGroupSeat(seatId:string) {
+    if(!snapshot||!groupId||!manualGroupSeats||busy)return;
+    const group=snapshot.groups.find(item=>item.groupId===groupId)!;
+    if(manualGroupSeats.includes(seatId))manualGroupSeats=manualGroupSeats.filter(id=>id!==seatId);
+    else {
+      const occupant=snapshot.rows.find(row=>row.seatId===seatId);
+      if(occupant&&!group.members.includes(occupant.personId)){feedback.show('他のお客様が使用している席です。');return;}
+      if(manualGroupSeats.length>=group.members.length){feedback.show('先に指定済みの席を解除してください。');return;}
+      manualGroupSeats.push(seatId);
+    }
+    feedback.show('');render();
+  }
+
+  /** グループの確認済み全員分を同じ操作IDで確定する。 */
+  async function saveGroup() {
+    if(!groupPlan||busy)return;
+    groupPending=groupPlan;groupResultNotFound=false;busy=true;feedback.show('');render();
+    try{await applyResult(await port.commitGroup(groupPending));}
+    catch{feedback.show('グループの確定結果を確認できませんでした。結果を確認してください。');}
+    finally{busy=false;render();}
+  }
+
+  /** 応答不明のグループ操作を照会してから、入力または同一操作の再開へ進む。 */
+  async function resolveGroup(retry:boolean) {
+    if(!groupPending||busy)return;
+    const fixed=groupPending;busy=true;render();
+    try {
+      const result=await port.checkBatch(fixed.operationId,'groupChange');
+      if(result.status==='confirmed')await applyResult(result.receipt);
+      else if(retry)await applyResult(await port.commitGroup(fixed));
+      else {groupResultNotFound=true;feedback.show('確定されていません。同じ操作を再開するか最新の情報を取得してください。');}
+    }catch{feedback.show('グループの結果を取得できませんでした。');}
+    finally{busy=false;render();}
+  }
+
+  /** グループ操作と全員分の席の前後を同一画面に表示する。 */
+  function renderGroups() {
+    const panel=el('section','stack');
+    if(!snapshot||!snapshot.groups.length){panel.append(el('p','muted','グループに所属するお客様はいません。'));return panel;}
+    const current=snapshot.groups.find(group=>group.groupId===groupId)??snapshot.groups[0]!;
+    groupId=current.groupId;
+    const picker=el('select');picker.setAttribute('aria-label','対象グループ');
+    for(const [index,group] of snapshot.groups.entries()){
+      const option=el('option','',group.importGroupLabel||'グループ '+(index+1));option.value=group.groupId;picker.append(option);
+    }
+    picker.value=current.groupId;picker.disabled=busy||Boolean(groupPending);
+    picker.addEventListener('change',()=>{const id=picker.value;picker.value=current.groupId;openGroup(id);});
+    const field=el('label','field','対象グループ');field.append(picker);panel.append(field);
+    const members=snapshot.rows.filter(row=>current.members.includes(row.personId));
+    const unavailable=members.some(row=>!row.active||row.issued)||snapshot.state!=='preparing';
+    const summary=el('div','row');summary.append(el('strong','',members.length+'名'),el('span',current.fixed?'pill':'assignment-state',current.fixed?'固定済み':'固定なし'));
+    panel.append(summary);
+    if(current.manualReason)panel.append(el('p','muted','固定・分割の理由　'+current.manualReason));
+    if(unavailable)panel.append(el('p','notice','発券済み・不参加のお客様がいる場合、または公演開始後はグループの固定・再配置を変更できません。'));
+    const controls=el('div','stack');
+    if(!unavailable&&members.length>10)controls.append(el('p','muted','11名以上のグループは個別に席を指定してください。'));
+    const automatic=button('連席の割当案を作成',()=>{void previewGroup('allocateGroup')},'button secondary');
+    const manual=button('席を個別指定',()=>{groupPlan=undefined;manualGroupSeats=[];groupReason='';render()},'button secondary');
+    const unlock=button('固定を解除',()=>{void previewGroup('unlockGroup')},'button secondary');
+    const reallocate=button('連席へ再配置',()=>{void previewGroup('reallocateGroup')},'button secondary');
+    const undo=button('直前の再配置を戻す',()=>{void previewGroup('undoReallocation')},'button secondary');
+    automatic.disabled=unavailable||busy||Boolean(groupPending)||current.fixed||members.length>10||members.some(row=>row.seatId!=='none');
+    manual.disabled=unlock.disabled=reallocate.disabled=undo.disabled=unavailable||busy||Boolean(groupPending);
+    unlock.disabled||=!current.fixed;
+    reallocate.disabled||=current.fixed||current.lastAction!=='unlockGroup'||current.revision!==snapshot.commitRevision||members.length>10;
+    undo.disabled||=current.fixed||current.lastAction!=='reallocateGroup'||current.revision!==snapshot.commitRevision;
+    if(!unavailable&&!groupPending){
+      const availableButtons=[automatic,manual,unlock,reallocate,undo].filter(control=>!control.disabled);
+      controls.append(actionGroup(...availableButtons));
+    }
+    if(manualGroupSeats){
+      const reason=el('textarea');reason.value=groupReason;reason.maxLength=200;reason.addEventListener('input',()=>{groupReason=reason.value;});
+      const label=el('label','field','個別指定の理由（必須）');label.append(reason);
+      const error=formError('入力を確認してください');
+      const create=button('指定した席を確認',()=>{
+        if(!groupReason.trim()){error.show('個別指定の理由を入力してください。');reason.focus();return;}
+        void previewGroup('splitGroup');
+      },'button secondary');
+      create.disabled=manualGroupSeats.length!==members.length||busy;
+      controls.append(el('p','muted','名簿順に座席表で '+members.length+' 席を選択してください。'),label,error.element,actionGroup(create,button('入力を取り消す',()=>{manualGroupSeats=undefined;render()},'button secondary')));
+    }
+    if(groupPlan){
+      const label={allocateGroup:'連席の割当案',splitGroup:'個別指定・固定',unlockGroup:'固定解除',reallocateGroup:'連席への再配置',undoReallocation:'直前の再配置取消し'}[groupPlan.group.action];
+      controls.append(el('strong','',label+'（確定前）'));
+      if(groupPending){
+        controls.append(actionGroup(button('確定結果を確認',()=>{void resolveGroup(false)},'button secondary'),button('同じ操作を再開',()=>{void resolveGroup(true)})));
+      }else controls.append(actionGroup(button('グループの席設定を確定',()=>{void saveGroup()}),
+        button('案を取り消す',()=>{groupPlan=undefined;render()},'button secondary')));
+    }
+    panel.append(controls);
+    const table=el('table','assignment-table'),head=el('thead'),header=el('tr');
+    for(const title of ['お客様','現在の席','変更先'])header.append(el('th','',title));head.append(header);table.append(head);
+    const body=el('tbody');
+    for(const [index,row] of members.entries()){
+      const tr=el('tr');tr.append(el('td','',row.buyerName),el('td','',seatLabel(row.seatId)),
+        el('td','',seatLabel(groupPlan?.rows.find(item=>item.personId===row.personId)?.seatId??manualGroupSeats?.[index]??row.seatId)));body.append(tr);
+    }
+    table.append(body);panel.append(table);
+    return panel;
+  }
+
   /** 取得済み座席と端末上の割当案だけを使って描画する。 */
   function renderMap() {
-    if(snapshot&&mode==='assignment')seatCanvas.render(snapshot,tab==='assigned'?[]:proposal,
+    if(snapshot&&mode==='assignment'&&tab==='groups'){
+      const group=snapshot.groups.find(item=>item.groupId===groupId);
+      const targets=groupPlan?.rows.filter(row=>row.seatId!=='none').map(row=>({personId:row.personId,seatId:row.seatId}))??
+        (manualGroupSeats??[]).map((seatId,index)=>({personId:group!.members[index]!,seatId}));
+      seatCanvas.render(snapshot,targets,undefined,busy||!manualGroupSeats,chooseGroupSeat,true,true);
+    }else if(snapshot&&mode==='assignment')seatCanvas.render(snapshot,tab==='assigned'?[]:proposal,
       tab==='assigned'?revisionPersonId:targetPerson(),busy||Boolean(pending),tab==='assigned'?chooseRevisionSeat:chooseSeat,tab==='assigned');
   }
 
@@ -232,6 +381,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   async function applyResult(receipt:BatchReceipt) {
     const count=Object.keys(receipt.targets).length;
     pending=undefined;
+    if(receipt.kind==='groupChange'){groupPlan=undefined;groupPending=undefined;manualGroupSeats=undefined;}
     if(receipt.kind==='assignBatch'||receipt.kind==='issueBatch'){selected.clear();proposal=[];activePersonId=undefined;}
     revisionPersonId=undefined;seatCanvas.clearSelection();latestReceipt=receipt;
     if(disposed||locked)return;
@@ -291,7 +441,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     }finally{busy=false;render();}
     pending=undefined;
     await open();
-    if(fixed.kind==='assignBatch'||fixed.kind==='issueBatch'||!snapshot||locked)return;
+    if(fixed.kind==='assignBatch'||fixed.kind==='issueBatch'||fixed.kind==='groupChange'||!snapshot||locked)return;
     const current=snapshot;
     const unchanged=fixed.targets.every(target=>{
       const original=fixed.basis.rows.find(row=>row.personId===target.personId);
@@ -351,7 +501,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       const tabs=el('div','assignment-tabs');
       tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','席設定対象');
       for(const [value,label,count] of [['unassigned','席未設定',active.filter(row=>row.seatId==='none').length],
-        ['assigned','席設定済み',active.filter(row=>row.seatId!=='none').length]] as const){
+        ['assigned','席設定済み',active.filter(row=>row.seatId!=='none').length],['groups','グループ',snapshot.groups.length]] as const){
         const tabButton=button(label+' '+count+'件',()=>{
           tab=value;seatCanvas.clearSelection();feedback.show('');
           const focusId=value==='assigned'?revisionPersonId:activePersonId;
@@ -360,11 +510,19 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
           render();
         },'button secondary');
         tabButton.setAttribute('role','tab');tabButton.setAttribute('aria-selected',String(tab===value));
-        tabButton.disabled=busy||Boolean(pending);tabs.append(tabButton);
+        tabButton.disabled=busy||Boolean(pending)||Boolean(groupPending);tabs.append(tabButton);
       }
       actions.append(tabs);
     }
+    if(mode==='assignment'&&tab==='groups'){
+      element.append(actions,feedback.element,status);
+      const refresh=button('最新の情報を確認',()=>{groupPlan=undefined;manualGroupSeats=undefined;groupPending=undefined;void open()},'button secondary');
+      refresh.disabled=busy||(Boolean(groupPending)&&!groupResultNotFound);element.append(refresh);
+      const groupPanel=renderGroups(),layout=el('div','assignment-map-layout');
+      layout.append(seatCanvas.element,groupPanel);element.append(layout);renderMap();return;
+    }
     if(mode==='assignment'&&tab==='unassigned'){
+      if(snapshot.groups.length)actions.append(el('p','muted','グループのお客様はグループのタブで席を設定できます。'));
       const picker=el('select');picker.setAttribute('aria-label','表示する対象');
       for(const [value,label] of [['paid','入金確認済み'],['unpaid','入金未確認'],['all','来場予定の席未設定全員']]){
         const option=el('option','',label);option.value=value!;picker.append(option);
@@ -460,6 +618,11 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       }
       if(mode==='assignment'&&tab==='assigned'){
         const operations=el('td','assignment-row-actions');
+        if(row.groupId){
+          const groupButton=button('グループの席設定を開く',()=>openGroup(row.groupId!),'button secondary assignment-small-button');
+          groupButton.disabled=busy||Boolean(pending);operations.append(groupButton);
+          tr.append(nameCell,seatCell,statusCell,operations);tbody.append(tr);continue;
+        }
         const change=button('席替え',()=>selectRevisionPerson(row.personId),'button secondary assignment-small-button');
         const rename=button('表示名を変更',()=>showRevision('renameSeat',[{personId:row.personId,seatId:row.seatId}]),'button secondary assignment-small-button');
         change.disabled=rename.disabled=busy||Boolean(pending);operations.append(actionGroup(change,rename));
@@ -491,7 +654,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   /** 画面を離れた後の非同期結果を表示しない。 */
   function dispose(){disposed=true;dialog?.close();}
   render();
-  return {element,open,invalidate,dispose,isDirty:()=>JSON.stringify(proposal)!==savedProposal||Boolean(pending),isSaving:()=>busy,
+  return {element,open,invalidate,dispose,isDirty:()=>JSON.stringify(proposal)!==savedProposal||Boolean(pending)||Boolean(groupPlan)||Boolean(manualGroupSeats)||Boolean(groupPending),isSaving:()=>busy,
     /** 未確定案は画面遷移時に自動確定しない。 */
     save:saveLocalDraft,
     /** 画面上の未確定案を破棄する。固定済み操作の証跡は保持する。 */

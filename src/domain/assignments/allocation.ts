@@ -203,7 +203,8 @@ function begin(s: AllocationSnapshot, c: AssignmentCommand) {
   validateAllocation(s);
   checkScope(c, s.layout);
   requireValue(
-    isId(c.operationId) && isId(c.actorId) && isId(c.deviceId) && nonnegative(c.requestedAt),
+    isId(c.operationId) && typeof c.actorId==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(c.actorId) &&
+      typeof c.deviceId==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(c.deviceId) && nonnegative(c.requestedAt),
     'INVALID_ASSIGNMENT_COMMAND',
   );
   requireValue(sameVersions(c.expectedVersions, s.versions), 'STALE_ASSIGNMENT');

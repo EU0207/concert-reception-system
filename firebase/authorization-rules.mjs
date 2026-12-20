@@ -245,6 +245,8 @@ export function authorizationRules() {
   const customers = customerRegistrationRules({ root, manager });
   const assignmentTickets = assignmentTicketRules({ root, manager });
   const managementPage = `${manager} && query.orderByKey && query.limitToFirst > 0 && query.limitToFirst <= 100`;
+  assignmentTickets.event.groupInfo['.read']=managementPage;
+  assignmentTickets.event.groupStates['.read']=managementPage;
   customers.event.people['.read'] = managementPage;
   customers.event.profiles['.read'] = managementPage;
   customers.customer.buyers['.read'] = managementPage;
