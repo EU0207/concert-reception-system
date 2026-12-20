@@ -1355,3 +1355,9 @@ select:not([multiple], [size]):enabled {
   .deputy-bell .deputy-badge { font-size: .7rem; }
   .deputy-notification-menu { position: fixed; top: 112px; right: 16px; }
 }
+
+/* 席設定と席替えを同じ座席表で切り替える。 */
+.assignment-tabs { display: flex; gap: .5rem; flex-wrap: wrap; }
+.assignment-tabs [aria-selected="true"] { border-color: var(--primary, #23764b); background: #e6f4ea; color: #14532d; font-weight: 700; }
+.assignment-row-actions { min-width: 12rem; }
+.assignment-row-actions > * + * { margin-top: .35rem; }

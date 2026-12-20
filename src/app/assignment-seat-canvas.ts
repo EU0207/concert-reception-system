@@ -30,7 +30,7 @@ export function createAssignmentSeatCanvas() {
 
   /** 保存済みの状態と確定前の案を重ね、選択可能な席を表示する。 */
   function render(snapshot:ManagementSnapshot,proposal:readonly Target[],targetPersonId:string|undefined,
-    disabled:boolean,onSeat:(seatId:string)=>void) {
+    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false) {
     const previous=element.querySelector<HTMLElement>('.seat-canvas');
     const previousView=previous?.dataset.sectionId?views.get(previous.dataset.sectionId):undefined;
     if(previous?.isConnected&&previousView){previousView.left=previous.scrollLeft;previousView.top=previous.scrollTop;}
@@ -51,7 +51,7 @@ export function createAssignmentSeatCanvas() {
     sectionChoice.addEventListener('change',()=>{
       sectionId=sectionChoice.value;
       selectedCellId=undefined;
-      render(snapshot,proposal,targetPersonId,disabled,onSeat);
+      render(snapshot,proposal,targetPersonId,disabled,onSeat,revisionMode);
     });
     const field=el('label','seat-field','区画');
     field.append(sectionChoice);
@@ -63,8 +63,8 @@ export function createAssignmentSeatCanvas() {
     const seatsById=new Map(seats.map(seat=>[seat.seatId,seat]));
     const target=targetPersonId?people.get(targetPersonId):undefined;
     const guide=el('p','muted',target
-      ? target.buyerName+'さんの席を選択中です。変更先・割当先の空席を選んでください。'
-      : '割当予定席を選択すると空席へ変更できます。個別に割り当てる場合はお客様を1人選択してください。');
+      ? target.buyerName+'さんの席を選択中です。'+(revisionMode?'移動先の空席、または交換先の席を選んでください。':'変更先・割当先の空席を選んでください。')
+      : revisionMode?'席替えするお客様の設定済み席を選んでください。':'割当予定席を選択すると空席へ変更できます。個別に割り当てる場合はお客様を1人選択してください。');
     element.append(field,legend,guide);
     const {canvas,map}=createSeatGrid(section,cell=>{
       const seat=cell.seatId?seatsById.get(cell.seatId):undefined;
@@ -85,7 +85,7 @@ export function createAssignmentSeatCanvas() {
       },`seat-tile cell-${cell.kind} assignment-map-${state}`);
       tile.dataset.cellId=cell.cellId;
       if(seat)tile.dataset.seatId=seat.seatId;
-      tile.disabled=disabled||!seat||(state!=='available'&&state!=='planned');
+      tile.disabled=disabled||!seat||(state!=='available'&&state!=='planned'&&!(revisionMode&&state==='confirmed'));
       tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.buyerName:''}`);
       tile.setAttribute('aria-pressed',String(cell.cellId===selectedCellId));
       tile.title=stateLabel+(person?' ／ '+person.buyerName:'');

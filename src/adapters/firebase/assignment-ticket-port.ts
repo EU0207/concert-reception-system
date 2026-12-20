@@ -8,6 +8,7 @@ import type { ConfirmedSeatGeneration } from './shared-seat-port.ts';
 import { authorizeOnline } from '../../domain/authorization/policy.ts';
 import { checkScope, isId, positive, requireValue } from '../../domain/seats/validation.ts';
 import { prepareTicketCredential } from '../../domain/seats/ticket-credential.ts';
+import { formatSeatDisplayName } from '../../domain/seats/display-name.ts';
 import { planTicketIssue } from '../../domain/seats/ticket-issue.ts';
 import { createAuthorizationOperationJournal } from '../../storage/authorization-operations.ts';
 import { createTicketIssueJournal } from '../../storage/ticket-issue-journal.ts';
@@ -26,17 +27,25 @@ interface PersonRow {
 
 export interface ManagementSnapshot {
   scope:Scope; commitRevision:number; controlRevision:number; layout:ConfirmedSeatGeneration;
-  rows:(PersonRow & {personId:string;buyerName:string;paid:boolean;issued:boolean})[];
+  rows:(PersonRow & {personId:string;buyerName:string;paid:boolean;issued:boolean;credentialRef:string;currentCycle:number;credentialVersion:number;eligible:boolean})[];
   state:AuthorizationSnapshot['state'];
 }
-export type BatchKind='assignBatch'|'issueBatch';
+export type RevisionKind='moveSeat'|'swapSeats'|'clearSeat'|'renameSeat';
+export type BatchKind='assignBatch'|'issueBatch'|RevisionKind;
+export type AssignmentTarget={personId:string;seatId:string;displayName?:string};
+export interface AssignmentDraft {
+  commitRevision:number; controlRevision:number; layoutGeneration:string; layoutRevision:number;
+  targets:AssignmentTarget[];
+}
 interface BatchPlan {
   operationId:string; kind:BatchKind; expectedRevision:number; sourceControlRevision:number;
   sourceLayoutRevision:number; sourceLayoutGeneration:string; actorUid:string; deviceUid:string;
-  rows:{personId:string;seatId:string;displayName:string;rosterOrder:number;revision:number;ticket?:ReturnType<typeof planTicketIssue>}[];
+  reason?:string;
+  rows:{personId:string;seatId:string;displayName:string;rosterOrder:number;revision:number;oldSeatId?:string;credentialRef?:string;currentCycle?:number;credentialVersion?:number;eligible?:boolean;ticket?:ReturnType<typeof planTicketIssue>}[];
 }
 export interface BatchReceipt {
-  kind:BatchKind; targets:Record<string,{seatId:string;credentialId?:string;confirmationCode?:string;assignmentRevision?:number}>;
+  kind:BatchKind; targets:Record<string,{seatId:string;credentialId?:string;confirmationCode?:string;assignmentRevision?:number;oldSeatId?:string;displayName?:string}>;
+  reason?:string;
   expectedRevision:number;resultRevision:number;sourceControlRevision:number;sourceLayoutGeneration:string;sourceLayoutRevision:number;
   actorUid:string;deviceUid:string;inputDigest:string;
 }
@@ -50,6 +59,8 @@ export function createAssignmentTicketPort(context: {
 }) {
   let managementCache:ManagementSnapshot|undefined;
   let cachedAuthorizationGeneration=-1;
+  let draftAccess:Awaited<ReturnType<typeof authorize>>|undefined;
+  const draftId='00000000-0000-4000-8000-000000000000';
 
   /** 対象公演の認可を確認し、失効後のローカル処理も停止する。 */
   async function authorize(operation: AuthorizedOperation) {
@@ -228,7 +239,8 @@ export function createAssignmentTicketPort(context: {
 
   /** 版が変わった時だけ本文を取得し、購入者名と発券状況を端末で結合する。 */
   async function readManagement(): Promise<ManagementSnapshot> {
-    const {snapshot,assertCurrent} = await authorize('editAssignments');
+    const access=await authorize('editAssignments');
+    const {snapshot,assertCurrent}=access;
     const generation = context.authorizationGeneration();
     const [revision,control,layout] = await Promise.all([
       read('event/commit/revision'),read('control/controlRevision'),context.readConfirmedLayout(),
@@ -238,12 +250,13 @@ export function createAssignmentTicketPort(context: {
       managementCache.commitRevision === revision && managementCache.controlRevision === control &&
       managementCache.layout.generation === layout.generation && managementCache.layout.layoutRevision === layout.layoutRevision) {
       assertCurrent();
+      draftAccess=access;
       return structuredClone(managementCache);
     }
     const [people,profiles,links,buyers,reception] = await Promise.all([
       readPages<PersonRow>('event/people'),readPages<{paid:boolean}>('event/profiles'),
       readPages<string>('customer/personBuyers'),readPages<{name:string}>('customer/buyers'),
-      readPages<{credentialRef:string;eligible:boolean}>('event/reception'),
+      readPages<{credentialRef:string;eligible:boolean;currentCycle:number;credentialVersion:number}>('event/reception'),
     ]);
     const [after, head] = await Promise.all([read('event/commit/revision'),read('head')]);
     requireValue(revision === after && head?.generation === layout.generation && head?.revision === layout.layoutRevision,
@@ -254,12 +267,29 @@ export function createAssignmentTicketPort(context: {
       const buyer = buyerId ? buyers[buyerId] : undefined;
       requireValue(isId(personId) && profiles[personId] && buyer && typeof buyer.name === 'string','INCOMPLETE_MANAGEMENT_ROSTER');
       return { ...row,personId,buyerName:buyer.name,paid:profiles[personId].paid === true,
-        issued: Boolean(reception['i-'+personId]?.credentialRef) };
+        issued: Boolean(reception['i-'+personId]?.credentialRef),
+        credentialRef:reception['i-'+personId]?.credentialRef??'',eligible:reception['i-'+personId]?.eligible??false,
+        currentCycle:reception['i-'+personId]?.currentCycle??0,credentialVersion:reception['i-'+personId]?.credentialVersion??0 };
     }).sort((a,b)=>a.rosterOrder-b.rosterOrder);
     const result = { scope:context.scope,commitRevision:revision,controlRevision:control,layout,rows,state:snapshot.state };
     managementCache = result;
+    draftAccess=access;
     cachedAuthorizationGeneration = generation;
     return structuredClone(result);
+  }
+
+  /** 読み込み時の認可と端末鍵で割当下書きを復元する。通信は追加しない。 */
+  async function readDraft():Promise<AssignmentDraft|null> {
+    requireValue(draftAccess,'ASSIGNMENT_BASIS_REQUIRED');
+    const {binding,assertCurrent}=draftAccess;
+    return await createAuthorizationOperationJournal(binding,'assignment-draft').read(draftId,assertCurrent) as AssignmentDraft|null;
+  }
+
+  /** 明示保存された案を端末内へ上書きする。業務確定版は更新しない。 */
+  async function saveDraft(draft:AssignmentDraft) {
+    requireValue(draftAccess,'ASSIGNMENT_BASIS_REQUIRED');
+    const {binding,assertCurrent}=draftAccess;
+    await createAuthorizationOperationJournal(binding,'assignment-draft').save(draftId,draft,assertCurrent);
   }
 
   /** 一括操作の不変結果と全対象を照合する。 */
@@ -271,8 +301,10 @@ export function createAssignmentTicketPort(context: {
       receipt.expectedRevision===plan.expectedRevision && receipt.resultRevision===plan.expectedRevision+1 &&
       receipt.sourceControlRevision===plan.sourceControlRevision && receipt.sourceLayoutRevision===plan.sourceLayoutRevision &&
       receipt.sourceLayoutGeneration===plan.sourceLayoutGeneration &&
-      Object.keys(receipt.targets??{}).length===plan.rows.length &&
+      receipt.reason===plan.reason && Object.keys(receipt.targets??{}).length===plan.rows.length &&
       plan.rows.every(row=>receipt.targets[row.personId]?.seatId===row.seatId &&
+        (!row.oldSeatId || (receipt.targets[row.personId]?.oldSeatId===row.oldSeatId &&
+          receipt.targets[row.personId]?.displayName===row.displayName)) &&
         (row.ticket ? receipt.targets[row.personId]?.credentialId===row.ticket.candidate.credentialId &&
           receipt.targets[row.personId]?.confirmationCode===row.ticket.candidate.confirmationCode &&
           receipt.targets[row.personId]?.assignmentRevision===row.revision : true)), 'ASSIGNMENT_TICKET_OPERATION_CONFLICT');
@@ -288,7 +320,12 @@ export function createAssignmentTicketPort(context: {
       rows:managementCache.rows.map(row=>{
         const item=changed.get(row.personId);
         return item ? { ...row,seatId:item.seatId,issued:plan.kind==='issueBatch' || row.issued,
-          revision:plan.kind==='assignBatch' ? plan.expectedRevision+1 : row.revision } : row;
+          displayName:item.displayName,
+          credentialRef:item.ticket?.candidate.credentialId??row.credentialRef,
+          currentCycle:item.ticket?.ticket.cycle??row.currentCycle,
+          credentialVersion:item.ticket?.ticket.credentialVersion??row.credentialVersion,
+          eligible:item.ticket?true:row.eligible,
+          revision:plan.kind==='issueBatch' ? row.revision : plan.expectedRevision+1 } : row;
       }) };
   }
 
@@ -303,9 +340,16 @@ export function createAssignmentTicketPort(context: {
     }
     const targets: BatchReceipt['targets']={};
     const writes:Record<string,unknown>={ 'event/commit':{revision,operationId:plan.operationId},'event/reception/0000000000':revision };
+    // 先に移動元を解放する。交換先への書込みで同じキーを上書きする。
+    for (const row of plan.rows) {
+      if(row.oldSeatId && row.oldSeatId!==row.seatId) {
+        writes['event/seats/'+row.oldSeatId]=null;
+        writes['event/view/'+row.oldSeatId]=null;
+      }
+    }
     for (const row of plan.rows) {
       const { personId,seatId,displayName,ticket }=row;
-      targets[personId]={seatId,...(ticket?{credentialId:ticket.candidate.credentialId,confirmationCode:ticket.candidate.confirmationCode,
+      targets[personId]={seatId,...(row.oldSeatId?{oldSeatId:row.oldSeatId,displayName}:{}),...(ticket?{credentialId:ticket.candidate.credentialId,confirmationCode:ticket.candidate.confirmationCode,
         assignmentRevision:row.revision}:{})};
       if (ticket) {
         writes['event/tickets/'+personId]=ticket.ticket;
@@ -313,14 +357,16 @@ export function createAssignmentTicketPort(context: {
         writes['event/codes/'+ticket.candidate.confirmationCode]=ticket.code;
       } else {
         writes['event/people/'+personId]={active:true,seatId,displayName,rosterOrder:row.rosterOrder,revision};
-        writes['event/seats/'+seatId]={personId,revision};
-        writes['event/view/'+seatId]={personId,displayName,revision};
+        if(seatId!=='none') {
+          writes['event/seats/'+seatId]={personId,revision};
+          writes['event/view/'+seatId]={personId,displayName,revision};
+        }
       }
       writes['event/reception/i-'+personId]={personId,active:true,seatId,displayName,
-        credentialRef:ticket?.candidate.credentialId??'',currentCycle:ticket?.ticket.cycle??0,
-        credentialVersion:ticket?.ticket.credentialVersion??0,eligible:Boolean(ticket),revision};
+        credentialRef:ticket?.candidate.credentialId??row.credentialRef??'',currentCycle:ticket?.ticket.cycle??row.currentCycle??0,
+        credentialVersion:ticket?.ticket.credentialVersion??row.credentialVersion??0,eligible:Boolean(ticket)||Boolean(row.eligible),revision};
     }
-    const receipt:BatchReceipt={kind:plan.kind,targets,expectedRevision:plan.expectedRevision,resultRevision:revision,
+    const receipt:BatchReceipt={kind:plan.kind,targets,...(plan.reason!==undefined?{reason:plan.reason}:{}),expectedRevision:plan.expectedRevision,resultRevision:revision,
       sourceControlRevision:plan.sourceControlRevision,sourceLayoutGeneration:plan.sourceLayoutGeneration,
       sourceLayoutRevision:plan.sourceLayoutRevision,actorUid:plan.actorUid,deviceUid:plan.deviceUid,inputDigest:hash};
     writes['event/operations/'+plan.operationId]={...receipt,committedAt:serverTimestamp()};
@@ -336,20 +382,57 @@ export function createAssignmentTicketPort(context: {
     return receipt;
   }
 
+  /** 確定済みの席の前後関係を検証し、受付資格を変えずに修正対象を固定する。 */
+  function planRevision(kind:RevisionKind,targets:AssignmentTarget[],basis:ManagementSnapshot,reason:string) {
+    requireValue(targets.length===(kind==='swapSeats'?2:1) && reason.length<=500,'INVALID_ASSIGNMENT_REVISION');
+    const rows=targets.map(target=>{
+      const row=basis.rows.find(item=>item.personId===target.personId);
+      requireValue(row?.active && row.seatId!=='none' && !row.groupId,'ASSIGNMENT_TARGET_UNAVAILABLE');
+      const occupied=basis.rows.find(item=>item.seatId===target.seatId);
+      const displayName=target.displayName??row.displayName;
+      requireValue(formatSeatDisplayName(displayName).characterCount>0,'INVALID_DISPLAY_NAME');
+      if(kind==='clearSeat')requireValue(!row.issued && target.seatId==='none' && basis.state==='preparing','ASSIGNMENT_CLEAR_FORBIDDEN');
+      else requireSeat(basis.layout,target.seatId);
+      if(kind==='moveSeat')requireValue(!occupied && (!row.issued||reason.trim().length>0) &&
+        (basis.state==='preparing'||reason.trim().length>0),'ASSIGNMENT_TARGET_UNAVAILABLE');
+      if(kind==='swapSeats')requireValue(occupied && occupied.personId!==row.personId &&
+        targets.some(other=>other.personId===occupied.personId&&other.seatId===row.seatId) &&
+        (basis.state==='preparing'||reason.trim().length>0),'INVALID_ASSIGNMENT_SWAP');
+      if(kind==='renameSeat')requireValue(target.seatId===row.seatId && displayName!==row.displayName &&
+        ((!row.issued&&basis.state==='preparing')||reason.trim().length>0),'INVALID_DISPLAY_NAME');
+      if(kind!=='renameSeat')requireValue(displayName===row.displayName,'INVALID_DISPLAY_NAME');
+      return {personId:row.personId,seatId:target.seatId,oldSeatId:row.seatId,displayName,rosterOrder:row.rosterOrder,
+        revision:row.revision,credentialRef:row.credentialRef,currentCycle:row.currentCycle,credentialVersion:row.credentialVersion,eligible:row.eligible};
+    });
+    return rows;
+  }
+
   /** 一括割当・発券の確認済み対象を固定保存する。行ごとの通信は行わない。 */
-  async function commitBatch(operationId:string,kind:BatchKind,selected:{personId:string;seatId:string}[],basis:ManagementSnapshot) {
-    const {snapshot,binding,assertCurrent}=await authorize(kind==='assignBatch'?'editAssignments':'manageTickets');
+  async function commitBatch(operationId:string,kind:BatchKind,selected:AssignmentTarget[],basis:ManagementSnapshot,reason?:string) {
+    const {snapshot,binding,assertCurrent}=await authorize(kind==='issueBatch'?'manageTickets':'editAssignments');
     requireValue(isId(operationId) && selected.length>0 && positive(basis.commitRevision),'INVALID_ASSIGNMENT_BATCH');
     checkScope(basis.scope,context.scope);
+    const revisionKind=kind!=='assignBatch'&&kind!=='issueBatch';
+    if(revisionKind)reason=reason??'';
+    else requireValue(reason===undefined,'INVALID_ASSIGNMENT_REVISION');
     const journal=createAuthorizationOperationJournal(binding,'assignment-ticket-batch');
     const previous=await journal.read(operationId,assertCurrent) as BatchPlan|null;
     if (previous) {
-      requireValue(previous.kind===kind && previous.rows.length===selected.length &&
-        previous.rows.every((row,index)=>row.personId===selected[index]?.personId && row.seatId===selected[index]?.seatId),
+      requireValue(previous.kind===kind && previous.reason===reason && previous.rows.length===selected.length &&
+        previous.rows.every((row,index)=>row.personId===selected[index]?.personId && row.seatId===selected[index]?.seatId && (selected[index]?.displayName===undefined||row.displayName===selected[index]?.displayName)),
         'ASSIGNMENT_TICKET_OPERATION_CONFLICT');
       return submitBatch(previous,true,assertCurrent);
     }
-    requireValue(snapshot.state==='preparing' && basis.state==='preparing','ASSIGNMENT_TICKET_UNAVAILABLE');
+    requireValue(snapshot.state===basis.state && (snapshot.state==='preparing'||(revisionKind&&['operating','stopped'].includes(snapshot.state))),
+      'ASSIGNMENT_TICKET_UNAVAILABLE');
+    if(revisionKind) {
+      const rows=planRevision(kind,selected,basis,reason??'');
+      const plan:BatchPlan={operationId,kind,rows,reason:reason??'',expectedRevision:basis.commitRevision,sourceControlRevision:basis.controlRevision,
+        sourceLayoutRevision:basis.layout.layoutRevision,sourceLayoutGeneration:basis.layout.generation,
+        actorUid:snapshot.role.humanUid,deviceUid:snapshot.deviceAuthUid};
+      await journal.save(operationId,plan,assertCurrent);
+      return submitBatch(plan,false,assertCurrent);
+    }
     const people=new Map(basis.rows.map(row=>[row.personId,row]));
     const occupied=new Set(basis.rows.filter(row=>row.seatId!=='none').map(row=>row.seatId));
     const persons=new Set<string>(), seats=new Set<string>(), codes=new Set<string>(), credentials=new Set<string>();
@@ -384,7 +467,7 @@ export function createAssignmentTicketPort(context: {
 
   /** 不明結果の照会だけを行い、明示操作まで書き込まない。 */
   async function checkBatch(operationId:string,kind:BatchKind) {
-    const {binding,assertCurrent}=await authorize(kind==='assignBatch'?'editAssignments':'manageTickets');
+    const {binding,assertCurrent}=await authorize(kind==='issueBatch'?'manageTickets':'editAssignments');
     const plan=await createAuthorizationOperationJournal(binding,'assignment-ticket-batch').read(operationId,assertCurrent) as BatchPlan|null;
     requireValue(plan&&plan.kind===kind,'ASSIGNMENT_TICKET_OPERATION_REQUIRED');
     const receipt=await lookupBatch(plan,await digest(plan));
@@ -393,5 +476,5 @@ export function createAssignmentTicketPort(context: {
     return receipt?{status:'confirmed' as const,receipt:receipt as BatchReceipt}:{status:'notFound' as const};
   }
 
-  return { assignInitial, issueInitial, check, readConfirmedLayout:context.readConfirmedLayout,readManagement,commitBatch,checkBatch };
+  return { assignInitial, issueInitial, check, readConfirmedLayout:context.readConfirmedLayout,readManagement,readDraft,saveDraft,commitBatch,checkBatch };
 }
