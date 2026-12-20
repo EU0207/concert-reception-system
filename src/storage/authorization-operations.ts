@@ -14,7 +14,7 @@ export interface AuthorizationOperationJournal {
 /** 認可変更の固定入力を暗号化保存・読取りする窓口を作る。 */
 export function createAuthorizationOperationJournal(
   scope: DeviceKeyScope,
-  recordKind: 'authorization-operation' | 'customer-registration' | 'seat-assignment-operation' | 'ticket-issue-operation' | 'assignment-ticket-batch' = 'authorization-operation',
+  recordKind: 'authorization-operation' | 'customer-registration' | 'seat-assignment-operation' | 'ticket-issue-operation' | 'assignment-ticket-batch' | 'assignment-draft' = 'authorization-operation',
 ): AuthorizationOperationJournal {
   const prefix = recordKind === 'authorization-operation' ? [] : [recordKind];
   /** 操作IDを、公演・端末に結んだ暗号化レコード識別子へ変換する。 */
@@ -110,7 +110,9 @@ export function createAuthorizationOperationJournal(
             assertAuthorized();
             previous = request.result;
 
-            if (!previous) store.add(encrypted, key(operationId));
+            // 下書きだけは同じ端末にある前回の入力を置き換える。
+            if (recordKind === 'assignment-draft') store.put(encrypted, key(operationId));
+            else if (!previous) store.add(encrypted, key(operationId));
           } catch (error) {
             failure = error;
             transaction.abort();
@@ -127,7 +129,7 @@ export function createAuthorizationOperationJournal(
 
     assertAuthorized();
 
-    if (previous) {
+    if (previous && recordKind !== 'assignment-draft') {
       const bytes = await decryptRecord(expected, previous, assertAuthorized);
 
       try {

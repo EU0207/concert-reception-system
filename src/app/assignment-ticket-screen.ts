@@ -1,14 +1,15 @@
 // 確定名簿の一括座席割当と初回QR資格の発行を操作する管理画面。
 
-import type { createAssignmentTicketPort, ManagementSnapshot, BatchKind, BatchReceipt } from '../adapters/firebase/assignment-ticket-port.ts';
+import type { createAssignmentTicketPort, ManagementSnapshot, BatchKind, BatchReceipt, RevisionKind, AssignmentTarget } from '../adapters/firebase/assignment-ticket-port.ts';
 import { availableGeneralSeatIds } from '../domain/assignments/index.ts';
+import { formatSeatDisplayName } from '../domain/seats/display-name.ts';
 import { displayNumber } from '../domain/seats/validation.ts';
 import { actionGroup,button,el,formError,showDialog } from './dom.ts';
 import { createAssignmentSeatCanvas } from './assignment-seat-canvas.ts';
 
 type Port=ReturnType<typeof createAssignmentTicketPort>;
 type Selection={personId:string;seatId:string};
-type Pending={id:string;kind:BatchKind;targets:Selection[];basis:ManagementSnapshot};
+type Pending={id:string;kind:BatchKind;targets:AssignmentTarget[];basis:ManagementSnapshot;reason?:string};
 
 /** 操作対象、確定前の割当案と結果確認を一つの画面で扱う。 */
 export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket') {
@@ -21,10 +22,13 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   let snapshot:ManagementSnapshot|undefined;
   let selected=new Set<string>();
   let proposal:Selection[]=[];
+  let savedProposal='[]';
   const seatCanvas=createAssignmentSeatCanvas();
   let activePersonId:string|undefined;
   let pending:Pending|undefined;
   let latestReceipt:BatchReceipt|undefined;
+  let tab:'unassigned'|'assigned'='unassigned';
+  let revisionPersonId:string|undefined;
   let filter:'paid'|'unpaid'|'all'='paid';
   let busy=false,disposed=false,locked=false;
   let dialog:HTMLDialogElement|undefined;
@@ -32,6 +36,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   /** 現在表示する対象と一括選択可能な行を取得する。 */
   function candidates() {
     if(!snapshot)return [];
+    if(mode==='assignment'&&tab==='assigned')return [];
     return snapshot.rows.filter(row=>row.active&&(!row.issued)&&(mode==='assignment'
       ? row.seatId==='none'&&!row.groupId&&(filter==='all'||row.paid===(filter==='paid'))
       : row.seatId!=='none'));
@@ -52,10 +57,22 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     try {
       const current=await port.readManagement();
       if(disposed||locked)return;
+      const initial= !snapshot;
       snapshot=current;
-      selected.clear(); proposal=[]; activePersonId=undefined; seatCanvas.clearSelection(); latestReceipt=undefined;
       feedback.show('');
-      status.textContent='最新の情報を確認しました。';
+      selected.clear(); activePersonId=undefined; revisionPersonId=undefined; seatCanvas.clearSelection(); latestReceipt=undefined;
+      if(mode==='assignment'){
+        try {
+          const draft=await port.readDraft();
+          if(initial) {
+            proposal=(draft?.targets??[]).map(target=>({personId:target.personId,seatId:target.seatId}));
+            savedProposal=JSON.stringify(proposal);
+          }
+          restoreProposal();
+        } catch { feedback.show('端末に保存した席設定の下書きを読み込めませんでした。'); }
+      }
+
+      status.textContent=proposal.length?'下書きの席設定案を確認してください。':'最新の情報を確認しました。';
     } catch {
       if(!disposed)feedback.show('公演の名簿・確定済み座席を取得できませんでした。公演の準備状況と通信状態を確認してください。');
     } finally {
@@ -64,10 +81,35 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     }
   }
 
+  /** 現在版に対して下書きを再照合し、表示できる対象を復元する。 */
+  function restoreProposal() {
+    if(!snapshot)return;
+    const available=new Set(snapshot.rows.filter(row=>row.active&&!row.issued&&!row.groupId&&row.seatId==='none').map(row=>row.personId));
+    const count=proposal.length;
+    proposal=proposal.filter(row=>available.has(row.personId));
+    if(proposal.length){filter='all';selected=new Set(proposal.map(row=>row.personId));}
+    const occupied=new Set(snapshot.rows.filter(row=>row.seatId!=='none').map(row=>row.seatId));
+    if(count!==proposal.length||proposal.some(row=>occupied.has(row.seatId)))feedback.show('下書きの保存後に座席や対象者が変更されています。席設定案を見直してください。');
+  }
+
+  /** 端末に割当案を保存する。確定処理やRTDBの読書きは行わない。 */
+  async function saveLocalDraft():Promise<boolean> {
+    if(!snapshot||busy||pending||locked||mode!=='assignment')return false;
+    busy=true;render();
+    try {
+      await port.saveDraft({commitRevision:snapshot.commitRevision,controlRevision:snapshot.controlRevision,
+        layoutGeneration:snapshot.layout.generation,layoutRevision:snapshot.layout.layoutRevision,targets:structuredClone(proposal)});
+      savedProposal=JSON.stringify(proposal);
+      feedback.show('');status.textContent='席設定の下書きをこの端末に保存しました。';return true;
+    }catch{
+      feedback.show('この端末に下書きを保存できませんでした。');return false;
+    }finally{busy=false;render();}
+  }
+
   /** 入力候補と空席の順序を用いて、確定前の割当案を作る。 */
   function prepare() {
     if(!snapshot)return;
-    const people=candidates().filter(row=>selected.has(row.personId));
+    const people=snapshot.rows.filter(row=>selected.has(row.personId)&&row.active&&!row.issued&&!row.groupId&&row.seatId==='none');
     const occupied=new Set(snapshot.rows.filter(row=>row.seatId!=='none').map(row=>row.seatId));
     const seats=availableGeneralSeatIds(snapshot.layout.sections,occupied);
     if(people.length>seats.length){
@@ -105,7 +147,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     const planned=proposal.find(row=>row.seatId===seatId);
     if(planned){activePersonId=planned.personId;renderMap();return;}
     const personId=targetPerson();
-    if(!personId||!candidates().some(row=>row.personId===personId)){
+    if(!personId||!snapshot.rows.some(row=>row.personId===personId&&row.active&&!row.issued&&!row.groupId&&row.seatId==='none')){
       feedback.show('先に変更する割当予定席、または席を設定するお客様1人を選択してください。');
       return;
     }
@@ -122,19 +164,91 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     render();
   }
 
+  /** 設定済みの席を変更対象として選び、移動先の席を選択する。 */
+  function chooseRevisionSeat(seatId:string) {
+    if(!snapshot||busy||pending||locked)return;
+    const row=snapshot.rows.find(item=>item.active&&item.seatId===seatId);
+    if(!revisionPersonId){
+      if(!row){feedback.show('席替えをするお客様の席を選択してください。');return;}
+      selectRevisionPerson(row.personId);return;
+    }
+    const current=snapshot.rows.find(item=>item.personId===revisionPersonId);
+    if(!current||current.seatId===seatId){revisionPersonId=undefined;seatCanvas.clearSelection();render();return;}
+    if(row) showRevision('swapSeats', [{personId:current.personId,seatId},{personId:row.personId,seatId:current.seatId}]);
+    else showRevision('moveSeat',[{personId:current.personId,seatId}]);
+  }
+
+  /** 一覧から席替えするお客様を指定する。 */
+  function selectRevisionPerson(personId:string) {
+    const row=snapshot?.rows.find(item=>item.personId===personId);
+    if(!snapshot||!row||busy||pending)return;
+    revisionPersonId=personId;
+    seatCanvas.focusSeat(snapshot,row.seatId);
+    feedback.show('');render();seatCanvas.revealSelected();
+  }
+
+  /** 対象・変更前後を表示し、必要な変更理由と入力を検証してから確定する。 */
+  function showRevision(revisionKind:RevisionKind,targets:AssignmentTarget[],previousReason='') {
+    if(!snapshot||busy||pending)return;
+    const basis=snapshot;
+    const rows=targets.map(target=>basis.rows.find(row=>row.personId===target.personId)!);
+    if(rows.some(row=>!row?.active||row.groupId||row.seatId==='none')){
+      feedback.show('変更対象のお客様の席設定が変わりました。最新の席を選び直してください。');return;
+    }
+    const title={moveSeat:'席を移動',swapSeats:'席を交換',clearSeat:'席設定を解除',renameSeat:'座席表示名を変更'}[revisionKind];
+    const body=el('div','stack');
+    for(const [index,row] of rows.entries()) {
+      body.append(el('p','',row.buyerName+' ／ '+seatLabel(row.seatId)+(revisionKind==='renameSeat'?'':' → '+seatLabel(targets[index]!.seatId))));
+    }
+    const name=el('input'); name.value=targets[0]?.displayName??rows[0]!.displayName;
+    if(revisionKind==='renameSeat'){
+      const field=el('label','field','座席表示名（6文字以内）');field.append(name);body.append(field);
+    }
+    const requiresReason=revisionKind!=='clearSeat' && (basis.state!=='preparing'||(revisionKind!=='swapSeats'&&rows.some(row=>row.issued)));
+    const reason=el('textarea');reason.maxLength=500;reason.value=previousReason;
+    if(requiresReason){const field=el('label','field','変更理由（必須）');field.append(reason);body.append(field);}
+    if(rows.some(row=>row.issued))body.append(el('p','muted','発行済みのQR資格はそのまま利用できます。'));
+    const error=formError('入力を確認してください');body.append(error.element);
+    dialog=showDialog(title,body,[button(revisionKind==='clearSeat'?'解除する':'変更を確定',()=>{
+      if(requiresReason&&!reason.value.trim()){error.show('変更理由を入力してください。');reason.focus();return;}
+      if(revisionKind==='renameSeat'){
+        try {
+          if(!formatSeatDisplayName(name.value).characterCount||name.value===rows[0]!.displayName)throw Error();
+        }catch{error.show('変更する座席表示名を6文字以内で入力してください。');name.focus();return;}
+        targets[0]!.displayName=name.value;
+      }
+      pending={id:crypto.randomUUID(),kind:revisionKind,targets:structuredClone(targets),basis,reason:reason.value.trim()};
+      dialog?.close();void submit();
+    },revisionKind==='clearSeat'?'button danger':'button primary')],'入力に戻る');
+  }
+
   /** 取得済み座席と端末上の割当案だけを使って描画する。 */
   function renderMap() {
-    if(snapshot&&mode==='assignment')seatCanvas.render(snapshot,proposal,targetPerson(),busy||Boolean(pending),chooseSeat);
+    if(snapshot&&mode==='assignment')seatCanvas.render(snapshot,tab==='assigned'?[]:proposal,
+      tab==='assigned'?revisionPersonId:targetPerson(),busy||Boolean(pending),tab==='assigned'?chooseRevisionSeat:chooseSeat,tab==='assigned');
   }
 
   /** 確定結果を画面へ反映する。版が一致すれば本文の再読取りは発生しない。 */
   async function applyResult(receipt:BatchReceipt) {
     const count=Object.keys(receipt.targets).length;
-    pending=undefined;selected.clear();proposal=[];activePersonId=undefined;seatCanvas.clearSelection();latestReceipt=receipt;
+    pending=undefined;
+    if(receipt.kind==='assignBatch'||receipt.kind==='issueBatch'){selected.clear();proposal=[];activePersonId=undefined;}
+    revisionPersonId=undefined;seatCanvas.clearSelection();latestReceipt=receipt;
     if(disposed||locked)return;
-    status.textContent=mode==='assignment'?count+'人分の席設定を確定しました。':count+'人分のQR資格を発行しました。';
+    status.textContent=receipt.kind==='assignBatch'?count+'人分の席設定を確定しました。':
+      receipt.kind==='issueBatch'?count+'人分のQR資格を発行しました。':'席設定の変更を確定しました。';
     feedback.show('');
-    try { const current=await port.readManagement();if(!disposed&&!locked)snapshot=current; }
+    try {
+      const current=await port.readManagement();
+      if(!disposed&&!locked){
+        snapshot=current;
+        if(receipt.kind==='assignBatch'){
+          try {await port.saveDraft({commitRevision:current.commitRevision,controlRevision:current.controlRevision,
+            layoutGeneration:current.layout.generation,layoutRevision:current.layout.layoutRevision,targets:[]}); savedProposal='[]';}
+          catch {feedback.show('確定は完了しました。以前の端末下書きの整理ができませんでした。');}
+        } else if(mode==='assignment')restoreProposal();
+      }
+    }
     catch { snapshot=undefined;feedback.show('確定結果は保存されました。最新の一覧を確認してください。'); }
   }
 
@@ -143,7 +257,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     if(!pending||busy||disposed||locked)return;
     const fixed=pending; busy=true;feedback.show('');render();
     try {
-      const receipt=await port.commitBatch(fixed.id,fixed.kind,fixed.targets,fixed.basis);
+      const receipt=await port.commitBatch(fixed.id,fixed.kind,fixed.targets,fixed.basis,fixed.reason);
       await applyResult(receipt);
     } catch {
       if(!disposed&&!locked)feedback.show('確定結果を確認できませんでした。先に「確定結果を確認」を押してください。');
@@ -162,12 +276,48 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     finally{busy=false;if(!disposed)render();}
   }
 
+  /** 結果が未確定の場合、最新の版を取得して変更内容の確認へ戻る。 */
+  async function revisit() {
+    if(!pending||busy)return;
+    const fixed=pending;
+    busy=true;render();
+    try {
+      const result=await port.checkBatch(fixed.id,fixed.kind);
+      if(result.status==='confirmed'){await applyResult(result.receipt);return;}
+    }catch(error){
+      if(!(error instanceof Error)||error.message!=='ASSIGNMENT_TICKET_OPERATION_REQUIRED'){
+        feedback.show('結果を確認できません。通信状態を確認してください。');return;
+      }
+    }finally{busy=false;render();}
+    pending=undefined;
+    await open();
+    if(fixed.kind==='assignBatch'||fixed.kind==='issueBatch'||!snapshot||locked)return;
+    const current=snapshot;
+    const unchanged=fixed.targets.every(target=>{
+      const original=fixed.basis.rows.find(row=>row.personId===target.personId);
+      const latest=current.rows.find(row=>row.personId===target.personId);
+      return original?.seatId===latest?.seatId&&latest?.active&&
+        (target.seatId==='none'||fixed.kind==='renameSeat'||current.rows.find(row=>row.seatId===target.seatId)?.personId===
+          fixed.basis.rows.find(row=>row.seatId===target.seatId)?.personId);
+    });
+    if(!unchanged){
+      revisionPersonId=fixed.targets[0]?.personId;
+      feedback.show('変更先の座席やお客様の状態が変わりました。最新の状態を確認し、席を選び直してください。');render();return;
+    }
+    showRevision(fixed.kind,structuredClone(fixed.targets),fixed.reason);
+  }
+
   /** 対象と件数を確定前に明示し、同意後にだけ送信する。 */
   function confirm() {
     if(!snapshot||busy||locked)return;
     const targets=mode==='assignment'?proposal:candidates().filter(row=>selected.has(row.personId))
       .map(row=>({personId:row.personId,seatId:row.seatId}));
     if(!targets.length){feedback.show('対象のお客様を選択してください。');return;}
+    if(mode==='assignment'){
+      const occupied=new Set(snapshot.rows.filter(row=>row.seatId!=='none').map(row=>row.seatId));
+      const available=new Set(availableGeneralSeatIds(snapshot.layout.sections,occupied));
+      if(targets.some(target=>!available.has(target.seatId))){feedback.show('割当案に現在使えない席があります。座席表で変更してください。');return;}
+    }
     const body=el('div','stack');
     body.append(el('p','',mode==='assignment'?targets.length+'人分の席設定を確定します。':targets.length+'人分のQR資格を発行します。'));
     body.append(el('p','muted',mode==='assignment'?'画面に表示された割当案を共有します。':'発行する資格は現在の座席に対応します。'));
@@ -198,12 +348,29 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     element.append(summary);
     const actions=el('div','stack');
     if(mode==='assignment'){
+      const tabs=el('div','assignment-tabs');
+      tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','席設定対象');
+      for(const [value,label,count] of [['unassigned','席未設定',active.filter(row=>row.seatId==='none').length],
+        ['assigned','席設定済み',active.filter(row=>row.seatId!=='none').length]] as const){
+        const tabButton=button(label+' '+count+'件',()=>{
+          tab=value;seatCanvas.clearSelection();feedback.show('');
+          const focusId=value==='assigned'?revisionPersonId:activePersonId;
+          const focusSeat=proposal.find(row=>row.personId===focusId)?.seatId??snapshot?.rows.find(row=>row.personId===focusId)?.seatId;
+          if(focusSeat&&snapshot)seatCanvas.focusSeat(snapshot,focusSeat);
+          render();
+        },'button secondary');
+        tabButton.setAttribute('role','tab');tabButton.setAttribute('aria-selected',String(tab===value));
+        tabButton.disabled=busy||Boolean(pending);tabs.append(tabButton);
+      }
+      actions.append(tabs);
+    }
+    if(mode==='assignment'&&tab==='unassigned'){
       const picker=el('select');picker.setAttribute('aria-label','表示する対象');
       for(const [value,label] of [['paid','入金確認済み'],['unpaid','入金未確認'],['all','来場予定の席未設定全員']]){
         const option=el('option','',label);option.value=value!;picker.append(option);
       }
       picker.value=filter;picker.disabled=busy||Boolean(pending);
-      picker.addEventListener('change',()=>{filter=picker.value as typeof filter;selected.clear();proposal=[];activePersonId=undefined;seatCanvas.clearSelection();render();});
+      picker.addEventListener('change',()=>{filter=picker.value as typeof filter;render();});
       const label=el('label','field','表示する対象');label.append(picker);actions.append(label);
     }
     const candidatesNow=candidates();
@@ -214,48 +381,57 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     selectAll.setAttribute('aria-label','対象のお客様をすべて選択・解除');
     const rowCheckboxes=new Map<string,HTMLInputElement>();
     selectAll.addEventListener('change',()=>{
-      selected=selectAll.checked ? new Set(candidatesNow.map(row=>row.personId)) : new Set();
+      for(const row of candidatesNow){if(selectAll.checked)selected.add(row.personId);else selected.delete(row.personId);}
       activePersonId=undefined;
       seatCanvas.clearSelection();
-      if(proposal.length){proposal=[];render();}else{updateSelection();renderMap();}
+      if(proposal.length){proposal=proposal.filter(row=>selected.has(row.personId));render();}else{updateSelection();renderMap();}
     });
     const planButton=button('一括割当案を作成',prepare,'button secondary');
     const execute=button(mode==='assignment'?'席設定を確定':'選択したお客様のQR資格を発行',confirm);
+    const saveDraftButton=button('下書きを保存',()=>{void saveLocalDraft()},'button secondary');
     const refresh=button('最新の情報を確認',()=>{void open()},'button secondary');
     /** 選択数と操作ボタンの状態を同期する。 */
     function updateSelection(){
-      selectionCount.textContent=selected.size+'人を選択中';
-      selectAll.checked=candidatesNow.length>0&&selected.size===candidatesNow.length;
-      selectAll.indeterminate=selected.size>0&&selected.size<candidatesNow.length;
+      const visibleSelected=candidatesNow.filter(row=>selected.has(row.personId)).length;
+      const hiddenSelected=selected.size-visibleSelected;
+      selectionCount.textContent=selected.size+'人を選択中'+(hiddenSelected?'（表示外 '+hiddenSelected+'人）':'');
+      selectAll.checked=candidatesNow.length>0&&visibleSelected===candidatesNow.length;
+      selectAll.indeterminate=visibleSelected>0&&visibleSelected<candidatesNow.length;
       selectAll.disabled=busy||Boolean(pending)||!candidatesNow.length;
       for(const [personId,checkbox] of rowCheckboxes)checkbox.checked=selected.has(personId);
       planButton.disabled=busy||Boolean(pending)||!selected.size;
       execute.disabled=busy||Boolean(pending)||(mode==='assignment'?!proposal.length:!selected.size);
       refresh.disabled=busy||Boolean(pending);
+      saveDraftButton.disabled=busy||Boolean(pending)||JSON.stringify(proposal)===savedProposal;
     }
     updateSelection();
-    actions.append(selectionCount,feedback.element);
+    if(mode!=='assignment'||tab==='unassigned')actions.append(selectionCount);
+    actions.append(feedback.element);
     if(pending){
       const checkButton=button('確定結果を確認',()=>{void check()},'button secondary');
       const retry=button('同じ操作を再開',()=>{void submit()});
-      const back=button('入力を見直す',()=>{pending=undefined;void open()},'button secondary');
+      const back=button('入力を見直す',()=>{void revisit()},'button secondary');
       checkButton.disabled=retry.disabled=back.disabled=busy;
       actions.append(actionGroup(checkButton,retry,back));
     }else{
-      actions.append(mode==='assignment'?actionGroup(planButton,execute,refresh):actionGroup(execute,refresh));
+      actions.append(mode==='assignment'?(tab==='assigned'?actionGroup(refresh):actionGroup(planButton,saveDraftButton,execute,refresh)):actionGroup(execute,refresh));
     }
     actions.append(status);
+    if(mode==='assignment'&&tab==='assigned'&&active.some(row=>row.issued)){
+      actions.append(el('p','muted','発券済みのお客様を席未設定に戻す場合は、お客様対応状況の不参加処理を使用します。'));
+    }
     element.append(actions);
     const table=el('table','assignment-table'),header=el('thead'),headerRow=el('tr');
     const selectionHeader=el('th');
     selectionHeader.scope='col';
     selectionHeader.append(selectAll);
-    headerRow.append(selectionHeader);
-    for(const name of ['お客様','席','状態'])headerRow.append(el('th','',name));
+    if(mode!=='assignment'||tab==='unassigned')headerRow.append(selectionHeader);
+    for(const name of (mode==='assignment'&&tab==='assigned'?['お客様','席','状態','操作']:['お客様','席','状態']))headerRow.append(el('th','',name));
     header.append(headerRow);table.append(header);
     const tbody=el('tbody');
     const planned=new Map(proposal.map(row=>[row.personId,row.seatId]));
-    const shown=mode==='assignment'?snapshot.rows.filter(row=>available.has(row.personId)||row.seatId!=='none'):snapshot.rows;
+    const shown=mode==='assignment'?snapshot.rows.filter(row=>tab==='assigned'?
+      row.active&&row.seatId!=='none':available.has(row.personId)):snapshot.rows;
     for(const row of shown){
       const tr=el('tr'),selectionCell=el('td'),checkbox=el('input');
       checkbox.type='checkbox';checkbox.checked=selected.has(row.personId);
@@ -265,7 +441,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
         if(checkbox.checked)selected.add(row.personId);else selected.delete(row.personId);
         activePersonId=undefined;
         seatCanvas.clearSelection();
-        if(proposal.length){proposal=[];render();}else{updateSelection();renderMap();}
+        if(proposal.length){proposal=proposal.filter(row=>selected.has(row.personId));render();}else{updateSelection();renderMap();}
       });
       rowCheckboxes.set(row.personId,checkbox);
       selectionCell.append(checkbox);
@@ -282,7 +458,18 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       if(mode==='ticket'&&latestReceipt?.targets[row.personId]?.confirmationCode){
         statusCell.append(el('small','muted','確認コード '+latestReceipt.targets[row.personId]?.confirmationCode));
       }
-      tr.append(selectionCell,nameCell,seatCell,statusCell);tbody.append(tr);
+      if(mode==='assignment'&&tab==='assigned'){
+        const operations=el('td','assignment-row-actions');
+        const change=button('席替え',()=>selectRevisionPerson(row.personId),'button secondary assignment-small-button');
+        const rename=button('表示名を変更',()=>showRevision('renameSeat',[{personId:row.personId,seatId:row.seatId}]),'button secondary assignment-small-button');
+        change.disabled=rename.disabled=busy||Boolean(pending);operations.append(actionGroup(change,rename));
+        if(!row.issued&&snapshot.state==='preparing'){
+          const clear=button('席設定を解除',()=>showRevision('clearSeat',[{personId:row.personId,seatId:'none'}]),'button danger assignment-small-button');
+          clear.disabled=busy||Boolean(pending);operations.append(clear);
+        }
+        tr.append(nameCell,seatCell,statusCell,operations);
+      }else tr.append(selectionCell,nameCell,seatCell,statusCell);
+      tbody.append(tr);
     }
     table.append(tbody);
     const scroll=el('div','assignment-table-scroll');
@@ -304,9 +491,9 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   /** 画面を離れた後の非同期結果を表示しない。 */
   function dispose(){disposed=true;dialog?.close();}
   render();
-  return {element,open,invalidate,dispose,isDirty:()=>proposal.length>0||Boolean(pending),isSaving:()=>busy,
+  return {element,open,invalidate,dispose,isDirty:()=>JSON.stringify(proposal)!==savedProposal||Boolean(pending),isSaving:()=>busy,
     /** 未確定案は画面遷移時に自動確定しない。 */
-    save:async()=>false,
+    save:saveLocalDraft,
     /** 画面上の未確定案を破棄する。固定済み操作の証跡は保持する。 */
     discard:()=>{proposal=[];activePersonId=undefined;selected.clear();pending=undefined;}};
 }

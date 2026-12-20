@@ -486,6 +486,72 @@ test('TICKET112-S05 一括割当・一括発券を各一回の更新で確定し
   expect(requests.filter(path=>/\/(event\/(people|profiles|reception)|customer\/(buyers|personBuyers))$/.test(path))).toHaveLength(5);
 });
 
+test('ASSIGN106-S01 席交換の片側更新と発券済みの解除を拒否し、資格を保持する',async({page})=>{
+  const {rootUrl,query,scope,expectedSeats}=await verifyInitialSeatPublication(page,false);
+  const result=await page.evaluate(async ({scope,seatIds})=>{
+    const {getFictionalDeviceDatabase,ref,update,serverTimestamp}=await import('/tests/emulator/sdk-fixture.mjs');
+    const db=getFictionalDeviceDatabase(window.testPrincipals),root=`environments/${scope.environmentId}/performances/${scope.performanceId}`;
+    const customer=window.customerPort,port=window.assignmentTicketPort;
+    const input=seatIds.slice(0,2).map((_,n)=>({name:'架空'+(n+1),personId:crypto.randomUUID(),buyerId:crypto.randomUUID()}));
+    const registration=await customer.registerBatch(crypto.randomUUID(),input,await customer.basis());
+    const initial=input.map((row,n)=>({personId:row.personId,seatId:seatIds[n]}));
+    await port.commitBatch(crypto.randomUUID(),'assignBatch',initial,await port.readManagement());
+    const issue=await port.commitBatch(crypto.randomUUID(),'issueBatch',initial,await port.readManagement());
+    const basis=await port.readManagement(),first=basis.rows.find(row=>row.personId===input[0].personId),second=basis.rows.find(row=>row.personId===input[1].personId);
+    const targets=[{personId:first.personId,seatId:second.seatId},{personId:second.personId,seatId:first.seatId}];
+    const proof=Object.fromEntries([first,second].map((row,n)=>[row.personId,{oldSeatId:row.seatId,seatId:targets[n].seatId,displayName:row.displayName}]));
+    const id=crypto.randomUUID(),revision=basis.commitRevision+1;
+    const partial=await update(ref(db,root),{
+      'event/commit':{revision,operationId:id},'event/reception/0000000000':revision,
+      ['event/operations/'+id]:{kind:'swapSeats',targets:proof,reason:'',expectedRevision:basis.commitRevision,resultRevision:revision,
+        sourceControlRevision:basis.controlRevision,sourceLayoutGeneration:basis.layout.generation,sourceLayoutRevision:basis.layout.layoutRevision,
+        actorUid:registration.actorUid,deviceUid:registration.deviceUid,inputDigest:'0'.repeat(64),committedAt:serverTimestamp()},
+      ['event/people/'+first.personId]:{active:true,seatId:second.seatId,displayName:first.displayName,rosterOrder:first.rosterOrder,revision},
+      ['event/seats/'+second.seatId]:{personId:first.personId,revision},
+      ['event/view/'+second.seatId]:{personId:first.personId,displayName:first.displayName,revision},
+      ['event/reception/i-'+first.personId]:{personId:first.personId,active:true,seatId:second.seatId,displayName:first.displayName,
+        credentialRef:first.credentialRef,currentCycle:first.currentCycle,credentialVersion:first.credentialVersion,eligible:true,revision},
+    }).then(()=>'allowed',()=> 'denied');
+    const clear=await port.commitBatch(crypto.randomUUID(),'clearSeat',[{personId:first.personId,seatId:'none'}],basis).then(()=>'allowed',()=> 'denied');
+    const swapId=crypto.randomUUID(),swap=await port.commitBatch(swapId,'swapSeats',targets,basis);
+    const checked=await port.checkBatch(swapId,'swapSeats');
+    const retry=await port.commitBatch(swapId,'swapSeats',targets,basis);
+    const stale=await port.commitBatch(crypto.randomUUID(),'swapSeats',targets,basis).then(()=>'allowed',()=> 'denied');
+    return {partial,clear,swap,checked,retry,stale,issue,rows:(await port.readManagement()).rows,first,second};
+  },{scope,seatIds:expectedSeats.slice(0,3).map(row=>row.seatId)});
+  expect(result.partial).toBe('denied');
+  expect(result.clear).toBe('denied');
+  expect(result.stale).toBe('denied');
+  expect(result.checked.status).toBe('confirmed');
+  expect(result.retry.targets).toEqual(result.swap.targets);
+  const actual=await(await fetch(`${rootUrl}.json?${query}`,{headers:{authorization:'Bearer owner'}})).json();
+  for(const [person,other] of [[result.first,result.second],[result.second,result.first]]){
+    expect(actual.event.people[person.personId].seatId).toBe(other.seatId);
+    expect(actual.event.seats[other.seatId].personId).toBe(person.personId);
+    expect(actual.event.reception['i-'+person.personId].credentialRef).toBe(person.credentialRef);
+    expect(actual.event.tickets[person.personId].activeCredentialId).toBe(result.issue.targets[person.personId].credentialId);
+    expect(actual.event.tickets[person.personId].confirmationCode).toBe(result.issue.targets[person.personId].confirmationCode);
+  }
+  // 初回開始した状態を試験フィクスチャに設定し、停止後も交換理由を必須にする。
+  for(const state of ['operating','stopped']){
+    const updated=await fetch(`${rootUrl}/control.json?${query}`,{
+      method:'PATCH',headers:{authorization:'Bearer owner','content-type':'application/json'},
+      body:JSON.stringify({state,firstReceptionStartedAt:Date.now(),controlRevision:actual.control.controlRevision+(state==='operating'?1:2)}),
+    });
+    expect(updated.ok).toBe(true);
+    const checked=await page.evaluate(async ()=>{
+      const port=window.assignmentTicketPort,basis=await port.readManagement();
+      const [a,b]=basis.rows;
+      const targets=[{personId:a.personId,seatId:b.seatId},{personId:b.personId,seatId:a.seatId}];
+      const without=await port.commitBatch(crypto.randomUUID(),'swapSeats',targets,basis).then(()=>'allowed',()=> 'denied');
+      const withReason=await port.commitBatch(crypto.randomUUID(),'swapSeats',targets,basis,'当日の席調整');
+      return {without,kind:withReason.kind};
+    });
+    expect(checked.without).toBe('denied');
+    expect(checked.kind).toBe('swapSeats');
+  }
+});
+
 test('PUBLISH104-S01 端末に保存した初回座席を確定し、応答不明から同じ結果を確認する', async ({ page }) => {
   await verifyInitialSeatPublication(page, false);
 });
