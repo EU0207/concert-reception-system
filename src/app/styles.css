@@ -702,14 +702,28 @@ p {
 
 .seat-canvas {
   min-width: 0;
-  max-height: 430px;
-  overflow: auto;
+  height: 430px;
+  box-sizing: border-box;
+  overflow: scroll;
   border: 1px solid #bfd0c7;
   border-radius: 12px;
   background: #edf3eb;
   cursor: grab;
   touch-action: pan-x pan-y;
   user-select: none;
+}
+
+/* 倍率を変更しても移動操作の位置とスクロール用の領域を維持する。 */
+.seat-canvas::-webkit-scrollbar { width: 12px; height: 12px; }
+.seat-canvas::-webkit-scrollbar-track,
+.seat-canvas::-webkit-scrollbar-corner { background: #e0e5e0; }
+.seat-canvas::-webkit-scrollbar-thumb {
+  background: #a4afa8;
+  border: 2px solid #e0e5e0;
+  border-radius: 8px;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .seat-canvas { scrollbar-color: #a4afa8 #e0e5e0; }
 }
 
 .seat-canvas.is-panning,

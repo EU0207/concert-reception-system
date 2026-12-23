@@ -30,6 +30,24 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   const purchase=page.getByRole('checkbox',{name:'架空山田（4席）を選択'});
   const other=page.getByRole('checkbox',{name:'架空三郎を選択'});
   const canvas=page.locator('.assignment-seat-map');
+  const viewport=canvas.getByRole('region',{name:'座席表の表示範囲'});
+  const zoomIn=canvas.getByRole('button',{name:'座席表を拡大'});
+  const zoomOut=canvas.getByRole('button',{name:'座席表を縮小'});
+  // ボタンへスクロールした後、縮小・拡大で表示枠と操作位置が変わらないことを確認する。
+  await zoomIn.scrollIntoViewIfNeeded();
+  const initial=await viewport.boundingBox();
+  const buttonPosition=await zoomIn.boundingBox();
+  await expect(viewport).toHaveCSS('overflow-x','scroll');
+  await expect(viewport).toHaveCSS('overflow-y','scroll');
+  for(let i=0;i<5;i++)await zoomOut.click();
+  await expect(canvas.getByText('表示倍率 50%')).toBeVisible();
+  expect((await viewport.boundingBox()).height).toBe(initial.height);
+  expect((await zoomIn.boundingBox()).y).toBeCloseTo(buttonPosition.y,0);
+  for(let i=0;i<15;i++)await zoomIn.click();
+  await expect(canvas.getByText('表示倍率 200%')).toBeVisible();
+  expect((await viewport.boundingBox()).height).toBe(initial.height);
+  expect((await zoomIn.boundingBox()).y).toBeCloseTo(buttonPosition.y,0);
+  await canvas.getByRole('button',{name:'標準倍率で左上へ'}).click();
   const current=canvas.getByRole('status',{name:'選択中のお客様'});
   const draft=page.locator('.assignment-draft-table');
   await purchase.check();
