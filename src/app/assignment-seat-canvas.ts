@@ -63,7 +63,7 @@ export function createAssignmentSeatCanvas() {
     const seatsById=new Map(seats.map(seat=>[seat.seatId,seat]));
     const target=targetPersonId?people.get(targetPersonId):undefined;
     const guide=el('p','muted',target
-      ? target.buyerName+'さんの席を選択中です。'+(revisionMode?'移動先の空席、または交換先の席を選んでください。':'変更先・割当先の空席を選んでください。')
+      ? target.customerLabel+'さんの席を選択中です。'+(revisionMode?'移動先の空席、または交換先の席を選んでください。':'変更先・割当先の空席を選んでください。')
       : revisionMode?'席替えするお客様の設定済み席を選んでください。':'割当予定席を選択すると空席へ変更できます。個別に割り当てる場合はお客様を1人選択してください。');
     element.append(field,legend,guide);
     const {canvas,map}=createSeatGrid(section,cell=>{
@@ -86,9 +86,9 @@ export function createAssignmentSeatCanvas() {
       tile.dataset.cellId=cell.cellId;
       if(seat)tile.dataset.seatId=seat.seatId;
       tile.disabled=disabled||!seat||(state!=='available'&&state!=='planned'&&!(revisionMode&&state==='confirmed'));
-      tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.buyerName:''}`);
+      tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.customerLabel:''}`);
       tile.setAttribute('aria-pressed',String(cell.cellId===selectedCellId));
-      tile.title=stateLabel+(person?' ／ '+person.buyerName:'');
+      tile.title=stateLabel+(person?' ／ '+person.customerLabel:'');
       if(person){
         for(const nameLine of formatSeatDisplayName(person.displayName).lines)tile.append(el('span','',nameLine));
       }else if(seat||number)tile.append(el('span','',stateLabel));
