@@ -45,7 +45,7 @@ Hostingは画面・プログラムを配信する。Authenticationは本人と�
 
 ### Excelのグループ対応の追補（#251・PR #253承認済み）
 
-状態：Approved（PR #253）。[DD-97の所属契約](customer-ticket-detail-design.md#excelのグループ所属から配置への契約251)で、既存の管理用`event/groupInfo/{groupId}`へ`importGroupLabel`を保持する。任意の入力ラベルをRTDBキーにせず、環境・公演内の対応を管理者だけが取得する。所属正本・配置用rosterとメンバー索引、版・結果を一体確定し、新規groupStatesだけを初期化する。
+状態：Superseded（#387）。初回連席は既存のcustomer/personBuyersを利用する。groupInfo・groupStates・連席由来状態の新規保存を行わない。以下は旧契約の記録。[DD-97の所属契約](customer-ticket-detail-design.md#excelのグループ所属から配置への契約251)で、既存の管理用`event/groupInfo/{groupId}`へ`importGroupLabel`を保持する。任意の入力ラベルをRTDBキーにせず、環境・公演内の対応を管理者だけが取得する。所属正本・配置用rosterとメンバー索引、版・結果を一体確定し、新規groupStatesだけを初期化する。
 
 公演内のラベル一意性・参照一致を直接要求でも検査する具体的なRulesと保存計画は#104・230で未実施。既存の合格済みRulesへ追加分を加算せず、実現を確認できるまで当該取込経路を有効にしない。追加の全名簿照合・ラベル取得と保存量は#220、バックアップ・削除時の参照は#221・239へ渡す。
 

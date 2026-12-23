@@ -4,17 +4,29 @@ import type { ManagementSnapshot } from '../adapters/firebase/assignment-ticket-
 import type { CellKind } from '../domain/seats/types.ts';
 import { displayNumber } from '../domain/seats/validation.ts';
 import { formatSeatDisplayName } from '../domain/seats/display-name.ts';
-import { button,el } from './dom.ts';
+import { button,el,helpPopover } from './dom.ts';
 import { createSeatGrid } from './seat-grid.ts';
 import { mountSeatCanvasNavigation } from './seat-canvas-navigation.ts';
 import type { SeatCanvasView } from './seat-canvas-navigation.ts';
 
 type Target={personId:string;seatId:string};
+export type SelectionDisplay={state:'single'|'multiple'|'none'|'complete';heading:string;label:string};
+const dragType='application/x-concert-assignment-person';
 const cellLabels={unset:'未',seat:'席',gap:'欠番',space:'空間',aisle:'通路'} satisfies Record<CellKind,string>;
 const legends=[['available','空席'],['confirmed','設定済み'],['planned','今回の割当予定'],['unavailable','割当対象外']] as const;
 
+/** 割当対象をドラッグ元へ設定し、他の種類のデータとは区別する。 */
+export function enableAssignmentDrag(element:HTMLElement,personId:string) {
+  element.draggable=true;
+  element.addEventListener('dragstart',event=>{
+    if(!event.dataTransfer)return;
+    event.dataTransfer.setData(dragType,personId);
+    event.dataTransfer.effectAllowed='move';
+  });
+}
+
 /** 区画・倍率と表示位置を保持しながら、現在の座席表の状態を描画する。 */
-export function createAssignmentSeatCanvas() {
+export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerson:(personId:string,seatId:string)=>void) {
   const element=el('section','seat-section stack assignment-seat-map');
   const views=new Map<string,SeatCanvasView>();
   let sectionId:string|undefined;
@@ -30,11 +42,13 @@ export function createAssignmentSeatCanvas() {
 
   /** 保存済みの状態と確定前の案を重ね、選択可能な席を表示する。 */
   function render(snapshot:ManagementSnapshot,proposal:readonly Target[],targetPersonId:string|undefined,
-    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false) {
+    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false,selectionDisplay?:SelectionDisplay) {
     const previous=element.querySelector<HTMLElement>('.seat-canvas');
     const previousView=previous?.dataset.sectionId?views.get(previous.dataset.sectionId):undefined;
     if(previous?.isConnected&&previousView){previousView.left=previous.scrollLeft;previousView.top=previous.scrollTop;}
-    element.replaceChildren(el('h3','','座席表'));
+    const heading=el('div','assignment-map-heading');
+    heading.append(el('h3','','座席表'));
+    element.replaceChildren(heading);
     const models=[...snapshot.layout.sections].sort((a,b)=>a.section.displayOrder-b.section.displayOrder);
     const model=models.find(item=>item.section.sectionId===sectionId)??models[0];
     if(!model){element.append(el('p','muted','確定済みの座席表がありません。'));return;}
@@ -51,7 +65,7 @@ export function createAssignmentSeatCanvas() {
     sectionChoice.addEventListener('change',()=>{
       sectionId=sectionChoice.value;
       selectedCellId=undefined;
-      render(snapshot,proposal,targetPersonId,disabled,onSeat,revisionMode);
+      render(snapshot,proposal,targetPersonId,disabled,onSeat,revisionMode,selectionDisplay);
     });
     const field=el('label','seat-field','区画');
     field.append(sectionChoice);
@@ -63,9 +77,21 @@ export function createAssignmentSeatCanvas() {
     const seatsById=new Map(seats.map(seat=>[seat.seatId,seat]));
     const target=targetPersonId?people.get(targetPersonId):undefined;
     const guide=el('p','muted',target
-      ? target.buyerName+'さんの席を選択中です。'+(revisionMode?'移動先の空席、または交換先の席を選んでください。':'変更先・割当先の空席を選んでください。')
-      : revisionMode?'席替えするお客様の設定済み席を選んでください。':'割当予定席を選択すると空席へ変更できます。個別に割り当てる場合はお客様を1人選択してください。');
-    element.append(field,legend,guide);
+      ? revisionMode?'移動先の空席、または交換先の席を選んでください。':proposal.some(row=>row.personId===target.personId)?'移動先の空席を選んでください。':'空席をクリックして配置してください。'
+      : revisionMode?'席替えするお客様の設定済み席を選んでください。':'一覧で配置するお客様を選び、空席をクリックしてください。割当予定席を選ぶと席を変更できます。');
+    const helpContent=el('div','assignment-map-help-content');
+    helpContent.append(legend,guide);
+    if(!revisionMode)helpContent.append(el('p','muted','PCでは購入者名や配置予定席を空席へドラッグできます。'));
+    const {trigger,help}=helpPopover('座席表の見方・操作方法','座席表の見方・操作方法',helpContent);
+    if(selectionDisplay){
+      const selection=el('div','assignment-current-selection assignment-selection-'+selectionDisplay.state);
+      selection.setAttribute('role','status');
+      selection.setAttribute('aria-label','選択中のお客様');
+      selection.append(el('span','',selectionDisplay.heading),el('strong','',selectionDisplay.label));
+      heading.append(selection);
+    }
+    heading.append(trigger,help);
+    element.append(field);
     const {canvas,map}=createSeatGrid(section,cell=>{
       const seat=cell.seatId?seatsById.get(cell.seatId):undefined;
       const line=section.lineSettings[section.axis==='horizontal'?cell.row:cell.column];
@@ -80,19 +106,47 @@ export function createAssignmentSeatCanvas() {
       const person=assigned??plannedRow;
       const tile=button(label,()=>{
         if(!seat)return;
+        if(selectedCellId===cell.cellId){
+          clearSelection();
+          onClearSelection();
+          return;
+        }
         selectedCellId=cell.cellId;
         onSeat(seat.seatId);
       },`seat-tile cell-${cell.kind} assignment-map-${state}`);
       tile.dataset.cellId=cell.cellId;
       if(seat)tile.dataset.seatId=seat.seatId;
       tile.disabled=disabled||!seat||(state!=='available'&&state!=='planned'&&!(revisionMode&&state==='confirmed'));
-      tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.buyerName:''}`);
+      tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.customerLabel:''}`);
       tile.setAttribute('aria-pressed',String(cell.cellId===selectedCellId));
-      tile.title=stateLabel+(person?' ／ '+person.buyerName:'');
+      tile.title=stateLabel+(person?' ／ '+person.customerLabel:'');
+      if(!disabled&&!revisionMode&&plannedPerson)enableAssignmentDrag(tile,plannedPerson);
+      if(!disabled&&!revisionMode&&seat&&state==='available'){
+        tile.addEventListener('dragover',event=>{
+          if(!event.dataTransfer?.types.includes(dragType))return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect='move';
+          tile.classList.add('assignment-drop-target');
+        });
+        tile.addEventListener('dragleave',event=>{if(!(event.relatedTarget instanceof Node)||!tile.contains(event.relatedTarget))tile.classList.remove('assignment-drop-target');});
+        tile.addEventListener('drop',event=>{
+          tile.classList.remove('assignment-drop-target');
+          const personId=event.dataTransfer?.getData(dragType);
+          if(!personId)return;
+          event.preventDefault();
+          onDropPerson(personId,seat.seatId);
+        });
+      }
       if(person){
         for(const nameLine of formatSeatDisplayName(person.displayName).lines)tile.append(el('span','',nameLine));
       }else if(seat||number)tile.append(el('span','',stateLabel));
       return tile;
+    });
+    // 舞台・通路などの席以外を押したときは、配置案を残して選択枠だけを解除する。
+    canvas.addEventListener('click',event=>{
+      if(disabled||!(event.target instanceof Element)||event.target.closest('[data-seat-id]'))return;
+      clearSelection();
+      onClearSelection();
     });
     const view=views.get(section.sectionId)??{scale:1,left:0,top:0};
     views.set(section.sectionId,view);

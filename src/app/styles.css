@@ -358,7 +358,7 @@ p {
   margin: 0;
 }
 
-.staff-role-info {
+.help-trigger {
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -371,12 +371,12 @@ p {
   border-radius: 8px;
 }
 
-.staff-role-info:hover,
-.staff-role-heading:has(.staff-role-help:popover-open) .staff-role-info {
+.help-trigger:hover,
+:is(.staff-role-heading,.assignment-map-heading):has(.help-popover:popover-open) > .help-trigger {
   background: #eaf5f2;
 }
 
-.staff-role-info span {
+.help-trigger span {
   display: grid;
   place-items: center;
   width: 18px;
@@ -388,7 +388,7 @@ p {
   line-height: 1;
 }
 
-.staff-role-help {
+.help-popover {
   inset: 72px auto auto 50%;
   transform: translateX(-50%);
   width: min(22rem, calc(100vw - 28px));
@@ -403,7 +403,7 @@ p {
 }
 
 @supports (position-area: block-end) {
-  .staff-role-help {
+  .help-popover {
     inset: auto;
     transform: none;
     position-area: block-end span-inline-start;
@@ -412,29 +412,29 @@ p {
   }
 }
 
-.staff-role-help h3 {
+.help-popover h3 {
   margin: 0 0 10px;
   font-size: 1rem;
 }
 
-.staff-role-help dl {
+.help-popover dl {
   margin: 0;
   display: grid;
   gap: 4px;
 }
 
-.staff-role-help dt {
+.help-popover dt {
   font-weight: 650;
 }
 
-.staff-role-help dd {
+.help-popover dd {
   margin: 0 0 8px;
   color: #405853;
   font-size: 0.88rem;
   line-height: 1.6;
 }
 
-.staff-role-help dd:last-child {
+.help-popover dd:last-child {
   margin-block-end: 0;
 }
 
@@ -469,9 +469,30 @@ p {
 }
 
 /* 一括座席設定・発券は対象一覧と状態を同じ行で表示する。 */
-.assignment-summary { display: grid; grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); gap: 10px; }
-.assignment-count { display: grid; gap: 4px; border: 1px solid #dce2d8; padding: 12px 14px; border-radius: 8px; }
-.assignment-count strong { font-size: 1.4rem; }
+/* 集計値はボタンと区別した読み取り専用の横並び表示にする。 */
+.assignment-summary {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  margin: 0;
+  padding-block: 12px;
+  border-block: 1px solid #dce2d8;
+}
+.assignment-count {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  padding-inline: clamp(8px,2vw,20px);
+}
+.assignment-count + .assignment-count { border-inline-start: 1px solid #dce2d8; }
+.assignment-count dt { font-size: .85rem; line-height: 1.4; }
+.assignment-count dd {
+  margin: 0;
+  font-size: 1.7rem;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
 .assignment-table-scroll { overflow-x: auto; }
 .assignment-table { width: 100%; border-collapse: collapse; font-size: .9rem; text-align: left; }
 .assignment-table th, .assignment-table td { padding: 10px; border-bottom: 1px solid #dce2d8; vertical-align: middle; }
@@ -484,13 +505,67 @@ p {
 .assignment-map-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
-  grid-template-areas: "list map";
+  grid-template-areas: "list map" "draft map";
+  grid-template-rows: min-content 1fr;
   align-items: start;
   gap: 16px;
 }
-.assignment-map-layout > .assignment-table-scroll,
-.assignment-map-layout > p { grid-area: list; min-width: 0; }
+.assignment-map-layout.assignment-confirmed-layout { grid-template-areas: "list map"; grid-template-rows: auto; }
+.assignment-customer-column { grid-area: list; min-width: 0; }
+.assignment-draft-list { grid-area: draft; min-width: 0; }
+.assignment-customer-column .assignment-table-scroll,
+.assignment-draft-list .assignment-table-scroll { max-height: min(45vh,420px); overflow: auto; }
+.assignment-customer-column .assignment-table th,
+.assignment-draft-list .assignment-table th { position: sticky; top: 0; z-index: 1; }
 .assignment-seat-map { grid-area: map; min-width: 0; }
+.assignment-seat-map.stack {
+  grid-template-columns: auto minmax(0,1fr) auto;
+  gap: 10px;
+}
+.assignment-map-heading { display: contents; }
+.assignment-seat-map > :not(.assignment-map-heading) { grid-column: 1 / -1; }
+.assignment-seat-map .assignment-map-heading h3 { grid-column: 1; align-self: center; margin: 0; }
+.assignment-map-heading > .help-trigger { grid-column: 3; align-self: center; width: 36px; height: 36px; }
+.assignment-map-help-content { display: grid; gap: 8px; }
+.assignment-map-help-content p { margin: 0; line-height: 1.5; }
+.assignment-seat-count { white-space: nowrap; text-align: center; }
+.assignment-current-selection {
+  grid-column: 2;
+  position: sticky;
+  top: 12px;
+  z-index: 3;
+  justify-self: end;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #95b8ae;
+  border-radius: 8px;
+  background: #e5f3ee;
+  color: #205b55;
+  box-shadow: 0 2px 7px #205b5520;
+}
+.assignment-selection-multiple {
+  border-color: #b6a2d2;
+  background: #f0e9fa;
+  color: #5b3781;
+  box-shadow: 0 2px 7px #5b378120;
+}
+.assignment-selection-complete { background: #edf6e9; border-color: #a1b995; color: #355c38; }
+.assignment-selection-none {
+  border-color: #dce2d8;
+  background: #f6f7f5;
+  color: #69766b;
+  box-shadow: none;
+}
+.assignment-current-selection span { font-size: .8rem; }
+.assignment-table tr[draggable="true"], .assignment-seat-map .seat-tile[draggable="true"] { cursor: grab; }
+.assignment-table tr[draggable="true"]:active, .assignment-seat-map .seat-tile[draggable="true"]:active { cursor: grabbing; }
+.assignment-seat-map .seat-tile.assignment-drop-target { box-shadow: inset 0 0 0 3px #477458; background: #dcece4; }
+.assignment-connection-warning { margin: 0; padding: 8px 12px; color: #76500b; background: #fff1cf; border-radius: 6px; }
+.assignment-draft-table td:first-child { width: auto; }
 .assignment-map-legend { display: flex; flex-wrap: wrap; gap: 8px; }
 .assignment-legend-item { padding: 4px 8px; border: 1px solid; border-radius: 6px; font-size: .8rem; }
 .assignment-map-available { background: #fff; color: #164a3b; border-color: #a9c5b6; }
@@ -500,10 +575,12 @@ p {
 .assignment-seat-map .seat-tile.assignment-map-planned { background: #fff1cf; color: #76500b; border-color: #c58c2e; }
 .assignment-legend-item.assignment-map-unavailable,
 .assignment-seat-map .seat-tile.cell-seat.assignment-map-unavailable { background: #eeefed; color: #566059; border-color: #b0b9ae; }
+.assignment-seat-map .seat-tile:not([data-seat-id]) { pointer-events: none; }
 .assignment-seat-map .seat-tile:disabled { opacity: 1; cursor: default; }
 .assignment-seat-map .seat-tile[aria-pressed='true'] { border-color: #205b55; box-shadow: inset 0 0 0 2px #205b55; }
 @media(max-width: 960px) {
-  .assignment-map-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "map" "list"; }
+  .assignment-map-layout.assignment-confirmed-layout { grid-template-areas: "list" "map"; }
+  .assignment-map-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "list" "map" "draft"; grid-template-rows: auto; }
 }
 
 /* 公演準備の情報枠と機能ボタン。 */
@@ -635,14 +712,28 @@ p {
 
 .seat-canvas {
   min-width: 0;
-  max-height: 430px;
-  overflow: auto;
+  height: 430px;
+  box-sizing: border-box;
+  overflow: scroll;
   border: 1px solid #bfd0c7;
   border-radius: 12px;
   background: #edf3eb;
   cursor: grab;
   touch-action: pan-x pan-y;
   user-select: none;
+}
+
+/* 倍率を変更しても移動操作の位置とスクロール用の領域を維持する。 */
+.seat-canvas::-webkit-scrollbar { width: 12px; height: 12px; }
+.seat-canvas::-webkit-scrollbar-track,
+.seat-canvas::-webkit-scrollbar-corner { background: #e0e5e0; }
+.seat-canvas::-webkit-scrollbar-thumb {
+  background: #a4afa8;
+  border: 2px solid #e0e5e0;
+  border-radius: 8px;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .seat-canvas { scrollbar-color: #a4afa8 #e0e5e0; }
 }
 
 .seat-canvas.is-panning,

@@ -146,12 +146,18 @@ export function createCustomerRegistrationPort(context: {
       'customer/schemaVersion': 1,
       'customer/head': { revision: customerRevision, operationId },
     };
+    const counts=new Map<string,number>(),ordinals=new Map<string,number>();
+    for(const input of inputs)counts.set(input.buyerId,(counts.get(input.buyerId)??0)+1);
     const normalized = inputs.map((input, index) => {
       const { personId, buyerId } = input;
       requireValue(isId(personId) && isId(buyerId) && !rows[personId], 'INVALID_CUSTOMER_IDS');
       const name = input.name.trim();
       text(name, 50, 'INVALID_CUSTOMER_NAME');
-      const displayName = formatSeatDisplayName(input.displayName?.trim() || name).raw;
+      const ordinal=(ordinals.get(buyerId)??0)+1;ordinals.set(buyerId,ordinal);
+      const suffix=(counts.get(buyerId)??0)>1?String(ordinal):'';
+      const compact=Array.from(name.replace(/[ 　]/gu,''));
+      const defaultName=compact.slice(0,Math.max(1,6-suffix.length)).join('')+suffix;
+      const displayName=formatSeatDisplayName(input.displayName?.trim()||defaultName).raw;
       const expectedRevision = input.existingBuyer?.revision ?? 0;
       const expectedMembershipRevision = input.existingBuyer?.membershipRevision ?? 0;
       requireValue(!input.existingBuyer || (positive(expectedRevision) && positive(expectedMembershipRevision) &&

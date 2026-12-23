@@ -318,10 +318,76 @@ export function availableGeneralSeatIds(sections:SectionModel[], occupied:Readon
   return orderedSeats({layout:{sections}}).filter(row=>available(occupied,row)).map(row=>row.seat.seatId);
 }
 
+/** 購入者単位の初回割当は既存の座席順・同一区画・同一列を利用する。 */
+export interface BuyerSeatRow {
+  personId:Id; buyerId:Id; buyerName:string; rosterOrder:number; active:boolean; issued:boolean; seatId:string;
+}
+export interface BuyerSeatTarget {personId:Id; seatId:Id}
+
+/** 初回の購入者単位を取得する。席が一つでも確定済みなら残りは個別扱いとする。 */
+export function buyerSeatUnits(rows:readonly BuyerSeatRow[]) {
+  const buyers=new Map<Id,BuyerSeatRow[]>();
+  for(const row of rows){
+    if(!row.active)continue;
+    const members=buyers.get(row.buyerId)??[];
+    members.push(row);buyers.set(row.buyerId,members);
+  }
+  const units=new Map<Id,BuyerSeatRow[]>();
+  for(const members of buyers.values()){
+    members.sort((a,b)=>a.rosterOrder-b.rosterOrder);
+    const first=members.length>1&&members.every(row=>row.seatId==='none'&&!row.issued);
+    for(const row of members)if(row.seatId==='none'&&!row.issued)units.set(row.personId,first?members:[row]);
+  }
+  return units;
+}
+
+/** 同じ列の物理的に隣接する一般席を優先し、残りを空席へ割り振る。 */
+export function planBuyerSeats(sections:SectionModel[],rows:readonly BuyerSeatRow[],selected:ReadonlySet<Id>):BuyerSeatTarget[] {
+  const byPerson=buyerSeatUnits(rows),unique=new Set<BuyerSeatRow[]>();
+  for(const personId of selected){const unit=byPerson.get(personId);if(unit)unique.add(unit);}
+  const units=[...unique].sort((a,b)=>b.length-a.length||a[0]!.rosterOrder-b[0]!.rosterOrder);
+  const ordered=orderedSeats({layout:{sections}});
+  const occupied=new Set(rows.filter(row=>row.seatId!=='none').map(row=>row.seatId));
+  requireValue(units.reduce((sum,unit)=>sum+unit.length,0)<=ordered.filter(seat=>available(occupied,seat)).length,'NO_GENERAL_SEAT');
+  const targets:BuyerSeatTarget[]=[];
+  const deferred:BuyerSeatRow[][]=[];
+  for(const unit of units){
+    const run=findContiguous(ordered,occupied,unit.length);
+    if(!run){deferred.push(unit);continue;}
+    unit.forEach((row,index)=>{
+      const seatId=run[index]!.seat.seatId;occupied.add(seatId);targets.push({personId:row.personId,seatId});
+    });
+  }
+  const remaining=ordered.filter(row=>available(occupied,row));
+  let index=0;
+  for(const unit of deferred)for(const row of unit)targets.push({personId:row.personId,seatId:remaining[index++]!.seat.seatId});
+  return targets;
+}
+
+/** 初回予定が分割される購入者だけを返し、確定済み席の変更は評価対象にしない。 */
+export function buyerSeatWarnings(sections:SectionModel[],rows:readonly BuyerSeatRow[],targets:readonly BuyerSeatTarget[]):BuyerSeatRow[][] {
+  const units=buyerSeatUnits(rows),byPerson=new Map(targets.map(row=>[row.personId,row.seatId]));
+  const locations=new Map(orderedSeats({layout:{sections}}).map(row=>[row.seat.seatId,row]));
+  const warnings=new Set<BuyerSeatRow[]>();
+  for(const target of targets){
+    const unit=units.get(target.personId);
+    if(!unit||unit.length<2)continue;
+    const seats=unit.map(row=>locations.get(byPerson.get(row.personId)??''));
+    const first=seats[0];
+    const sorted=seats.filter((seat):seat is LocatedSeat=>Boolean(seat)).sort((a,b)=>a.position-b.position);
+    if(!first||sorted.length!==unit.length||!sorted.every((seat,index)=>seat.sectionId===first.sectionId&&seat.lineId===first.lineId&&
+      (index===0||seat.position===sorted[index-1]!.position+1)))warnings.add(unit);
+  }
+  return [...warnings];
+}
+
 /** 同一区画・同じ列にある、必要人数分の連続した一般席を探す。 */
 function contiguous(s: AllocationSnapshot, ordered: LocatedSeat[], count: number) {
-  const occupied = new Set(s.layout.assignments.map((a) => a.seatId));
+  return findContiguous(ordered,new Set(s.layout.assignments.map(a=>a.seatId)),count);
+}
 
+/** 同じ座席順で空席の連続区間を探索する。 */
+function findContiguous(ordered:LocatedSeat[],occupied:ReadonlySet<Id>,count:number) {
   for (let i = 0; i <= ordered.length - count; i++) {
     const run = ordered.slice(i, i + count),
       first = run[0]!;
