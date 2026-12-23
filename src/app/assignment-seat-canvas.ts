@@ -30,7 +30,7 @@ export function createAssignmentSeatCanvas() {
 
   /** 保存済みの状態と確定前の案を重ね、選択可能な席を表示する。 */
   function render(snapshot:ManagementSnapshot,proposal:readonly Target[],targetPersonId:string|undefined,
-    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false) {
+    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false,selectionLabel?:string) {
     const previous=element.querySelector<HTMLElement>('.seat-canvas');
     const previousView=previous?.dataset.sectionId?views.get(previous.dataset.sectionId):undefined;
     if(previous?.isConnected&&previousView){previousView.left=previous.scrollLeft;previousView.top=previous.scrollTop;}
@@ -64,7 +64,14 @@ export function createAssignmentSeatCanvas() {
     const target=targetPersonId?people.get(targetPersonId):undefined;
     const guide=el('p','muted',target
       ? target.customerLabel+'さんの席を選択中です。'+(revisionMode?'移動先の空席、または交換先の席を選んでください。':'変更先・割当先の空席を選んでください。')
-      : revisionMode?'席替えするお客様の設定済み席を選んでください。':'割当予定席を選択すると空席へ変更できます。個別に割り当てる場合はお客様を1人選択してください。');
+      : revisionMode?'席替えするお客様の設定済み席を選んでください。':'割当予定席を選択すると空席へ変更できます。席を設定する場合は購入者を1組選択してください。');
+    if(selectionLabel){
+      const selection=el('div','assignment-current-selection');
+      selection.setAttribute('role','status');
+      selection.setAttribute('aria-label','選択中のお客様');
+      selection.append(el('span','','選択中'),el('strong','',selectionLabel));
+      element.append(selection);
+    }
     element.append(field,legend,guide);
     const {canvas,map}=createSeatGrid(section,cell=>{
       const seat=cell.seatId?seatsById.get(cell.seatId):undefined;

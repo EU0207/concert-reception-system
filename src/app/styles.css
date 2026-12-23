@@ -491,6 +491,24 @@ p {
 .assignment-map-layout > .assignment-table-scroll,
 .assignment-map-layout > p { grid-area: list; min-width: 0; }
 .assignment-seat-map { grid-area: map; min-width: 0; }
+.assignment-seat-count { white-space: nowrap; text-align: center; }
+.assignment-current-selection {
+  position: sticky;
+  top: 12px;
+  z-index: 3;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #95b8ae;
+  border-radius: 8px;
+  background: #e5f3ee;
+  color: #205b55;
+  box-shadow: 0 2px 7px #205b5520;
+}
+.assignment-current-selection span { font-size: .8rem; }
 .assignment-map-legend { display: flex; flex-wrap: wrap; gap: 8px; }
 .assignment-legend-item { padding: 4px 8px; border: 1px solid; border-radius: 6px; font-size: .8rem; }
 .assignment-map-available { background: #fff; color: #164a3b; border-color: #a9c5b6; }

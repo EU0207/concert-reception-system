@@ -22,8 +22,19 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   const beforePreview=businessRequests.length;
   await page.getByRole('checkbox',{name:'架空山田（4席）を選択'}).check();
   await expect(page.getByText('4人を選択中')).toBeVisible();
-  await page.getByRole('button',{name:'一括割当案を作成'}).click();
   const canvas=page.locator('.assignment-seat-map');
+  const purchaseRow=page.getByRole('row').filter({has:page.getByRole('checkbox',{name:'架空山田（4席）を選択'})});
+  await expect(purchaseRow.getByRole('cell',{name:'4席',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'席を選択',exact:true}).click();
+  const current=canvas.getByRole('status',{name:'選択中のお客様'});
+  await expect(current).toContainText('架空山田');
+  await expect(current).toContainText('0 / 4席');
+  for(let i=1;i<=4;i++){
+    await canvas.getByRole('button',{name:new RegExp('A-'+i+' 空席')}).click();
+    await expect(current).toContainText(i+' / 4席');
+  }
+  await expect(purchaseRow).toContainText('A-1 他');
+  await page.getByRole('button',{name:'一括割当案を作成'}).click();
   for(let i=1;i<=4;i++)await expect(canvas.getByRole('button',{name:new RegExp('A-'+i+' 今回の割当予定 架空山田'+i)})).toBeVisible();
   await canvas.getByRole('button',{name:/A-1 今回の割当予定/}).click();
   await canvas.getByRole('combobox',{name:'表示する区画'}).selectOption({label:'2階 バルコニー'});
