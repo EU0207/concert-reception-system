@@ -142,6 +142,7 @@ test('TICKET112-U01 一括割当と一括発券を管理画面で確定する',a
   await page.getByRole('dialog').getByRole('button',{name:'変更を確定'}).click();
   await expect(page.getByText('席設定の変更を確定しました。')).toBeVisible();
   await page.getByRole('link',{name:'チケットデータ出力へ'}).click();
+  await expect(page.getByRole('heading',{name:'QR資格の発行'})).toBeVisible();
   await page.reload();
   await expect(page.locator('td').getByText('QR資格発行済み',{exact:true})).toHaveCount(8);
   await expect(page.getByRole('button',{name:'選択したお客様のQR資格を発行'})).toBeDisabled();

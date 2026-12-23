@@ -386,6 +386,9 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   /** 一覧の行を組み立て、選択変更で通信しない。 */
   function render() {
     if(disposed)return;
+    const previousList=element.querySelector<HTMLElement>('.assignment-table-scroll');
+    const previousTop=previousList?.scrollTop??0;
+    const previousLeft=previousList?.scrollLeft??0;
     element.replaceChildren(el('h2','',title));
     if(locked){element.append(el('p','notice','この端末の認可状態が変わりました。公演詳細から開き直してください。'));return;}
     if(!snapshot){
@@ -402,6 +405,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     }
     element.append(summary);
     const actions=el('div','stack');
+    const filters=el('div','stack');
     if(mode==='assignment'){
       const tabs=el('div','assignment-tabs');
       tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','席設定対象');
@@ -417,7 +421,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
         tabButton.setAttribute('role','tab');tabButton.setAttribute('aria-selected',String(tab===value));
         tabButton.disabled=busy||Boolean(pending);tabs.append(tabButton);
       }
-      actions.append(tabs);
+      filters.append(tabs);
     }
     if(mode==='assignment'&&tab==='unassigned'){
       const picker=el('select');picker.setAttribute('aria-label','表示する対象');
@@ -426,7 +430,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       }
       picker.value=filter;picker.disabled=busy||Boolean(pending);
       picker.addEventListener('change',()=>{filter=picker.value as typeof filter;render();});
-      const label=el('label','field','表示する対象');label.append(picker);actions.append(label);
+      const label=el('label','field','表示する対象');label.append(picker);filters.append(label);
     }
     const candidatesNow=candidates();
     const units:ReturnType<typeof buyerSeatUnits>=mode==='assignment'&&tab==='unassigned'?buyerSeatUnits(snapshot.rows):new Map();
@@ -476,7 +480,8 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     if(mode==='assignment'&&tab==='assigned'&&active.some(row=>row.issued)){
       actions.append(el('p','muted','発券済みのお客様を席未設定に戻す場合は、お客様対応状況の不参加処理を使用します。'));
     }
-    element.append(actions);
+    if(mode==='assignment')element.append(filters);
+    else element.append(actions);
     const table=el('table','assignment-table'),header=el('thead'),headerRow=el('tr');
     const selectionHeader=el('th');
     selectionHeader.scope='col';
@@ -549,8 +554,12 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     const list=shown.length?scroll:el('p','muted','この条件に合うお客様はいません。');
     if(mode==='assignment'){
       const layout=el('div','assignment-map-layout');
-      layout.append(seatCanvas.element,list);
+      const customerColumn=el('div','assignment-customer-column stack');
+      customerColumn.append(list,actions);
+      layout.append(customerColumn,seatCanvas.element);
       element.append(layout);
+      scroll.scrollTop=previousTop;
+      scroll.scrollLeft=previousLeft;
       renderMap();
     }else element.append(list);
   }

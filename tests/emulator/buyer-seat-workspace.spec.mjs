@@ -19,6 +19,11 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await page.goto('http://127.0.0.1:4181/tests/emulator/assignment-ticket-review.html?buyers=1');
   await expect(page.getByRole('heading',{name:'お客様の席を設定'})).toBeVisible({timeout:60000});
   await page.getByRole('combobox',{name:'表示する対象'}).selectOption('all');
+  const listBounds=await page.locator('.assignment-table').boundingBox();
+  const mapBounds=await page.locator('.assignment-seat-map').boundingBox();
+  const filterBounds=await page.getByRole('combobox',{name:'表示する対象'}).boundingBox();
+  expect(listBounds.y).toBeGreaterThan(filterBounds.y);
+  expect(listBounds.x<mapBounds.x||listBounds.y<mapBounds.y).toBeTruthy();
   const beforePreview=businessRequests.length;
   await page.getByRole('checkbox',{name:'架空山田（4席）を選択'}).check();
   await expect(page.getByText('4人を選択中')).toBeVisible();
