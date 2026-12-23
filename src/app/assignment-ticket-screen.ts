@@ -594,8 +594,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       const customerColumn=el('div','assignment-customer-column stack');
       if(tab==='unassigned'){
         const heading=el('h3','','未配置のお客様');
-        const hint=el('p','muted assignment-drag-hint','購入者名を座席へドラッグして配置することもできます。');
-        customerColumn.append(heading,hint,list,actions);
+        customerColumn.append(heading,list,actions);
       }else customerColumn.append(list,actions);
       layout.append(customerColumn,seatCanvas.element);
       if(tab==='unassigned')layout.append(renderDraftList());

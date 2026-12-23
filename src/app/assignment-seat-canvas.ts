@@ -4,7 +4,7 @@ import type { ManagementSnapshot } from '../adapters/firebase/assignment-ticket-
 import type { CellKind } from '../domain/seats/types.ts';
 import { displayNumber } from '../domain/seats/validation.ts';
 import { formatSeatDisplayName } from '../domain/seats/display-name.ts';
-import { button,el } from './dom.ts';
+import { button,el,helpPopover } from './dom.ts';
 import { createSeatGrid } from './seat-grid.ts';
 import { mountSeatCanvasNavigation } from './seat-canvas-navigation.ts';
 import type { SeatCanvasView } from './seat-canvas-navigation.ts';
@@ -46,7 +46,9 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     const previous=element.querySelector<HTMLElement>('.seat-canvas');
     const previousView=previous?.dataset.sectionId?views.get(previous.dataset.sectionId):undefined;
     if(previous?.isConnected&&previousView){previousView.left=previous.scrollLeft;previousView.top=previous.scrollTop;}
-    element.replaceChildren(el('h3','','座席表'));
+    const heading=el('div','assignment-map-heading');
+    heading.append(el('h3','','座席表'));
+    element.replaceChildren(heading);
     const models=[...snapshot.layout.sections].sort((a,b)=>a.section.displayOrder-b.section.displayOrder);
     const model=models.find(item=>item.section.sectionId===sectionId)??models[0];
     if(!model){element.append(el('p','muted','確定済みの座席表がありません。'));return;}
@@ -77,14 +79,19 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     const guide=el('p','muted',target
       ? revisionMode?'移動先の空席、または交換先の席を選んでください。':proposal.some(row=>row.personId===target.personId)?'移動先の空席を選んでください。':'空席をクリックして配置してください。'
       : revisionMode?'席替えするお客様の設定済み席を選んでください。':'一覧で配置するお客様を選び、空席をクリックしてください。割当予定席を選ぶと席を変更できます。');
+    const helpContent=el('div','assignment-map-help-content');
+    helpContent.append(legend,guide);
+    if(!revisionMode)helpContent.append(el('p','muted','PCでは購入者名や配置予定席を空席へドラッグできます。'));
+    const {trigger,help}=helpPopover('座席表の見方・操作方法','座席表の見方・操作方法',helpContent);
     if(selectionDisplay){
       const selection=el('div','assignment-current-selection assignment-selection-'+selectionDisplay.state);
       selection.setAttribute('role','status');
       selection.setAttribute('aria-label','選択中のお客様');
       selection.append(el('span','',selectionDisplay.heading),el('strong','',selectionDisplay.label));
-      element.append(selection);
+      heading.append(selection);
     }
-    element.append(field,legend,guide);
+    heading.append(trigger,help);
+    element.append(field);
     const {canvas,map}=createSeatGrid(section,cell=>{
       const seat=cell.seatId?seatsById.get(cell.seatId):undefined;
       const line=section.lineSettings[section.axis==='horizontal'?cell.row:cell.column];

@@ -28,6 +28,26 @@ export function button(
   return node;
 }
 
+/** アイコンから開閉する、キーボードとタッチに対応した説明用ポップオーバーを作る。 */
+export function helpPopover(label: string, titleText: string, content: HTMLElement, icon = '?') {
+  const trigger = el('button', 'help-trigger');
+  trigger.type = 'button';
+  trigger.setAttribute('aria-label', label);
+  const glyph = el('span', '', icon);
+  glyph.setAttribute('aria-hidden', 'true');
+  trigger.append(glyph);
+
+  const help = el('section', 'help-popover');
+  help.id = `help-${crypto.randomUUID()}`;
+  const title = el('h3', '', titleText);
+  title.id = `${help.id}-title`;
+  help.setAttribute('popover', 'auto');
+  help.setAttribute('aria-labelledby', title.id);
+  trigger.setAttribute('popovertarget', help.id);
+  help.append(title, content);
+  return { trigger, help };
+}
+
 /** ボタンや操作リンクをまとめ、折り返しても共通の間隔を維持する。 */
 export function actionGroup(...actions: HTMLElement[]): HTMLDivElement {
   const group = el('div', 'action-group');

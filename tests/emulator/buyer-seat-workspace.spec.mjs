@@ -31,6 +31,18 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   const other=page.getByRole('checkbox',{name:'架空三郎を選択'});
   const canvas=page.locator('.assignment-seat-map');
   const viewport=canvas.getByRole('region',{name:'座席表の表示範囲'});
+  const helpTrigger=canvas.getByRole('button',{name:'座席表の見方・操作方法'});
+  const help=canvas.locator('.help-popover');
+  await expect(help).not.toBeVisible();
+  const beforeHelp=await viewport.boundingBox();
+  await helpTrigger.click();
+  await expect(help).toBeVisible();
+  await expect(help).toContainText('今回の割当予定');
+  await expect(help).toContainText('PCでは購入者名や配置予定席');
+  expect((await viewport.boundingBox()).height).toBe(beforeHelp.height);
+  await helpTrigger.click();
+  await expect(help).not.toBeVisible();
+
   const zoomIn=canvas.getByRole('button',{name:'座席表を拡大'});
   const zoomOut=canvas.getByRole('button',{name:'座席表を縮小'});
   // ボタンへスクロールした後、縮小・拡大で表示枠と操作位置が変わらないことを確認する。
@@ -89,7 +101,18 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await expect(draft.locator('tbody tr')).toHaveCount(4);
   const plannedSeat=canvas.getByRole('button',{name:/A-1 今回の割当予定/});
   if(testInfo.project.name==='desktop'){
-    await draft.getByRole('row').filter({hasText:'架空山田1'}).dragTo(canvas.getByRole('button',{name:/B-2 空席/}));
+    const draftName=draft.getByRole('cell',{name:'架空山田1',exact:true});
+    const destination=canvas.getByRole('button',{name:/B-2 空席/});
+    // ドラッグ元と移動先をあらかじめ表示し、移動先の自動スクロールで元の座標を失わないようにする。
+    await draftName.scrollIntoViewIfNeeded();
+    await destination.scrollIntoViewIfNeeded();
+    const sourceBox=await draftName.boundingBox();
+    const destinationBox=await destination.boundingBox();
+    const middle=(Math.min(sourceBox.y,destinationBox.y)+Math.max(sourceBox.y+sourceBox.height,destinationBox.y+destinationBox.height))/2;
+    await page.evaluate(y=>window.scrollBy({top:y-window.innerHeight/2,behavior:'instant'}),middle);
+    await expect(draftName).toBeInViewport();
+    await expect(destination).toBeInViewport();
+    await draftName.dragTo(destination);
     await expect(canvas.getByRole('button',{name:/B-2 今回の割当予定 架空山田1/})).toBeVisible();
     await canvas.getByRole('button',{name:/B-2 今回の割当予定/}).dragTo(canvas.getByRole('button',{name:/A-1 空席/}));
   }
