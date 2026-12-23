@@ -154,15 +154,6 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     return unit&&unit.length===selected.size&&unit.every(row=>selected.has(row.personId))?unit:undefined;
   }
 
-  /** 購入者の初回配置を開始し、座席表へ案内する。 */
-  function beginManualPlacement() {
-    activePersonId=undefined;
-    seatCanvas.clearSelection();
-    feedback.show('');
-    renderMap();
-    seatCanvas.element.scrollIntoView({block:'nearest'});
-  }
-
   /** 選択中の購入者の未配置者、または個別変更者を取得する。 */
   function targetPerson() {
     if(activePersonId&&proposal.some(row=>row.personId===activePersonId))return activePersonId;
@@ -451,7 +442,6 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       seatCanvas.clearSelection();
       if(proposal.length){proposal=proposal.filter(row=>selected.has(row.personId));render();}else{updateSelection();renderMap();}
     });
-    const manualButton=button('席を選択',beginManualPlacement,'button secondary');
     const planButton=button('一括割当案を作成',prepare,'button secondary');
     const execute=button(mode==='assignment'?'席設定を確定':'選択したお客様のQR資格を発行',confirm);
     const saveDraftButton=button('下書きを保存',()=>{void saveLocalDraft()},'button secondary');
@@ -465,7 +455,6 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       selectAll.indeterminate=visibleSelected>0&&visibleSelected<candidatesNow.length;
       selectAll.disabled=busy||Boolean(pending)||!candidatesNow.length;
       for(const [personId,checkbox] of rowCheckboxes)checkbox.checked=selected.has(personId);
-      manualButton.disabled=busy||Boolean(pending)||!selectedUnit();
       planButton.disabled=busy||Boolean(pending)||!selected.size;
       execute.disabled=busy||Boolean(pending)||(mode==='assignment'?!proposal.length:!selected.size);
       refresh.disabled=busy||Boolean(pending);
@@ -481,7 +470,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       checkButton.disabled=retry.disabled=back.disabled=busy;
       actions.append(actionGroup(checkButton,retry,back));
     }else{
-      actions.append(mode==='assignment'?(tab==='assigned'?actionGroup(refresh):actionGroup(manualButton,planButton,saveDraftButton,execute,refresh)):actionGroup(execute,refresh));
+      actions.append(mode==='assignment'?(tab==='assigned'?actionGroup(refresh):actionGroup(planButton,saveDraftButton,execute,refresh)):actionGroup(execute,refresh));
     }
     actions.append(status);
     if(mode==='assignment'&&tab==='assigned'&&active.some(row=>row.issued)){

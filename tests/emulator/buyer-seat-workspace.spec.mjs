@@ -25,7 +25,6 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   const canvas=page.locator('.assignment-seat-map');
   const purchaseRow=page.getByRole('row').filter({has:page.getByRole('checkbox',{name:'架空山田（4席）を選択'})});
   await expect(purchaseRow.getByRole('cell',{name:'4席',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'席を選択',exact:true}).click();
   const current=canvas.getByRole('status',{name:'選択中のお客様'});
   await expect(current).toContainText('架空山田');
   await expect(current).toContainText('0 / 4席');
