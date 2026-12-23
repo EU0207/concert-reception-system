@@ -10,12 +10,23 @@ import { mountSeatCanvasNavigation } from './seat-canvas-navigation.ts';
 import type { SeatCanvasView } from './seat-canvas-navigation.ts';
 
 type Target={personId:string;seatId:string};
-export type SelectionDisplay={state:'single'|'multiple'|'none';label:string};
+export type SelectionDisplay={state:'single'|'multiple'|'none'|'complete';heading:string;label:string};
+const dragType='application/x-concert-assignment-person';
 const cellLabels={unset:'未',seat:'席',gap:'欠番',space:'空間',aisle:'通路'} satisfies Record<CellKind,string>;
 const legends=[['available','空席'],['confirmed','設定済み'],['planned','今回の割当予定'],['unavailable','割当対象外']] as const;
 
+/** 割当対象をドラッグ元へ設定し、他の種類のデータとは区別する。 */
+export function enableAssignmentDrag(element:HTMLElement,personId:string) {
+  element.draggable=true;
+  element.addEventListener('dragstart',event=>{
+    if(!event.dataTransfer)return;
+    event.dataTransfer.setData(dragType,personId);
+    event.dataTransfer.effectAllowed='move';
+  });
+}
+
 /** 区画・倍率と表示位置を保持しながら、現在の座席表の状態を描画する。 */
-export function createAssignmentSeatCanvas(onClearSelection:()=>void) {
+export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerson:(personId:string,seatId:string)=>void) {
   const element=el('section','seat-section stack assignment-seat-map');
   const views=new Map<string,SeatCanvasView>();
   let sectionId:string|undefined;
@@ -64,14 +75,13 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void) {
     const seatsById=new Map(seats.map(seat=>[seat.seatId,seat]));
     const target=targetPersonId?people.get(targetPersonId):undefined;
     const guide=el('p','muted',target
-      ? target.customerLabel+'さんの席を選択中です。'+(revisionMode?'移動先の空席、または交換先の席を選んでください。':'変更先・割当先の空席を選んでください。')
-      : revisionMode?'席替えするお客様の設定済み席を選んでください。':'割当予定席を選択すると空席へ変更できます。席を設定する場合は購入者を1組選択してください。');
+      ? revisionMode?'移動先の空席、または交換先の席を選んでください。':proposal.some(row=>row.personId===target.personId)?'移動先の空席を選んでください。':'空席をクリックして配置してください。'
+      : revisionMode?'席替えするお客様の設定済み席を選んでください。':'一覧で配置するお客様を選び、空席をクリックしてください。割当予定席を選ぶと席を変更できます。');
     if(selectionDisplay){
       const selection=el('div','assignment-current-selection assignment-selection-'+selectionDisplay.state);
       selection.setAttribute('role','status');
       selection.setAttribute('aria-label','選択中のお客様');
-      const heading=selectionDisplay.state==='multiple'?'複数選択中':selectionDisplay.state==='none'?'未選択':'選択中';
-      selection.append(el('span','',heading),el('strong','',selectionDisplay.label));
+      selection.append(el('span','',selectionDisplay.heading),el('strong','',selectionDisplay.label));
       element.append(selection);
     }
     element.append(field,legend,guide);
@@ -103,6 +113,23 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void) {
       tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.customerLabel:''}`);
       tile.setAttribute('aria-pressed',String(cell.cellId===selectedCellId));
       tile.title=stateLabel+(person?' ／ '+person.customerLabel:'');
+      if(!disabled&&!revisionMode&&plannedPerson)enableAssignmentDrag(tile,plannedPerson);
+      if(!disabled&&!revisionMode&&seat&&state==='available'){
+        tile.addEventListener('dragover',event=>{
+          if(!event.dataTransfer?.types.includes(dragType))return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect='move';
+          tile.classList.add('assignment-drop-target');
+        });
+        tile.addEventListener('dragleave',event=>{if(!(event.relatedTarget instanceof Node)||!tile.contains(event.relatedTarget))tile.classList.remove('assignment-drop-target');});
+        tile.addEventListener('drop',event=>{
+          tile.classList.remove('assignment-drop-target');
+          const personId=event.dataTransfer?.getData(dragType);
+          if(!personId)return;
+          event.preventDefault();
+          onDropPerson(personId,seat.seatId);
+        });
+      }
       if(person){
         for(const nameLine of formatSeatDisplayName(person.displayName).lines)tile.append(el('span','',nameLine));
       }else if(seat||number)tile.append(el('span','',stateLabel));

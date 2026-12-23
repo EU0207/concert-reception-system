@@ -2,7 +2,7 @@
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 
-test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',async({page})=>{
+test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',async({page},testInfo)=>{
   test.setTimeout(90000);
   const businessRequests=[];
   page.on('websocket',socket=>{
@@ -25,49 +25,71 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   expect(listBounds.y).toBeGreaterThan(filterBounds.y);
   expect(listBounds.x<mapBounds.x||listBounds.y<mapBounds.y).toBeTruthy();
   const beforePreview=businessRequests.length;
-  await page.getByRole('checkbox',{name:'架空山田（4席）を選択'}).check();
-  await expect(page.getByText('4人を選択中')).toBeVisible();
-  const canvas=page.locator('.assignment-seat-map');
-  const purchaseRow=page.getByRole('row').filter({has:page.getByRole('checkbox',{name:'架空山田（4席）を選択'})});
-  await expect(purchaseRow.getByRole('cell',{name:'4席',exact:true})).toBeVisible();
-  const current=canvas.getByRole('status',{name:'選択中のお客様'});
-  await expect(current).toContainText('架空山田');
-  await expect(current).toContainText('0 / 4席');
+  const unassigned=page.locator('.assignment-customer-column');
+  const purchaseRow=unassigned.getByRole('row').filter({hasText:'架空山田'});
+  const purchase=page.getByRole('checkbox',{name:'架空山田（4席）を選択'});
   const other=page.getByRole('checkbox',{name:'架空三郎を選択'});
+  const canvas=page.locator('.assignment-seat-map');
+  const current=canvas.getByRole('status',{name:'選択中のお客様'});
+  const draft=page.locator('.assignment-draft-table');
+  await purchase.check();
+  await expect(current).toContainText('架空山田1');
+  await expect(current).toContainText('1 / 4席');
   await other.check();
   await expect(current).toHaveClass(/assignment-selection-multiple/);
-  await expect(current).toContainText('複数選択中');
-  await expect(current).toContainText('2組・5席');
+  await expect(current).toContainText('2組・残り 5席');
   await canvas.getByRole('combobox',{name:'表示する区画'}).selectOption({label:'2階 バルコニー'});
-  await expect(current).toContainText('2組・5席');
+  await expect(current).toContainText('架空山田1');
   await canvas.getByRole('combobox',{name:'表示する区画'}).selectOption({label:'1階 ホール'});
-  await other.uncheck();
-  await expect(current).toHaveClass(/assignment-selection-single/);
-  await expect(current).toContainText('架空山田');
-  await page.getByRole('checkbox',{name:'架空山田（4席）を選択'}).uncheck();
-  await expect(current).toHaveClass(/assignment-selection-none/);
+  await canvas.locator('.seat-stage-label').click();
   await expect(current).toContainText('未選択');
-  await page.getByRole('checkbox',{name:'架空山田（4席）を選択'}).check();
-  for(let i=1;i<=4;i++){
-    await canvas.getByRole('button',{name:new RegExp('A-'+i+' 空席')}).click();
+  await expect(purchase).not.toBeChecked();
+  await expect(other).not.toBeChecked();
+  let firstIndex=1;
+  if(testInfo.project.name==='desktop'){
+    await purchaseRow.dragTo(canvas.getByRole('button',{name:/A-1 空席/}));
+    await expect(draft.locator('tbody tr')).toHaveCount(1);
+    await expect(current).toContainText('架空山田2');
+    firstIndex=2;
+  }else await purchase.check();
+  await other.check();
+  for(let i=firstIndex;i<=4;i++){
+    const empty=canvas.getByRole('button',{name:new RegExp('A-'+i+' 空席')});
+    await expect(current).toContainText('架空山田'+i);
     await expect(current).toContainText(i+' / 4席');
+    await empty.click();
+    await expect(draft.locator('tbody tr')).toHaveCount(i);
+    if(i<4)await expect(purchaseRow).toContainText((4-i)+' / 4席');
   }
-  await expect(purchaseRow).toContainText('A-1 他');
-  await page.getByRole('button',{name:'一括割当案を作成'}).click();
-  for(let i=1;i<=4;i++)await expect(canvas.getByRole('button',{name:new RegExp('A-'+i+' 今回の割当予定 架空山田'+i)})).toBeVisible();
+  await expect(purchaseRow).toHaveCount(0);
+  await expect(current).toContainText('架空三郎');
+  await canvas.getByRole('button',{name:/B-1 空席/}).click();
+  await expect(current).toContainText('配置完了');
+  await expect(other).toHaveCount(0);
+  await draft.getByRole('row').filter({hasText:'架空三郎'}).getByRole('button',{name:'配置を戻す'}).click();
+  await expect(other).toBeVisible();
+  await expect(draft.locator('tbody tr')).toHaveCount(4);
   const plannedSeat=canvas.getByRole('button',{name:/A-1 今回の割当予定/});
+  if(testInfo.project.name==='desktop'){
+    await draft.getByRole('row').filter({hasText:'架空山田1'}).dragTo(canvas.getByRole('button',{name:/B-2 空席/}));
+    await expect(canvas.getByRole('button',{name:/B-2 今回の割当予定 架空山田1/})).toBeVisible();
+    await canvas.getByRole('button',{name:/B-2 今回の割当予定/}).dragTo(canvas.getByRole('button',{name:/A-1 空席/}));
+  }
+  for(let i=1;i<=4;i++)await expect(canvas.getByRole('button',{name:new RegExp('A-'+i+' 今回の割当予定 架空山田'+i)})).toBeVisible();
   await plannedSeat.click();
   await expect(plannedSeat).toHaveAttribute('aria-pressed','true');
   await plannedSeat.click();
   await expect(canvas.locator('.seat-tile[aria-pressed=true]')).toHaveCount(0);
+  await expect(current).toContainText('未選択');
   await plannedSeat.click();
   await canvas.locator('.seat-stage-label').click();
   await expect(canvas.locator('.seat-tile[aria-pressed=true]')).toHaveCount(0);
-  await expect(purchaseRow).toContainText('A-1 他');
-  await expect(current).toContainText('4 / 4席');
+  await expect(current).toContainText('未選択');
+  await expect(draft.locator('tbody tr')).toHaveCount(4);
   await plannedSeat.click();
   await canvas.getByRole('combobox',{name:'表示する区画'}).selectOption({label:'2階 バルコニー'});
   await canvas.locator('.seat-tile.assignment-map-available').first().click();
+  await expect(page.getByText('連席になっていない配置があります。確定前にご確認ください。')).toBeVisible();
   await page.getByRole('button',{name:'席設定を確定',exact:true}).click();
   await expect(page.getByRole('dialog')).toContainText('連席を確保できていないお客様がいます。');
   expect(businessRequests.length).toBe(beforePreview);
