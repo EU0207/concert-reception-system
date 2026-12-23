@@ -5,7 +5,7 @@ import { availableGeneralSeatIds,buyerSeatUnits,planBuyerSeats,buyerSeatWarnings
 import { formatSeatDisplayName } from '../domain/seats/display-name.ts';
 import { displayNumber } from '../domain/seats/validation.ts';
 import { actionGroup,button,el,formError,showDialog } from './dom.ts';
-import { createAssignmentSeatCanvas } from './assignment-seat-canvas.ts';
+import { createAssignmentSeatCanvas,type SelectionDisplay } from './assignment-seat-canvas.ts';
 
 type Port=ReturnType<typeof createAssignmentTicketPort>;
 type Selection={personId:string;seatId:string};
@@ -252,15 +252,21 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     },revisionKind==='clearSeat'?'button danger':'button primary')],'入力に戻る');
   }
 
-  /** 座席表の端に表示する購入者名と配置数を取得する。 */
-  function selectionLabel() {
+  /** 座席表の端に表示する選択状態と配置数を取得する。 */
+  function selectionLabel():SelectionDisplay {
     const unit=selectedUnit();
     if(unit?.length){
       const placed=unit.filter(row=>proposal.some(item=>item.personId===row.personId)).length;
       const first=snapshot?.rows.find(row=>row.personId===unit[0]!.personId);
-      return (unit.length>1?unit[0]!.buyerName:first?.customerLabel??unit[0]!.buyerName)+'　'+placed+' / '+unit.length+'席';
+      return {state:'single',label:(unit.length>1?unit[0]!.buyerName:first?.customerLabel??unit[0]!.buyerName)+'　'+placed+' / '+unit.length+'席'};
     }
-    return snapshot?.rows.find(row=>row.personId===activePersonId)?.customerLabel;
+    if(selected.size&&snapshot){
+      const units=buyerSeatUnits(snapshot.rows);
+      const count=new Set([...selected].map(id=>units.get(id)??id)).size;
+      return {state:'multiple',label:count+'組・'+selected.size+'席'};
+    }
+    const active=snapshot?.rows.find(row=>row.personId===activePersonId);
+    return active?{state:'single',label:active.customerLabel}:{state:'none',label:'お客様を選択してください'};
   }
 
   /** 取得済み座席と端末上の割当案だけを使って描画する。 */

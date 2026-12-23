@@ -508,6 +508,18 @@ p {
   color: #205b55;
   box-shadow: 0 2px 7px #205b5520;
 }
+.assignment-selection-multiple {
+  border-color: #b6a2d2;
+  background: #f0e9fa;
+  color: #5b3781;
+  box-shadow: 0 2px 7px #5b378120;
+}
+.assignment-selection-none {
+  border-color: #dce2d8;
+  background: #f6f7f5;
+  color: #69766b;
+  box-shadow: none;
+}
 .assignment-current-selection span { font-size: .8rem; }
 .assignment-map-legend { display: flex; flex-wrap: wrap; gap: 8px; }
 .assignment-legend-item { padding: 4px 8px; border: 1px solid; border-radius: 6px; font-size: .8rem; }

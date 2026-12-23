@@ -10,6 +10,7 @@ import { mountSeatCanvasNavigation } from './seat-canvas-navigation.ts';
 import type { SeatCanvasView } from './seat-canvas-navigation.ts';
 
 type Target={personId:string;seatId:string};
+export type SelectionDisplay={state:'single'|'multiple'|'none';label:string};
 const cellLabels={unset:'未',seat:'席',gap:'欠番',space:'空間',aisle:'通路'} satisfies Record<CellKind,string>;
 const legends=[['available','空席'],['confirmed','設定済み'],['planned','今回の割当予定'],['unavailable','割当対象外']] as const;
 
@@ -30,7 +31,7 @@ export function createAssignmentSeatCanvas() {
 
   /** 保存済みの状態と確定前の案を重ね、選択可能な席を表示する。 */
   function render(snapshot:ManagementSnapshot,proposal:readonly Target[],targetPersonId:string|undefined,
-    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false,selectionLabel?:string) {
+    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false,selectionDisplay?:SelectionDisplay) {
     const previous=element.querySelector<HTMLElement>('.seat-canvas');
     const previousView=previous?.dataset.sectionId?views.get(previous.dataset.sectionId):undefined;
     if(previous?.isConnected&&previousView){previousView.left=previous.scrollLeft;previousView.top=previous.scrollTop;}
@@ -51,7 +52,7 @@ export function createAssignmentSeatCanvas() {
     sectionChoice.addEventListener('change',()=>{
       sectionId=sectionChoice.value;
       selectedCellId=undefined;
-      render(snapshot,proposal,targetPersonId,disabled,onSeat,revisionMode);
+      render(snapshot,proposal,targetPersonId,disabled,onSeat,revisionMode,selectionDisplay);
     });
     const field=el('label','seat-field','区画');
     field.append(sectionChoice);
@@ -65,11 +66,12 @@ export function createAssignmentSeatCanvas() {
     const guide=el('p','muted',target
       ? target.customerLabel+'さんの席を選択中です。'+(revisionMode?'移動先の空席、または交換先の席を選んでください。':'変更先・割当先の空席を選んでください。')
       : revisionMode?'席替えするお客様の設定済み席を選んでください。':'割当予定席を選択すると空席へ変更できます。席を設定する場合は購入者を1組選択してください。');
-    if(selectionLabel){
-      const selection=el('div','assignment-current-selection');
+    if(selectionDisplay){
+      const selection=el('div','assignment-current-selection assignment-selection-'+selectionDisplay.state);
       selection.setAttribute('role','status');
       selection.setAttribute('aria-label','選択中のお客様');
-      selection.append(el('span','','選択中'),el('strong','',selectionLabel));
+      const heading=selectionDisplay.state==='multiple'?'複数選択中':selectionDisplay.state==='none'?'未選択':'選択中';
+      selection.append(el('span','',heading),el('strong','',selectionDisplay.label));
       element.append(selection);
     }
     element.append(field,legend,guide);

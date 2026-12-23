@@ -29,6 +29,21 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   const current=canvas.getByRole('status',{name:'選択中のお客様'});
   await expect(current).toContainText('架空山田');
   await expect(current).toContainText('0 / 4席');
+  const other=page.getByRole('checkbox',{name:'架空三郎を選択'});
+  await other.check();
+  await expect(current).toHaveClass(/assignment-selection-multiple/);
+  await expect(current).toContainText('複数選択中');
+  await expect(current).toContainText('2組・5席');
+  await canvas.getByRole('combobox',{name:'表示する区画'}).selectOption({label:'2階 バルコニー'});
+  await expect(current).toContainText('2組・5席');
+  await canvas.getByRole('combobox',{name:'表示する区画'}).selectOption({label:'1階 ホール'});
+  await other.uncheck();
+  await expect(current).toHaveClass(/assignment-selection-single/);
+  await expect(current).toContainText('架空山田');
+  await page.getByRole('checkbox',{name:'架空山田（4席）を選択'}).uncheck();
+  await expect(current).toHaveClass(/assignment-selection-none/);
+  await expect(current).toContainText('未選択');
+  await page.getByRole('checkbox',{name:'架空山田（4席）を選択'}).check();
   for(let i=1;i<=4;i++){
     await canvas.getByRole('button',{name:new RegExp('A-'+i+' 空席')}).click();
     await expect(current).toContainText(i+' / 4席');
