@@ -404,10 +404,10 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     }
     if(mode==='ticket')element.append(el('h3','','QR資格の発行'));
     const active=snapshot.rows.filter(row=>row.active);
-    const summary=el('div','assignment-summary');
+    const summary=el('dl','assignment-summary');
     for(const [label,count] of [['来場予定',active.length],['席設定済み',active.filter(row=>row.seatId!=='none').length],
       ['QR資格発行済み',active.filter(row=>row.issued).length]] as const){
-      const item=el('div','assignment-count');item.append(el('span','muted',label),el('strong','',String(count)));summary.append(item);
+      const item=el('div','assignment-count');item.append(el('dt','muted',label),el('dd','',String(count)));summary.append(item);
     }
     element.append(summary);
     const actions=el('div','stack');
