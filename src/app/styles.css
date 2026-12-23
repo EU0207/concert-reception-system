@@ -530,6 +530,7 @@ p {
 .assignment-seat-map .seat-tile.assignment-map-planned { background: #fff1cf; color: #76500b; border-color: #c58c2e; }
 .assignment-legend-item.assignment-map-unavailable,
 .assignment-seat-map .seat-tile.cell-seat.assignment-map-unavailable { background: #eeefed; color: #566059; border-color: #b0b9ae; }
+.assignment-seat-map .seat-tile:not([data-seat-id]) { pointer-events: none; }
 .assignment-seat-map .seat-tile:disabled { opacity: 1; cursor: default; }
 .assignment-seat-map .seat-tile[aria-pressed='true'] { border-color: #205b55; box-shadow: inset 0 0 0 2px #205b55; }
 @media(max-width: 960px) {

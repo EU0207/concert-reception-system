@@ -15,7 +15,7 @@ const cellLabels={unset:'未',seat:'席',gap:'欠番',space:'空間',aisle:'通�
 const legends=[['available','空席'],['confirmed','設定済み'],['planned','今回の割当予定'],['unavailable','割当対象外']] as const;
 
 /** 区画・倍率と表示位置を保持しながら、現在の座席表の状態を描画する。 */
-export function createAssignmentSeatCanvas() {
+export function createAssignmentSeatCanvas(onClearSelection:()=>void) {
   const element=el('section','seat-section stack assignment-seat-map');
   const views=new Map<string,SeatCanvasView>();
   let sectionId:string|undefined;
@@ -89,6 +89,11 @@ export function createAssignmentSeatCanvas() {
       const person=assigned??plannedRow;
       const tile=button(label,()=>{
         if(!seat)return;
+        if(selectedCellId===cell.cellId){
+          clearSelection();
+          onClearSelection();
+          return;
+        }
         selectedCellId=cell.cellId;
         onSeat(seat.seatId);
       },`seat-tile cell-${cell.kind} assignment-map-${state}`);
@@ -102,6 +107,12 @@ export function createAssignmentSeatCanvas() {
         for(const nameLine of formatSeatDisplayName(person.displayName).lines)tile.append(el('span','',nameLine));
       }else if(seat||number)tile.append(el('span','',stateLabel));
       return tile;
+    });
+    // 舞台・通路などの席以外を押したときは、配置案を残して選択枠だけを解除する。
+    canvas.addEventListener('click',event=>{
+      if(disabled||!(event.target instanceof Element)||event.target.closest('[data-seat-id]'))return;
+      clearSelection();
+      onClearSelection();
     });
     const view=views.get(section.sectionId)??{scale:1,left:0,top:0};
     views.set(section.sectionId,view);

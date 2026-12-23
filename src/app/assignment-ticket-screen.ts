@@ -23,7 +23,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   let selected=new Set<string>();
   let proposal:Selection[]=[];
   let savedProposal='[]';
-  const seatCanvas=createAssignmentSeatCanvas();
+  const seatCanvas=createAssignmentSeatCanvas(clearSeatFocus);
   let activePersonId:string|undefined;
   let pending:Pending|undefined;
   let latestReceipt:BatchReceipt|undefined;
@@ -166,8 +166,15 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   /** 選択中の購入者の未配置者、または個別変更者を取得する。 */
   function targetPerson() {
     if(activePersonId&&proposal.some(row=>row.personId===activePersonId))return activePersonId;
-    return selectedUnit()?.find(row=>!proposal.some(item=>item.personId===row.personId))?.personId
-      ??(selected.size===1?[...selected][0]:undefined);
+    return selectedUnit()?.find(row=>!proposal.some(item=>item.personId===row.personId))?.personId;
+  }
+
+  /** 座席の選択と変更対象を解除し、一覧での購入者選択と配置案は保持する。 */
+  function clearSeatFocus() {
+    activePersonId=undefined;
+    revisionPersonId=undefined;
+    feedback.show('');
+    renderMap();
   }
 
   /** 割当予定席を選び、続いて空席を押すと端末内の案を変更する。 */
@@ -177,7 +184,9 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     if(planned){activePersonId=planned.personId;renderMap();return;}
     const personId=targetPerson();
     if(!personId||!snapshot.rows.some(row=>row.personId===personId&&row.active&&!row.issued&&row.seatId==='none')){
+      seatCanvas.clearSelection();
       feedback.show('先に変更する割当予定席、または席を設定する購入者を1組選択してください。');
+      renderMap();
       return;
     }
     const occupied=new Set(snapshot.rows.filter(row=>row.seatId!=='none').map(row=>row.seatId));
@@ -199,7 +208,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     if(!snapshot||busy||pending||locked)return;
     const row=snapshot.rows.find(item=>item.active&&item.seatId===seatId);
     if(!revisionPersonId){
-      if(!row){feedback.show('席替えをするお客様の席を選択してください。');return;}
+      if(!row){seatCanvas.clearSelection();feedback.show('席替えをするお客様の席を選択してください。');renderMap();return;}
       selectRevisionPerson(row.personId);return;
     }
     const current=snapshot.rows.find(item=>item.personId===revisionPersonId);
