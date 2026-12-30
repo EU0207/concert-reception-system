@@ -41,7 +41,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
   }
 
   /** 保存済みの状態と確定前の案を重ね、選択可能な席を表示する。 */
-  function render(snapshot:ManagementSnapshot,proposal:readonly Target[],targetPersonId:string|undefined,
+  function render(snapshot:ManagementSnapshot,proposal:readonly Target[],
     disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false,selectionDisplay?:SelectionDisplay) {
     const previous=element.querySelector<HTMLElement>('.seat-canvas');
     const previousView=previous?.dataset.sectionId?views.get(previous.dataset.sectionId):undefined;
@@ -65,7 +65,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     sectionChoice.addEventListener('change',()=>{
       sectionId=sectionChoice.value;
       selectedCellId=undefined;
-      render(snapshot,proposal,targetPersonId,disabled,onSeat,revisionMode,selectionDisplay);
+      render(snapshot,proposal,disabled,onSeat,revisionMode,selectionDisplay);
     });
     const field=el('label','seat-field','区画');
     field.append(sectionChoice);
@@ -75,13 +75,17 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     const confirmed=new Map(snapshot.rows.filter(row=>row.seatId!=='none').map(row=>[row.seatId,row]));
     const planned=new Map(proposal.map(row=>[row.seatId,row.personId]));
     const seatsById=new Map(seats.map(seat=>[seat.seatId,seat]));
-    const target=targetPersonId?people.get(targetPersonId):undefined;
-    const guide=el('p','muted',target
-      ? revisionMode?'移動先の空席、または交換先の席を選んでください。':proposal.some(row=>row.personId===target.personId)?'移動先の空席を選んでください。':'空席をクリックして配置してください。'
-      : revisionMode?'席替えするお客様の設定済み席を選んでください。':'一覧で配置するお客様を選び、空席をクリックしてください。割当予定席を選ぶと席を変更できます。');
     const helpContent=el('div','assignment-map-help-content');
-    helpContent.append(legend,guide);
-    if(!revisionMode)helpContent.append(el('p','muted','PCでは購入者名や配置予定席を空席へドラッグできます。'));
+    const steps=el('div','assignment-map-help-steps');
+    const instructions=el('ol');
+    for(const text of (revisionMode
+      ? ['席替えするお客様を選ぶ','移動先または交換先の席を選ぶ']
+      : ['お客様リストから対象者を選ぶ','選択中に空席を選ぶ'])){
+      instructions.append(el('li','',text));
+    }
+    steps.append(el('strong','','操作方法'),instructions);
+    helpContent.append(legend,steps);
+    if(!revisionMode)helpContent.append(el('p','','PCではドラッグ＆ドロップで配置することもできます。'));
     const {trigger,help}=helpPopover('座席表の見方・操作方法','座席表の見方・操作方法',helpContent);
     if(selectionDisplay){
       const selection=el('div','assignment-current-selection assignment-selection-'+selectionDisplay.state);

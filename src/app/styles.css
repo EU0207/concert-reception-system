@@ -529,7 +529,9 @@ p {
 .assignment-map-heading .help-popover { width: min(28rem, calc(100vw - 28px)); }
 .assignment-seat-map .assignment-map-heading .help-popover h3 { margin: 0 0 12px; }
 .assignment-map-help-content { display: grid; gap: 10px; }
-.assignment-map-help-content p { margin: 0; color: #263632; font-size: .9rem; line-height: 1.6; }
+.assignment-map-help-content p,
+.assignment-map-help-steps { margin: 0; color: #263632; font-size: .9rem; line-height: 1.6; }
+.assignment-map-help-steps ol { margin: 4px 0 0; padding-inline-start: 1.4rem; }
 .assignment-seat-count { white-space: nowrap; text-align: center; }
 .assignment-current-selection {
   grid-column: 2;

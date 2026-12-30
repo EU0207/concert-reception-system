@@ -38,7 +38,8 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await helpTrigger.click();
   await expect(help).toBeVisible();
   await expect(help).toContainText('今回の割当予定');
-  await expect(help).toContainText('PCでは購入者名や配置予定席');
+  await expect(help.locator('ol li')).toHaveText(['お客様リストから対象者を選ぶ','選択中に空席を選ぶ']);
+  await expect(help).toContainText('PCではドラッグ＆ドロップで配置することもできます。');
   const legendPositions=await help.locator('.assignment-legend-item').evaluateAll(items=>items.map(item=>item.getBoundingClientRect().top));
   expect(new Set(legendPositions).size).toBe(1);
   await expect(help.locator('h3')).toHaveCSS('margin-bottom','12px');

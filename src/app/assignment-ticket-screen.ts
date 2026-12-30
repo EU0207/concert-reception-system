@@ -309,7 +309,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   /** 取得済み座席と端末上の割当案だけを使って描画する。 */
   function renderMap() {
     if(snapshot&&mode==='assignment')seatCanvas.render(snapshot,tab==='assigned'?[]:proposal,
-      tab==='assigned'?revisionPersonId:targetPerson(),busy||Boolean(pending),tab==='assigned'?chooseRevisionSeat:chooseSeat,tab==='assigned',
+      busy||Boolean(pending),tab==='assigned'?chooseRevisionSeat:chooseSeat,tab==='assigned',
       selectionLabel());
   }
 
