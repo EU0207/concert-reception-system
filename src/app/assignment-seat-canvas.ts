@@ -16,12 +16,107 @@ const cellLabels={unset:'未',seat:'席',gap:'欠番',space:'空間',aisle:'通�
 const legends=[['available','空席'],['confirmed','設定済み'],['planned','今回の割当予定'],['unavailable','割当対象外']] as const;
 
 /** 割当対象をドラッグ元へ設定し、他の種類のデータとは区別する。 */
-export function enableAssignmentDrag(element:HTMLElement,personId:string) {
+export function enableAssignmentDrag(element:HTMLElement,personId:string,onDropPerson:(personId:string,seatId:string)=>void) {
   element.draggable=true;
   element.addEventListener('dragstart',event=>{
     if(!event.dataTransfer)return;
     event.dataTransfer.setData(dragType,personId);
     event.dataTransfer.effectAllowed='move';
+  });
+  enableTouchDrag(element,personId,onDropPerson);
+}
+
+/** 長押し後の指の移動を配置に使い、通常のタップとスクロールを維持する。 */
+function enableTouchDrag(element:HTMLElement,personId:string,onDropPerson:(personId:string,seatId:string)=>void) {
+  let touchId:number|undefined;
+  let x=0,y=0;
+  let timer=0,frame=0;
+  let dragging=false;
+  let target:HTMLElement|null=null;
+
+  /** 指の下の割当可能席を目立たせる。 */
+  function updateTarget() {
+    const next=document.elementFromPoint(x,y)?.closest<HTMLElement>('[data-assignment-drop]')??null;
+    if(next===target)return;
+    target?.classList.remove('assignment-drop-target');
+    target=next;
+    target?.classList.add('assignment-drop-target');
+  }
+
+  /** 画面の端まで指を移動すると、画面をスクロールして離れた席にも到達できる。 */
+  function scrollWhileDragging() {
+    if(!dragging||!element.isConnected){reset();return;}
+    const edge=56;
+    const distance=y<edge?-12:y>window.innerHeight-edge?12:0;
+    if(distance)window.scrollBy(0,distance);
+    const pointed=document.elementFromPoint(x,y);
+    const canvas=pointed?.closest<HTMLElement>('.assignment-seat-map .seat-canvas');
+    if(canvas&&!pointed?.closest('[data-assignment-drop]')){
+      const bounds=canvas.getBoundingClientRect();
+      // 空席に指が乗ったら表示を止め、離す位置をずらさない。
+      const movement=(position:number,start:number,end:number)=>position<start+32?-8:position>end-32?8:0;
+      canvas.scrollBy(movement(x,bounds.left,bounds.right),movement(y,bounds.top,bounds.bottom));
+    }
+    updateTarget();
+    frame=requestAnimationFrame(scrollWhileDragging);
+  }
+
+  /** 中断・終了時に見た目と処理を初期状態へ戻す。 */
+  function reset() {
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+    element.classList.remove('assignment-touch-dragging');
+    target?.classList.remove('assignment-drop-target');
+    target=null;
+    touchId=undefined;
+    dragging=false;
+  }
+
+  element.addEventListener('touchstart',event=>{
+    if(event.touches.length!==1||!(event.target instanceof Element)||
+      event.target.closest('input, select, a, button:not(.seat-tile)')){reset();return;}
+    const touch=event.changedTouches[0];
+    if(!touch)return;
+    touchId=touch.identifier;
+    x=touch.clientX;y=touch.clientY;
+    timer=window.setTimeout(()=>{
+      if(!element.isConnected){reset();return;}
+      dragging=true;
+      element.classList.add('assignment-touch-dragging');
+      scrollWhileDragging();
+    },450);
+  },{passive:true});
+
+  element.addEventListener('touchmove',event=>{
+    const touch=Array.from(event.changedTouches).find(item=>item.identifier===touchId);
+    if(!touch)return;
+    if(!dragging){
+      if(event.touches.length!==1||Math.hypot(touch.clientX-x,touch.clientY-y)>8)reset();
+      return;
+    }
+    if(event.touches.length!==1){reset();return;}
+    if(event.cancelable)event.preventDefault();
+    x=touch.clientX;y=touch.clientY;
+    updateTarget();
+  },{passive:false});
+
+  element.addEventListener('touchend',event=>{
+    const touch=Array.from(event.changedTouches).find(item=>item.identifier===touchId);
+    if(!touch)return;
+    if(dragging){
+      if(event.cancelable)event.preventDefault();
+      x=touch.clientX;y=touch.clientY;
+      updateTarget();
+      const seatId=target?.dataset.assignmentDrop;
+      reset();
+      if(seatId)onDropPerson(personId,seatId);
+      return;
+    }
+    reset();
+  },{passive:false});
+  element.addEventListener('touchcancel',reset);
+  element.addEventListener('contextmenu',event=>{
+    if(touchId!==undefined)event.preventDefault();
   });
 }
 
@@ -85,7 +180,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     }
     steps.append(el('strong','','操作方法'),instructions);
     helpContent.append(legend,steps);
-    if(!revisionMode)helpContent.append(el('p','','PCではドラッグ＆ドロップで配置することもできます。'));
+    if(!revisionMode)helpContent.append(el('p','','ドラッグ＆ドロップ（スマートフォンでは長押し）でも配置できます。'));
     const {trigger,help}=helpPopover('座席表の見方・操作方法','座席表の見方・操作方法',helpContent);
     if(selectionDisplay){
       const selection=el('div','assignment-current-selection assignment-selection-'+selectionDisplay.state);
@@ -124,8 +219,9 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
       tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.customerLabel:''}`);
       tile.setAttribute('aria-pressed',String(cell.cellId===selectedCellId));
       tile.title=stateLabel+(person?' ／ '+person.customerLabel:'');
-      if(!disabled&&!revisionMode&&plannedPerson)enableAssignmentDrag(tile,plannedPerson);
+      if(!disabled&&!revisionMode&&plannedPerson)enableAssignmentDrag(tile,plannedPerson,onDropPerson);
       if(!disabled&&!revisionMode&&seat&&state==='available'){
+        tile.dataset.assignmentDrop=seat.seatId;
         tile.addEventListener('dragover',event=>{
           if(!event.dataTransfer?.types.includes(dragType))return;
           event.preventDefault();

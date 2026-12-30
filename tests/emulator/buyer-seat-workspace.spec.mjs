@@ -39,7 +39,7 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await expect(help).toBeVisible();
   await expect(help).toContainText('今回の割当予定');
   await expect(help.locator('ol li')).toHaveText(['お客様リストから対象者を選ぶ','選択中に空席を選ぶ']);
-  await expect(help).toContainText('PCではドラッグ＆ドロップで配置することもできます。');
+  await expect(help).toContainText('ドラッグ＆ドロップ（スマートフォンでは長押し）でも配置できます。');
   const legendPositions=await help.locator('.assignment-legend-item').evaluateAll(items=>items.map(item=>item.getBoundingClientRect().top));
   expect(new Set(legendPositions).size).toBe(1);
   await expect(help.locator('h3')).toHaveCSS('margin-bottom','12px');
@@ -86,7 +86,36 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
     await expect(draft.locator('tbody tr')).toHaveCount(1);
     await expect(current).toContainText('架空山田2');
     firstIndex=2;
-  }else await purchase.check();
+  }else{
+    // 実際のタッチ入力で長押し・移動・解除を検証する。
+    const destination=canvas.getByRole('button',{name:/A-1 空席/});
+    await purchaseRow.scrollIntoViewIfNeeded();
+    const source=await purchaseRow.locator('td').nth(1).boundingBox();
+    const session=await page.context().newCDPSession(page);
+    const start={x:source.x+source.width/2,y:source.y+source.height/2};
+    await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[start]});
+    await expect(purchaseRow).toHaveClass(/assignment-touch-dragging/);
+    // スマートフォンでは一覧と座席表が縦に並ぶので、端で自動スクロールする。
+    await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:start.x,y:page.viewportSize().height-15}]});
+    await expect.poll(async()=>{
+      const box=await destination.boundingBox();
+      return box.y+box.height/2<page.viewportSize().height-100;
+    },{timeout:10000}).toBeTruthy();
+    await expect(purchaseRow).toHaveClass(/assignment-touch-dragging/);
+    await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:start.x,y:page.viewportSize().height/2}]});
+    // 端スクロールを止めてから位置を再取得する。
+    await expect.poll(async()=>{
+      const end=await destination.boundingBox();
+      await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:end.x+end.width/2,y:end.y+end.height/2}]});
+      return (await destination.getAttribute('class')).includes('assignment-drop-target');
+    }).toBeTruthy();
+    await expect(destination).toHaveClass(/assignment-drop-target/);
+    await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await expect(draft.locator('tbody tr')).toHaveCount(1);
+    await expect(current).toContainText('架空山田2');
+    firstIndex=2;
+    await session.detach();
+  }
   await other.check();
   for(let i=firstIndex;i<=4;i++){
     const empty=canvas.getByRole('button',{name:new RegExp('A-'+i+' 空席')});
@@ -120,6 +149,23 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
     await draftName.dragTo(destination);
     await expect(canvas.getByRole('button',{name:/B-2 今回の割当予定 架空山田1/})).toBeVisible();
     await canvas.getByRole('button',{name:/B-2 今回の割当予定/}).dragTo(canvas.getByRole('button',{name:/A-1 空席/}));
+  }else{
+    // 座席表上の割当予定席も長押しで移動でき、戻した後に選択状態が残らない。
+    const session=await page.context().newCDPSession(page);
+    const moveSeat=async(from,to)=>{
+      await from.scrollIntoViewIfNeeded();
+      await to.scrollIntoViewIfNeeded();
+      const source=await from.boundingBox(),destination=await to.boundingBox();
+      await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:source.x+source.width/2,y:source.y+source.height/2}]});
+      await expect(from).toHaveClass(/assignment-touch-dragging/);
+      await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:destination.x+destination.width/2,y:destination.y+destination.height/2}]});
+      await expect(to).toHaveClass(/assignment-drop-target/);
+      await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    };
+    await moveSeat(plannedSeat,canvas.getByRole('button',{name:/B-2 空席/}));
+    await expect(canvas.getByRole('button',{name:/B-2 今回の割当予定 架空山田1/})).toBeVisible();
+    await moveSeat(canvas.getByRole('button',{name:/B-2 今回の割当予定/}),canvas.getByRole('button',{name:/A-1 空席/}));
+    await session.detach();
   }
   for(let i=1;i<=4;i++)await expect(canvas.getByRole('button',{name:new RegExp('A-'+i+' 今回の割当予定 架空山田'+i)})).toBeVisible();
   await plannedSeat.click();

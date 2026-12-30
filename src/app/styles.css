@@ -567,6 +567,13 @@ p {
 .assignment-current-selection span { font-size: .8rem; }
 .assignment-table tr[draggable="true"], .assignment-seat-map .seat-tile[draggable="true"] { cursor: grab; }
 .assignment-table tr[draggable="true"]:active, .assignment-seat-map .seat-tile[draggable="true"]:active { cursor: grabbing; }
+.assignment-table tr[draggable="true"]:active > td,
+.assignment-table tr.assignment-touch-dragging > td { background: #dcece4; }
+.assignment-seat-map .seat-tile.assignment-touch-dragging { box-shadow: inset 0 0 0 3px #477458; }
+.assignment-table tr[draggable="true"], .assignment-seat-map .seat-tile[draggable="true"] {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 .assignment-seat-map .seat-tile.assignment-drop-target { box-shadow: inset 0 0 0 3px #477458; background: #dcece4; }
 .assignment-connection-warning { margin: 0; padding: 8px 12px; color: #76500b; background: #fff1cf; border-radius: 6px; }
 .assignment-draft-table td:first-child { width: auto; }

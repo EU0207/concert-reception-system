@@ -554,7 +554,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       rowCheckboxes.set(row.personId,checkbox);
       selectionCell.append(checkbox);
       const nameCell=el('td');nameCell.append(el('strong','',collapsed?row.buyerName:customerLabel));
-      if(mode==='assignment'&&tab==='unassigned'&&!busy&&!pending)enableAssignmentDrag(tr,unit?.find(member=>!planned.has(member.personId))?.personId??row.personId);
+      if(mode==='assignment'&&tab==='unassigned'&&!busy&&!pending)enableAssignmentDrag(tr,unit?.find(member=>!planned.has(member.personId))?.personId??row.personId,dropAssignment);
       if(!collapsed&&row.displayName!==row.customerLabel)nameCell.append(el('small','muted','表示名 '+row.displayName));
       const siblingSeats=(unit??[]).flatMap(member=>{
         const seatId=planned.get(member.personId);
@@ -628,7 +628,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       const remove=button('配置を戻す',()=>removePlannedSeat(item.personId),'button secondary assignment-small-button');
       change.disabled=remove.disabled=busy||Boolean(pending);
       operations.append(actionGroup(change,remove));
-      if(!busy&&!pending)enableAssignmentDrag(tr,item.personId);
+      if(!busy&&!pending)enableAssignmentDrag(tr,item.personId,dropAssignment);
       tr.append(name,seat,operations);body.append(tr);
     }
     table.append(header,body);
