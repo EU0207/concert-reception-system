@@ -524,10 +524,12 @@ p {
 }
 .assignment-map-heading { display: contents; }
 .assignment-seat-map > :not(.assignment-map-heading) { grid-column: 1 / -1; }
-.assignment-seat-map .assignment-map-heading h3 { grid-column: 1; align-self: center; margin: 0; }
+.assignment-seat-map .assignment-map-heading > h3 { grid-column: 1; align-self: center; margin: 0; }
 .assignment-map-heading > .help-trigger { grid-column: 3; align-self: center; width: 36px; height: 36px; }
-.assignment-map-help-content { display: grid; gap: 8px; }
-.assignment-map-help-content p { margin: 0; line-height: 1.5; }
+.assignment-map-heading .help-popover { width: min(28rem, calc(100vw - 28px)); }
+.assignment-seat-map .assignment-map-heading .help-popover h3 { margin: 0 0 12px; }
+.assignment-map-help-content { display: grid; gap: 10px; }
+.assignment-map-help-content p { margin: 0; color: #263632; font-size: .9rem; line-height: 1.6; }
 .assignment-seat-count { white-space: nowrap; text-align: center; }
 .assignment-current-selection {
   grid-column: 2;
@@ -566,8 +568,11 @@ p {
 .assignment-seat-map .seat-tile.assignment-drop-target { box-shadow: inset 0 0 0 3px #477458; background: #dcece4; }
 .assignment-connection-warning { margin: 0; padding: 8px 12px; color: #76500b; background: #fff1cf; border-radius: 6px; }
 .assignment-draft-table td:first-child { width: auto; }
-.assignment-map-legend { display: flex; flex-wrap: wrap; gap: 8px; }
-.assignment-legend-item { padding: 4px 8px; border: 1px solid; border-radius: 6px; font-size: .8rem; }
+.assignment-map-legend { display: flex; flex-wrap: wrap; gap: 6px; }
+.assignment-legend-item { padding: 4px 7px; border: 1px solid; border-radius: 6px; font-size: .8rem; white-space: nowrap; }
+@media (max-width: 380px) {
+  .assignment-map-legend { display: grid; grid-template-columns: repeat(2, max-content); }
+}
 .assignment-map-available { background: #fff; color: #164a3b; border-color: #a9c5b6; }
 .assignment-legend-item.assignment-map-confirmed,
 .assignment-seat-map .seat-tile.assignment-map-confirmed { background: #e1edf5; color: #244966; border-color: #729bb8; }

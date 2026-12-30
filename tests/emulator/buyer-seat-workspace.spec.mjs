@@ -39,6 +39,10 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await expect(help).toBeVisible();
   await expect(help).toContainText('今回の割当予定');
   await expect(help).toContainText('PCでは購入者名や配置予定席');
+  const legendPositions=await help.locator('.assignment-legend-item').evaluateAll(items=>items.map(item=>item.getBoundingClientRect().top));
+  expect(new Set(legendPositions).size).toBe(1);
+  await expect(help.locator('h3')).toHaveCSS('margin-bottom','12px');
+  await expect(help.locator('p').first()).toHaveCSS('color','rgb(38, 54, 50)');
   expect((await viewport.boundingBox()).height).toBe(beforeHelp.height);
   await helpTrigger.click();
   await expect(help).not.toBeVisible();
