@@ -17,7 +17,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   const feedback=formError('操作を確認してください');
   const status=el('p','muted');
   status.setAttribute('role','status');
-  const title=mode==='assignment'?'お客様の席を設定':'チケットデータ出力';
+  const title=mode==='assignment'?'お客様の席を割り当てる':'チケットデータ出力';
   const kind:BatchKind=mode==='assignment'?'assignBatch':'issueBatch';
   let snapshot:ManagementSnapshot|undefined;
   let selected=new Set<string>();

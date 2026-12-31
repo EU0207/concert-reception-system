@@ -17,7 +17,7 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
     firebase:{apiKey:'demo-key',authDomain:'localhost',projectId:'demo-concert-reception-product',appId:'demo-web',databaseURL:'https://demo-concert-reception-product-default-rtdb.firebaseio.com/'}};
   await page.route('**/app-config.json',route=>route.fulfill({json:fixture}));
   await page.goto('http://127.0.0.1:4181/tests/emulator/assignment-ticket-review.html?buyers=1');
-  await expect(page.getByRole('heading',{name:'お客様の席を設定'})).toBeVisible({timeout:60000});
+  await expect(page.getByRole('heading',{name:'お客様の席を割り当てる'})).toBeVisible({timeout:60000});
   await page.getByRole('combobox',{name:'表示する対象'}).selectOption('all');
   const listBounds=await page.locator('.assignment-table').boundingBox();
   const mapBounds=await page.locator('.assignment-seat-map').boundingBox();

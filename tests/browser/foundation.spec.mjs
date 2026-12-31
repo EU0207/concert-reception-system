@@ -46,7 +46,7 @@ test('APP258-B01 公演選択・戻る・接続状態とスマホのメニュー
   await expect(page.getByRole('heading', { name: '公演一覧', exact: true })).toBeVisible();
   await page.getByRole('link', { name: /秋の室内楽コンサート/ }).click();
   await expect(page.getByRole('heading', { name: '秋の室内楽コンサート' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'お客様の席を設定', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'お客様の席を割り当てる', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: '接続と端末の状態' }).click();
   await expect(page.getByRole('dialog')).toContainText('未送信件数：未取得');
   await page.getByRole('button', { name: '閉じる', exact: true }).click();

@@ -206,7 +206,7 @@ export function createFirebasePerformanceWorkspace(
         );
         body.append(initialDevice.element, actionGroup(
           view.routeLink('座席編集を開く', '/events/' + performanceId + '/seats', 'button'),
-          view.routeLink('お客様の席を設定', '/events/' + performanceId + '/assignments', 'button secondary'),
+          view.routeLink('お客様の席を割り当てる', '/events/' + performanceId + '/assignments', 'button secondary'),
           view.routeLink('チケットデータ出力', '/events/' + performanceId + '/ticket-output', 'button secondary'),
           view.routeLink('スタッフ招待を開く', '/events/' + performanceId + '/staff-invitations', 'button secondary'),
         ));
@@ -229,7 +229,7 @@ export function createFirebasePerformanceWorkspace(
         assignmentScreen=editor;
         next.onInvalidate(reason=>{if(reason!=='network')editor.invalidate()});
         body.append(actionGroup(view.routeLink('← 公演詳細へ','/events/'+performanceId,'button secondary'),
-          view.routeLink(mode==='assignment'?'チケットデータ出力へ':'お客様の席を設定へ',
+          view.routeLink(mode==='assignment'?'チケットデータ出力へ':'お客様の席を割り当てる',
             '/events/'+performanceId+(mode==='assignment'?'/ticket-output':'/assignments'),'button secondary')),editor.element);
         view.setEditor(editor);
         await editor.open();

@@ -21,7 +21,7 @@ test('TICKET112-U01 一括割当と一括発券を管理画面で確定する',a
       appId:'demo-web',databaseURL:'https://demo-concert-reception-product-default-rtdb.firebaseio.com/'}};
   await page.route('**/app-config.json',route=>route.fulfill({json:config}));
   await page.goto('http://127.0.0.1:4181/tests/emulator/assignment-ticket-review.html');
-  await expect(page.getByRole('heading',{name:'お客様の席を設定'})).toBeVisible({timeout:60000});
+  await expect(page.getByRole('heading',{name:'お客様の席を割り当てる'})).toBeVisible({timeout:60000});
   await page.getByRole('combobox',{name:'表示する対象'}).selectOption('all');
   const beforePreview=businessRequests.length;
   const selectAll=page.getByRole('checkbox',{name:'対象のお客様をすべて選択・解除'});
