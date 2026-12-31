@@ -168,9 +168,21 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
     await session.detach();
   }
   for(let i=1;i<=4;i++)await expect(canvas.getByRole('button',{name:new RegExp('A-'+i+' 今回の割当予定 架空山田'+i)})).toBeVisible();
+  const seatBounds=await plannedSeat.boundingBox();
   await plannedSeat.click();
   await expect(plannedSeat).toHaveAttribute('aria-pressed','true');
+  const outline=canvas.locator('.assignment-selected-outline');
+  const dash=outline.locator('.assignment-selected-dash');
+  await expect(outline).toHaveCount(1);
+  await expect(dash).toHaveCSS('animation-name','assignment-selected-dash');
+  await expect(outline).toHaveCSS('pointer-events','none');
+  expect((await plannedSeat.boundingBox()).width).toBe(seatBounds.width);
+  expect((await plannedSeat.boundingBox()).height).toBe(seatBounds.height);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(dash).toHaveCSS('animation-name','none');
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await plannedSeat.click();
+  await expect(outline).toHaveCount(0);
   await expect(canvas.locator('.seat-tile[aria-pressed=true]')).toHaveCount(0);
   await expect(current).toContainText('未選択');
   await plannedSeat.click();

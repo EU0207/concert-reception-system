@@ -120,6 +120,31 @@ function enableTouchDrag(element:HTMLElement,personId:string,onDropPerson:(perso
   });
 }
 
+/** 選択された1席だけに、クリックを妨げない動く破線を重ねる。 */
+function selectedSeatOutline() {
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('class','assignment-selected-outline');
+  svg.setAttribute('viewBox','0 0 70 68');
+  svg.setAttribute('preserveAspectRatio','none');
+  svg.setAttribute('aria-hidden','true');
+
+  const border=document.createElementNS(svg.namespaceURI,'rect');
+  border.setAttribute('x','1.5');
+  border.setAttribute('y','1.5');
+  border.setAttribute('width','67');
+  border.setAttribute('height','65');
+  border.setAttribute('rx','6');
+  border.setAttribute('fill','none');
+  border.setAttribute('stroke-width','3');
+  border.setAttribute('stroke','#205b55');
+  const dash=border.cloneNode(true) as SVGRectElement;
+  dash.setAttribute('class','assignment-selected-dash');
+  dash.setAttribute('stroke','#fff');
+  dash.setAttribute('stroke-dasharray','6 6');
+  svg.append(border,dash);
+  return svg;
+}
+
 /** 区画・倍率と表示位置を保持しながら、現在の座席表の状態を描画する。 */
 export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerson:(personId:string,seatId:string)=>void) {
   const element=el('section','seat-section stack assignment-seat-map');
@@ -240,6 +265,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
       if(person){
         for(const nameLine of formatSeatDisplayName(person.displayName).lines)tile.append(el('span','',nameLine));
       }else if(seat||number)tile.append(el('span','',stateLabel));
+      if(cell.cellId===selectedCellId)tile.append(selectedSeatOutline());
       return tile;
     });
     // 舞台・通路などの席以外を押したときは、配置案を残して選択枠だけを解除する。
