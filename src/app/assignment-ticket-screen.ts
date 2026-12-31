@@ -277,7 +277,7 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     const body=el('div','stack');
     body.append(el('p','',person.customerLabel+' ／ '+seatLabel(target.seatId)),
       el('p','','この席を空席に戻し、お客様を未配置一覧へ戻します。'));
-    dialog=showDialog('配置を戻す',body,[button('配置を戻す',()=>{
+    dialog=showDialog('配置を取り消す',body,[button('取り消す',()=>{
       if(busy||pending||locked||disposed||!proposal.includes(target)){dialog?.close();return;}
       proposal=proposal.filter(row=>row!==target);
       activePersonId=undefined;
@@ -691,8 +691,8 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       const person=people.get(item.personId);
       if(!person)continue;
       const tr=el('tr'),name=el('td','',person.customerLabel),seat=el('td','',seatLabel(item.seatId)),operations=el('td');
-      const change=button('座席表で変更',()=>editSeat(item.personId),'button secondary assignment-small-button');
-      const remove=button('配置を戻す',()=>removePlannedSeat(item.personId),'button danger assignment-small-button');
+      const change=button('席を変更',()=>editSeat(item.personId),'button secondary assignment-small-button');
+      const remove=button('取り消す',()=>removePlannedSeat(item.personId),'button danger assignment-small-button');
       change.disabled=remove.disabled=busy||Boolean(pending);
       operations.append(actionGroup(change,remove));
       if(!busy&&!pending)enableAssignmentDrag(tr,item.personId,dropAssignment,true);

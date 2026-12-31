@@ -220,7 +220,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     heading.append(trigger,help);
     const controls=el('div','assignment-map-controls');
     controls.append(field);
-    if(onRemove)controls.append(button('配置を戻す',onRemove,'button danger assignment-small-button'));
+    if(onRemove)controls.append(button('取り消す',onRemove,'button danger assignment-small-button'));
     element.append(controls);
     const {canvas,map}=createSeatGrid(section,cell=>{
       const seat=cell.seatId?seatsById.get(cell.seatId):undefined;
