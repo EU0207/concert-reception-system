@@ -67,12 +67,24 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     return number?section+' '+number:section;
   }
 
-  /** 交換前後の席番号だけを太字にして表示する。 */
+  /** 変更前・変更後の席を、区画名と席番に分けて表示する。 */
+  function swapSeatDisplay(seatId:string,after:boolean) {
+    const {section,number}=seatLabelParts(seatId);
+    const item=el('div','assignment-swap-seat'+(after?' assignment-swap-after':''));
+    item.append(el('span','assignment-swap-caption',after?'変更後':'変更前'),
+      el('span','assignment-swap-section',section),el('strong','assignment-swap-number',number));
+    return item;
+  }
+
+  /** 交換対象のお客様と変更前後の席を、比較しやすい一組として表示する。 */
   function seatSwapLine(customerLabel:string,fromSeatId:string,toSeatId:string) {
-    const from=seatLabelParts(fromSeatId),to=seatLabelParts(toSeatId);
-    const line=el('p','',customerLabel+' ／ '+from.section+' ');
-    line.append(el('strong','',from.number),' → '+to.section+' ',el('strong','',to.number));
-    return line;
+    const card=el('div','assignment-swap-card');
+    const route=el('div','assignment-swap-route');
+    const arrow=el('span','assignment-swap-arrow','→');
+    arrow.setAttribute('aria-hidden','true');
+    route.append(swapSeatDisplay(fromSeatId,false),arrow,swapSeatDisplay(toSeatId,true));
+    card.append(el('strong','assignment-swap-person',customerLabel),route);
+    return card;
   }
 
   /** 確定済み本文を読み、変更のない版ではSDK側の保持情報を利用する。 */
