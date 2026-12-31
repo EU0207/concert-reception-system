@@ -16,7 +16,7 @@ CONF-071の[舞台位置変更案](../detailed-design/seat-management-detail-des
 
 ## CONF-067による承認済み追補
 
-`BD-07-02`の公演用Excelテンプレートによる初回取込は維持する。[CONF-067](../ui-mock/ui-mock-client-response.md#conf-067-お客様の個別登録)により、管理者・代理管理者は画面から購入者名必須・席未設定で個別登録できる。どちらの経路で追加した行も、席設定と必要な確認が終わるまでチケット・QRの発行対象にしない。同じ公演名簿への反映と重複候補の扱いは[変更Issue #97](https://github.com/EU0207/concert-reception-system/issues/97)で設計する。
+`BD-07-02`の公演用Excelテンプレートによる初回取込は維持する。[CONF-067](../ui-mock/ui-mock-client-response.md#conf-067-お客様の個別登録)により、管理者・代理管理者は画面から購入者名必須・席未割当で個別登録できる。どちらの経路で追加した行も、席設定と必要な確認が終わるまでチケット・QRの発行対象にしない。同じ公演名簿への反映と重複候補の扱いは[変更Issue #97](https://github.com/EU0207/concert-reception-system/issues/97)で設計する。
 
 ## CONF-060による承認済み追補
 

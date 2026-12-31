@@ -22,7 +22,7 @@
 
 CONF-071の[業務回答と変更設計](../detailed-design/seat-management-detail-design.md#conf-071-業務回答と変更設計)を適用する。初回本番受付開始前の交換は理由不要、開始後は停止中も必須。未割当席だけ理由付きで番号・位置を編集し、割当済み席は保護する。行列拡張と舞台の左／上選択を含む画面詳細案はIn Review、本番未実装。
 
-会場席作成と「お客様の席を割り当てる」の状態・異常時は[DD-91-03・04・06](../detailed-design/seat-management-detail-design.md)で具体化する。発券後の移動・交換は維持し、単独で席未設定へ戻す取消しは[CONF-070](../ui-mock/ui-mock-client-response.md#conf-070-発券後の席設定解除)により不参加処理を使う。詳細設計案はIn Review、本番実装と実機試験は未実施である。
+会場席作成と「お客様の席を割り当てる」の状態・異常時は[DD-91-03・04・06](../detailed-design/seat-management-detail-design.md)で具体化する。発券後の移動・交換は維持し、単独で席未割当へ戻す取消しは[CONF-070](../ui-mock/ui-mock-client-response.md#conf-070-発券後の席設定解除)により不参加処理を使う。詳細設計案はIn Review、本番実装と実機試験は未実施である。
 
 ## CONF-068による承認済み追補
 
@@ -30,7 +30,7 @@ CONF-071の[業務回答と変更設計](../detailed-design/seat-management-deta
 
 ## CONF-067による承認済み追補
 
-`P-03 お客様情報`に、管理者・代理管理者向けの「お客様を追加」を設ける。購入者名を必須入力とし、追加後は席未設定の行として名簿へ表示する。保存前の離脱には既存の未保存確認を適用する。一般受付担当者と臨時管理者には追加操作を表示しない。Excel取込の導線は維持する。権限のサーバー側検証と重複候補の扱いは[変更Issue #97](https://github.com/EU0207/concert-reception-system/issues/97)で詳細設計する。[CONF-067](../ui-mock/ui-mock-client-response.md#conf-067-お客様の個別登録)を根拠とする。
+`P-03 お客様情報`に、管理者・代理管理者向けの「お客様を追加」を設ける。購入者名を必須入力とし、追加後は席未割当の行として名簿へ表示する。保存前の離脱には既存の未保存確認を適用する。一般受付担当者と臨時管理者には追加操作を表示しない。Excel取込の導線は維持する。権限のサーバー側検証と重複候補の扱いは[変更Issue #97](https://github.com/EU0207/concert-reception-system/issues/97)で詳細設計する。[CONF-067](../ui-mock/ui-mock-client-response.md#conf-067-お客様の個別登録)を根拠とする。
 
 ## CONF-066による承認済み追補
 

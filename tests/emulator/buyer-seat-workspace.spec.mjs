@@ -39,7 +39,7 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await expect(help).toBeVisible();
   await expect(help).toContainText('今回の割当予定');
   await expect(help.locator('ol li')).toHaveText(['お客様リストから対象者を選ぶ','選択中に空席を選ぶ']);
-  await expect(help).toContainText('ドラッグ＆ドロップ（スマートフォンでは長押し）でも配置・席の交換ができます。');
+  await expect(help).toContainText('ドラッグ＆ドロップ（スマートフォンでは長押し）でも席の割当・交換ができます。');
   const legendPositions=await help.locator('.assignment-legend-item').evaluateAll(items=>items.map(item=>item.getBoundingClientRect().top));
   expect(new Set(legendPositions).size).toBe(1);
   await expect(help.locator('h3')).toHaveCSS('margin-bottom','12px');
@@ -128,7 +128,7 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await expect(purchaseRow).toHaveCount(0);
   await expect(current).toContainText('架空三郎');
   await canvas.getByRole('button',{name:/B-1 空席/}).click();
-  await expect(current).toContainText('配置完了');
+  await expect(current).toContainText('割当完了');
   await expect(other).toHaveCount(0);
   await page.getByRole('link',{name:'← 公演詳細へ'}).click();
   const leave=page.getByRole('dialog',{name:'変更が保存されていません'});
@@ -147,7 +147,7 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   const returnRow=draft.getByRole('row').filter({hasText:'架空三郎'});
   await expect(returnRow.getByRole('button',{name:'席を変更'})).toBeVisible();
   await returnRow.getByRole('button',{name:'取り消す'}).click();
-  const removal=page.getByRole('dialog',{name:'配置を取り消す'});
+  const removal=page.getByRole('dialog',{name:'割当を取り消す'});
   await expect(removal).toContainText('架空三郎');
   await expect(removal).toContainText('B-1');
   await removal.getByRole('button',{name:'キャンセル'}).click();
@@ -266,14 +266,14 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await plannedSeat.click();
   await canvas.getByRole('combobox',{name:'表示する区画'}).selectOption({label:'2階 バルコニー'});
   await canvas.locator('.seat-tile.assignment-map-available').first().click();
-  await expect(page.getByText('連席になっていない配置があります。確定前にご確認ください。')).toBeVisible();
-  await page.getByRole('button',{name:'席設定を確定',exact:true}).click();
+  await expect(page.getByText('連席になっていない割当があります。確定前にご確認ください。')).toBeVisible();
+  await page.getByRole('button',{name:'席割当を確定',exact:true}).click();
   await expect(page.getByRole('dialog')).toContainText('連席を確保できていないお客様がいます。');
   expect(businessRequests.length).toBe(beforePreview);
   await page.getByRole('dialog').getByRole('button',{name:'入力に戻る'}).click();
-  await page.getByRole('button',{name:'席設定を確定',exact:true}).click();
+  await page.getByRole('button',{name:'席割当を確定',exact:true}).click();
   await page.getByRole('dialog').getByRole('button',{name:'確定する'}).click();
-  await page.getByRole('tab',{name:'席設定済み 4件'}).click();
+  await page.getByRole('tab',{name:'席割当済み 4件'}).click();
   const first=page.getByRole('row').filter({has:page.getByText('架空山田1',{exact:true})});
   const before=await first.locator('td').nth(1).innerText();
   await first.getByRole('button',{name:'席替え'}).click();
@@ -290,15 +290,15 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await expect(first.locator('td').nth(1)).not.toHaveText(before);
   for(let i=1;i<=4;i++){
     const row=page.getByRole('row').filter({has:page.getByText('架空山田'+i,{exact:true})});
-    await row.getByRole('button',{name:'席設定を解除'}).click();
+    await row.getByRole('button',{name:'席割当を解除'}).click();
     await page.getByRole('dialog').getByRole('button',{name:'解除する'}).click();
     await expect(row).toHaveCount(0);
   }
-  await page.getByRole('tab',{name:'席未設定 8件'}).click();
+  await page.getByRole('tab',{name:'席未割当 8件'}).click();
   await page.getByRole('combobox',{name:'表示する対象'}).selectOption('all');
   await page.getByRole('checkbox',{name:'架空山田（4席）を選択'}).check();
   await expect(page.getByText('4人を選択中')).toBeVisible();
   await page.getByRole('button',{name:'一括割当案を作成'}).click();
-  await page.getByRole('button',{name:'席設定を確定',exact:true}).click();
+  await page.getByRole('button',{name:'席割当を確定',exact:true}).click();
   await expect(page.getByRole('dialog')).not.toContainText('連席を確保できていない');
 });

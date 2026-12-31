@@ -14,7 +14,7 @@ export type SelectionDisplay={state:'single'|'multiple'|'none'|'complete';headin
 const dragType='application/x-concert-assignment-person';
 const swapDragType='application/x-concert-assignment-swap';
 const cellLabels={unset:'未',seat:'席',gap:'欠番',space:'空間',aisle:'通路'} satisfies Record<CellKind,string>;
-const legends=[['available','空席'],['confirmed','設定済み'],['planned','今回の割当予定'],['unavailable','割当対象外']] as const;
+const legends=[['available','空席'],['confirmed','割当済み'],['planned','今回の割当予定'],['unavailable','割当対象外']] as const;
 
 /** 割当対象をドラッグ元へ設定し、他の種類のデータとは区別する。 */
 export function enableAssignmentDrag(element:HTMLElement,personId:string,onDropPerson:(personId:string,seatId:string)=>void,canSwap=false) {
@@ -208,7 +208,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     }
     steps.append(el('strong','','操作方法'),instructions);
     helpContent.append(legend,steps);
-    if(!revisionMode)helpContent.append(el('p','','ドラッグ＆ドロップ（スマートフォンでは長押し）でも配置・席の交換ができます。'));
+    if(!revisionMode)helpContent.append(el('p','','ドラッグ＆ドロップ（スマートフォンでは長押し）でも席の割当・交換ができます。'));
     const {trigger,help}=helpPopover('座席表の見方・操作方法','座席表の見方・操作方法',helpContent);
     if(selectionDisplay){
       const selection=el('div','assignment-current-selection assignment-selection-'+selectionDisplay.state);
@@ -231,7 +231,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
       const plannedPerson=seat?planned.get(seat.seatId):undefined;
       const plannedRow=plannedPerson?people.get(plannedPerson):undefined;
       const state=assigned?'confirmed':plannedRow?'planned':seat?.usable&&seat.category==='general'?'available':'unavailable';
-      const stateLabel=state==='available'?'空席':state==='confirmed'?'設定済み':state==='planned'?'今回の割当予定':
+      const stateLabel=state==='available'?'空席':state==='confirmed'?'割当済み':state==='planned'?'今回の割当予定':
         seat?.category==='reserved'?'確保席':seat?.category==='special'?'特別席':seat?'利用不可':cellLabels[cell.kind];
       const person=assigned??plannedRow;
       const tile=button(label,()=>{
