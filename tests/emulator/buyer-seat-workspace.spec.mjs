@@ -177,6 +177,7 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
     await dragSwap();
     const exchange=page.getByRole('dialog',{name:'席を交換'});
     await expect(exchange).toContainText('架空山田1');
+    await expect(exchange.locator('p strong')).toHaveText(['A-1','A-2','A-2','A-1']);
     await expect(exchange).toContainText('架空山田2');
     await exchange.getByRole('button',{name:'キャンセル'}).click();
     await expect(first).toHaveAccessibleName(/架空山田1/);
@@ -207,6 +208,7 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
     const exchange=page.getByRole('dialog',{name:'席を交換'});
     await moveSeat(first,second);
     await expect(exchange).toContainText('架空山田1');
+    await expect(exchange.locator('p strong')).toHaveText(['A-1','A-2','A-2','A-1']);
     await exchange.getByRole('button',{name:'キャンセル'}).click();
     await expect(first).toHaveAccessibleName(/架空山田1/);
     await moveSeat(first,second);

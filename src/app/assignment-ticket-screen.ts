@@ -53,12 +53,26 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     }
   }
 
-  /** 実在する席番号と区画名を表示する。 */
-  function seatLabel(seatId:string) {
-    if(seatId==='none')return '席未設定';
+  /** 実在する席の区画名と表示番号を取得する。 */
+  function seatLabelParts(seatId:string) {
+    if(seatId==='none')return {section:'席未設定',number:''};
     const section=snapshot?.layout.sections.find(item=>item.seats.some(seat=>seat.seatId===seatId));
     const seat=section?.seats.find(item=>item.seatId===seatId);
-    return section&&seat?section.section.name+' '+displayNumber(seat):'席番号を確認してください';
+    return section&&seat?{section:section.section.name,number:displayNumber(seat)}:{section:'席番号を確認してください',number:''};
+  }
+
+  /** 実在する席番号と区画名を表示する。 */
+  function seatLabel(seatId:string) {
+    const {section,number}=seatLabelParts(seatId);
+    return number?section+' '+number:section;
+  }
+
+  /** 交換前後の席番号だけを太字にして表示する。 */
+  function seatSwapLine(customerLabel:string,fromSeatId:string,toSeatId:string) {
+    const from=seatLabelParts(fromSeatId),to=seatLabelParts(toSeatId);
+    const line=el('p','',customerLabel+' ／ '+from.section+' ');
+    line.append(el('strong','',from.number),' → '+to.section+' ',el('strong','',to.number));
+    return line;
   }
 
   /** 確定済み本文を読み、変更のない版ではSDK側の保持情報を利用する。 */
@@ -204,8 +218,8 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     if(!firstPerson||!secondPerson)return;
     const body=el('div','stack');
     body.append(el('p','','次の2人の席を交換します。'),
-      el('p','',firstPerson.customerLabel+' ／ '+seatLabel(first.seatId)+' → '+seatLabel(second.seatId)),
-      el('p','',secondPerson.customerLabel+' ／ '+seatLabel(second.seatId)+' → '+seatLabel(first.seatId)));
+      seatSwapLine(firstPerson.customerLabel,first.seatId,second.seatId),
+      seatSwapLine(secondPerson.customerLabel,second.seatId,first.seatId));
     dialog=showDialog('席を交換',body,[button('交換する',()=>{
       if(busy||pending||locked||disposed||!proposal.includes(first)||!proposal.includes(second)){dialog?.close();return;}
       [first.seatId,second.seatId]=[second.seatId,first.seatId];
@@ -298,7 +312,8 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     const title={moveSeat:'席を移動',swapSeats:'席を交換',clearSeat:'席設定を解除',renameSeat:'座席表示名を変更'}[revisionKind];
     const body=el('div','stack');
     for(const [index,row] of rows.entries()) {
-      body.append(el('p','',row.customerLabel+' ／ '+seatLabel(row.seatId)+(revisionKind==='renameSeat'?'':' → '+seatLabel(targets[index]!.seatId))));
+      body.append(revisionKind==='swapSeats'?seatSwapLine(row.customerLabel,row.seatId,targets[index]!.seatId):
+        el('p','',row.customerLabel+' ／ '+seatLabel(row.seatId)+(revisionKind==='renameSeat'?'':' → '+seatLabel(targets[index]!.seatId))));
     }
     const name=el('input'); name.value=targets[0]?.displayName??rows[0]!.displayName;
     if(revisionKind==='renameSeat'){
