@@ -182,12 +182,41 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
   /** ドラッグした購入者または個別の割当予定者をクリックと同じ処理で配置する。 */
   function dropAssignment(personId:string,seatId:string) {
     if(!snapshot||busy||pending||locked||tab==='assigned')return;
-    if(!proposal.some(row=>row.personId===personId)){
+    const existing=proposal.find(row=>row.personId===personId);
+    const destination=proposal.find(row=>row.seatId===seatId);
+    if(destination){
+      if(existing&&existing!==destination)showDraftSwap(existing,destination);
+      return;
+    }
+    if(!existing){
       const units=buyerSeatUnits(snapshot.rows);
       if(!units.has(personId))return;
       selectCustomer(personId,true,units);
     }
     placePerson(personId,seatId);
+  }
+
+  /** 未確定の2席について交換内容を確認し、承認後に同時に入れ替える。 */
+  function showDraftSwap(first:Selection,second:Selection) {
+    if(!snapshot||busy||pending||locked||disposed)return;
+    const firstPerson=snapshot.rows.find(row=>row.personId===first.personId);
+    const secondPerson=snapshot.rows.find(row=>row.personId===second.personId);
+    if(!firstPerson||!secondPerson)return;
+    const body=el('div','stack');
+    body.append(el('p','','次の2人の席を交換します。'),
+      el('p','',firstPerson.customerLabel+' ／ '+seatLabel(first.seatId)+' → '+seatLabel(second.seatId)),
+      el('p','',secondPerson.customerLabel+' ／ '+seatLabel(second.seatId)+' → '+seatLabel(first.seatId)));
+    dialog=showDialog('席を交換',body,[button('交換する',()=>{
+      if(busy||pending||locked||disposed||!proposal.includes(first)||!proposal.includes(second)){dialog?.close();return;}
+      [first.seatId,second.seatId]=[second.seatId,first.seatId];
+      activePersonId=undefined;
+      placementCompleted=false;
+      seatCanvas.clearSelection();
+      feedback.show('');
+      status.textContent='2人の席の割当案を交換しました。';
+      dialog?.close();
+      render();
+    },'button primary')],'キャンセル');
   }
 
   /** 空席に一人分の案を作成し、次の未配置者へ操作対象を進める。 */
@@ -215,14 +244,24 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
 
   /** 未確定の割当を取り消し、来場予定者を未配置一覧へ戻す。 */
   function removePlannedSeat(personId:string) {
-    if(busy||pending||locked)return;
-    proposal=proposal.filter(row=>row.personId!==personId);
-    activePersonId=undefined;
-    placementCompleted=false;
-    seatCanvas.clearSelection();
-    feedback.show('');
-    status.textContent='席の割当案を解除しました。';
-    render();
+    if(!snapshot||busy||pending||locked||disposed)return;
+    const target=proposal.find(row=>row.personId===personId);
+    const person=snapshot.rows.find(row=>row.personId===personId);
+    if(!target||!person)return;
+    const body=el('div','stack');
+    body.append(el('p','',person.customerLabel+' ／ '+seatLabel(target.seatId)),
+      el('p','','この席を空席に戻し、お客様を未配置一覧へ戻します。'));
+    dialog=showDialog('配置を戻す',body,[button('配置を戻す',()=>{
+      if(busy||pending||locked||disposed||!proposal.includes(target)){dialog?.close();return;}
+      proposal=proposal.filter(row=>row!==target);
+      activePersonId=undefined;
+      placementCompleted=false;
+      seatCanvas.clearSelection();
+      feedback.show('');
+      status.textContent='席の割当案を解除しました。';
+      dialog?.close();
+      render();
+    },'button danger')],'キャンセル');
   }
 
   /** 設定済みの席を変更対象として選び、移動先の席を選択する。 */
@@ -308,9 +347,10 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
 
   /** 取得済み座席と端末上の割当案だけを使って描画する。 */
   function renderMap() {
+    const removable=tab==='unassigned'&&!busy&&!pending&&activePersonId?activePersonId:undefined;
     if(snapshot&&mode==='assignment')seatCanvas.render(snapshot,tab==='assigned'?[]:proposal,
       busy||Boolean(pending),tab==='assigned'?chooseRevisionSeat:chooseSeat,tab==='assigned',
-      selectionLabel());
+      selectionLabel(),removable?()=>removePlannedSeat(removable):undefined);
   }
 
   /** 確定結果を画面へ反映する。版が一致すれば本文の再読取りは発生しない。 */
@@ -625,10 +665,10 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       if(!person)continue;
       const tr=el('tr'),name=el('td','',person.customerLabel),seat=el('td','',seatLabel(item.seatId)),operations=el('td');
       const change=button('座席表で変更',()=>editSeat(item.personId),'button secondary assignment-small-button');
-      const remove=button('配置を戻す',()=>removePlannedSeat(item.personId),'button secondary assignment-small-button');
+      const remove=button('配置を戻す',()=>removePlannedSeat(item.personId),'button danger assignment-small-button');
       change.disabled=remove.disabled=busy||Boolean(pending);
       operations.append(actionGroup(change,remove));
-      if(!busy&&!pending)enableAssignmentDrag(tr,item.personId,dropAssignment);
+      if(!busy&&!pending)enableAssignmentDrag(tr,item.personId,dropAssignment,true);
       tr.append(name,seat,operations);body.append(tr);
     }
     table.append(header,body);

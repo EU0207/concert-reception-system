@@ -523,6 +523,8 @@ p {
   gap: 10px;
 }
 .assignment-map-heading { display: contents; }
+.assignment-map-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.assignment-map-controls .seat-field { flex: 1 1 150px; }
 .assignment-seat-map > :not(.assignment-map-heading) { grid-column: 1 / -1; }
 .assignment-seat-map .assignment-map-heading > h3 { grid-column: 1; align-self: center; margin: 0; }
 .assignment-map-heading > .help-trigger { grid-column: 3; align-self: center; width: 36px; height: 36px; }

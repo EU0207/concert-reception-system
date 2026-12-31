@@ -12,22 +12,24 @@ import type { SeatCanvasView } from './seat-canvas-navigation.ts';
 type Target={personId:string;seatId:string};
 export type SelectionDisplay={state:'single'|'multiple'|'none'|'complete';heading:string;label:string};
 const dragType='application/x-concert-assignment-person';
+const swapDragType='application/x-concert-assignment-swap';
 const cellLabels={unset:'未',seat:'席',gap:'欠番',space:'空間',aisle:'通路'} satisfies Record<CellKind,string>;
 const legends=[['available','空席'],['confirmed','設定済み'],['planned','今回の割当予定'],['unavailable','割当対象外']] as const;
 
 /** 割当対象をドラッグ元へ設定し、他の種類のデータとは区別する。 */
-export function enableAssignmentDrag(element:HTMLElement,personId:string,onDropPerson:(personId:string,seatId:string)=>void) {
+export function enableAssignmentDrag(element:HTMLElement,personId:string,onDropPerson:(personId:string,seatId:string)=>void,canSwap=false) {
   element.draggable=true;
   element.addEventListener('dragstart',event=>{
     if(!event.dataTransfer)return;
     event.dataTransfer.setData(dragType,personId);
+    if(canSwap)event.dataTransfer.setData(swapDragType,personId);
     event.dataTransfer.effectAllowed='move';
   });
-  enableTouchDrag(element,personId,onDropPerson);
+  enableTouchDrag(element,personId,onDropPerson,canSwap);
 }
 
 /** 長押し後の指の移動を配置に使い、通常のタップとスクロールを維持する。 */
-function enableTouchDrag(element:HTMLElement,personId:string,onDropPerson:(personId:string,seatId:string)=>void) {
+function enableTouchDrag(element:HTMLElement,personId:string,onDropPerson:(personId:string,seatId:string)=>void,canSwap:boolean) {
   let touchId:number|undefined;
   let x=0,y=0;
   let timer=0,frame=0;
@@ -36,7 +38,8 @@ function enableTouchDrag(element:HTMLElement,personId:string,onDropPerson:(perso
 
   /** 指の下の割当可能席を目立たせる。 */
   function updateTarget() {
-    const next=document.elementFromPoint(x,y)?.closest<HTMLElement>('[data-assignment-drop]')??null;
+    const selector=canSwap?'[data-assignment-drop]':'[data-assignment-drop]:not([data-assignment-swap])';
+    const next=document.elementFromPoint(x,y)?.closest<HTMLElement>(selector)??null;
     if(next===target)return;
     target?.classList.remove('assignment-drop-target');
     target=next;
@@ -162,7 +165,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
 
   /** 保存済みの状態と確定前の案を重ね、選択可能な席を表示する。 */
   function render(snapshot:ManagementSnapshot,proposal:readonly Target[],
-    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false,selectionDisplay?:SelectionDisplay) {
+    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false,selectionDisplay?:SelectionDisplay,onRemove?:()=>void) {
     const previous=element.querySelector<HTMLElement>('.seat-canvas');
     const previousView=previous?.dataset.sectionId?views.get(previous.dataset.sectionId):undefined;
     if(previous?.isConnected&&previousView){previousView.left=previous.scrollLeft;previousView.top=previous.scrollTop;}
@@ -185,7 +188,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     sectionChoice.addEventListener('change',()=>{
       sectionId=sectionChoice.value;
       selectedCellId=undefined;
-      render(snapshot,proposal,disabled,onSeat,revisionMode,selectionDisplay);
+      render(snapshot,proposal,disabled,onSeat,revisionMode,selectionDisplay,onRemove);
     });
     const field=el('label','seat-field','区画');
     field.append(sectionChoice);
@@ -205,7 +208,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     }
     steps.append(el('strong','','操作方法'),instructions);
     helpContent.append(legend,steps);
-    if(!revisionMode)helpContent.append(el('p','','ドラッグ＆ドロップ（スマートフォンでは長押し）でも配置できます。'));
+    if(!revisionMode)helpContent.append(el('p','','ドラッグ＆ドロップ（スマートフォンでは長押し）でも配置・席の交換ができます。'));
     const {trigger,help}=helpPopover('座席表の見方・操作方法','座席表の見方・操作方法',helpContent);
     if(selectionDisplay){
       const selection=el('div','assignment-current-selection assignment-selection-'+selectionDisplay.state);
@@ -215,7 +218,10 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
       heading.append(selection);
     }
     heading.append(trigger,help);
-    element.append(field);
+    const controls=el('div','assignment-map-controls');
+    controls.append(field);
+    if(onRemove)controls.append(button('配置を戻す',onRemove,'button danger assignment-small-button'));
+    element.append(controls);
     const {canvas,map}=createSeatGrid(section,cell=>{
       const seat=cell.seatId?seatsById.get(cell.seatId):undefined;
       const line=section.lineSettings[section.axis==='horizontal'?cell.row:cell.column];
@@ -244,11 +250,12 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
       tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.customerLabel:''}`);
       tile.setAttribute('aria-pressed',String(cell.cellId===selectedCellId));
       tile.title=stateLabel+(person?' ／ '+person.customerLabel:'');
-      if(!disabled&&!revisionMode&&plannedPerson)enableAssignmentDrag(tile,plannedPerson,onDropPerson);
-      if(!disabled&&!revisionMode&&seat&&state==='available'){
+      if(!disabled&&!revisionMode&&plannedPerson)enableAssignmentDrag(tile,plannedPerson,onDropPerson,true);
+      if(!disabled&&!revisionMode&&seat&&(state==='available'||state==='planned')){
         tile.dataset.assignmentDrop=seat.seatId;
+        if(state==='planned')tile.dataset.assignmentSwap='true';
         tile.addEventListener('dragover',event=>{
-          if(!event.dataTransfer?.types.includes(dragType))return;
+          if(!event.dataTransfer?.types.includes(state==='planned'?swapDragType:dragType))return;
           event.preventDefault();
           event.dataTransfer.dropEffect='move';
           tile.classList.add('assignment-drop-target');
@@ -256,7 +263,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
         tile.addEventListener('dragleave',event=>{if(!(event.relatedTarget instanceof Node)||!tile.contains(event.relatedTarget))tile.classList.remove('assignment-drop-target');});
         tile.addEventListener('drop',event=>{
           tile.classList.remove('assignment-drop-target');
-          const personId=event.dataTransfer?.getData(dragType);
+          const personId=event.dataTransfer?.getData(state==='planned'?swapDragType:dragType);
           if(!personId)return;
           event.preventDefault();
           onDropPerson(personId,seat.seatId);

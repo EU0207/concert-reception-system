@@ -39,7 +39,7 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await expect(help).toBeVisible();
   await expect(help).toContainText('今回の割当予定');
   await expect(help.locator('ol li')).toHaveText(['お客様リストから対象者を選ぶ','選択中に空席を選ぶ']);
-  await expect(help).toContainText('ドラッグ＆ドロップ（スマートフォンでは長押し）でも配置できます。');
+  await expect(help).toContainText('ドラッグ＆ドロップ（スマートフォンでは長押し）でも配置・席の交換ができます。');
   const legendPositions=await help.locator('.assignment-legend-item').evaluateAll(items=>items.map(item=>item.getBoundingClientRect().top));
   expect(new Set(legendPositions).size).toBe(1);
   await expect(help.locator('h3')).toHaveCSS('margin-bottom','12px');
@@ -130,7 +130,16 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await canvas.getByRole('button',{name:/B-1 空席/}).click();
   await expect(current).toContainText('配置完了');
   await expect(other).toHaveCount(0);
-  await draft.getByRole('row').filter({hasText:'架空三郎'}).getByRole('button',{name:'配置を戻す'}).click();
+  const returnRow=draft.getByRole('row').filter({hasText:'架空三郎'});
+  await returnRow.getByRole('button',{name:'配置を戻す'}).click();
+  const removal=page.getByRole('dialog',{name:'配置を戻す'});
+  await expect(removal).toContainText('架空三郎');
+  await expect(removal).toContainText('B-1');
+  await removal.getByRole('button',{name:'キャンセル'}).click();
+  await expect(returnRow).toBeVisible();
+  await canvas.getByRole('button',{name:/B-1 今回の割当予定/}).click();
+  await canvas.getByRole('button',{name:'配置を戻す'}).click();
+  await removal.getByRole('button',{name:'配置を戻す'}).click();
   await expect(other).toBeVisible();
   await expect(draft.locator('tbody tr')).toHaveCount(4);
   const plannedSeat=canvas.getByRole('button',{name:/A-1 今回の割当予定/});
@@ -149,6 +158,34 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
     await draftName.dragTo(destination);
     await expect(canvas.getByRole('button',{name:/B-2 今回の割当予定 架空山田1/})).toBeVisible();
     await canvas.getByRole('button',{name:/B-2 今回の割当予定/}).dragTo(canvas.getByRole('button',{name:/A-1 空席/}));
+    const first=canvas.getByRole('button',{name:/A-1 今回の割当予定/});
+    const second=canvas.getByRole('button',{name:/A-2 今回の割当予定/});
+    // 隣接席へも通常のマウス移動でドラッグ開始と移動先の強調を確認する。
+    const dragSwap=async()=>{
+      await first.scrollIntoViewIfNeeded();
+      await second.scrollIntoViewIfNeeded();
+      // 自動スクロールが発生する画面端を避け、両席を中央付近に置く。
+      await first.evaluate(cell=>cell.scrollIntoView({block:'center',inline:'nearest'}));
+      const from=await first.boundingBox(),to=await second.boundingBox();
+      await page.mouse.move(from.x+from.width/2,from.y+from.height/2);
+      await page.mouse.down();
+      await page.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:10});
+      await page.mouse.move(to.x+to.width/2+1,to.y+to.height/2);
+      await expect(second).toHaveClass(/assignment-drop-target/);
+      await page.mouse.up();
+    };
+    await dragSwap();
+    const exchange=page.getByRole('dialog',{name:'席を交換'});
+    await expect(exchange).toContainText('架空山田1');
+    await expect(exchange).toContainText('架空山田2');
+    await exchange.getByRole('button',{name:'キャンセル'}).click();
+    await expect(first).toHaveAccessibleName(/架空山田1/);
+    await dragSwap();
+    await exchange.getByRole('button',{name:'交換する'}).click();
+    await expect(first).toHaveAccessibleName(/架空山田2/);
+    await expect(second).toHaveAccessibleName(/架空山田1/);
+    await dragSwap();
+    await exchange.getByRole('button',{name:'交換する'}).click();
   }else{
     // 座席表上の割当予定席も長押しで移動でき、戻した後に選択状態が残らない。
     const session=await page.context().newCDPSession(page);
@@ -165,6 +202,19 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
     await moveSeat(plannedSeat,canvas.getByRole('button',{name:/B-2 空席/}));
     await expect(canvas.getByRole('button',{name:/B-2 今回の割当予定 架空山田1/})).toBeVisible();
     await moveSeat(canvas.getByRole('button',{name:/B-2 今回の割当予定/}),canvas.getByRole('button',{name:/A-1 空席/}));
+    const first=canvas.getByRole('button',{name:/A-1 今回の割当予定/});
+    const second=canvas.getByRole('button',{name:/A-2 今回の割当予定/});
+    const exchange=page.getByRole('dialog',{name:'席を交換'});
+    await moveSeat(first,second);
+    await expect(exchange).toContainText('架空山田1');
+    await exchange.getByRole('button',{name:'キャンセル'}).click();
+    await expect(first).toHaveAccessibleName(/架空山田1/);
+    await moveSeat(first,second);
+    await exchange.getByRole('button',{name:'交換する'}).click();
+    await expect(first).toHaveAccessibleName(/架空山田2/);
+    await expect(second).toHaveAccessibleName(/架空山田1/);
+    await moveSeat(first,second);
+    await exchange.getByRole('button',{name:'交換する'}).click();
     await session.detach();
   }
   for(let i=1;i<=4;i++)await expect(canvas.getByRole('button',{name:new RegExp('A-'+i+' 今回の割当予定 架空山田'+i)})).toBeVisible();
