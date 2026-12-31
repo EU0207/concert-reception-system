@@ -130,6 +130,14 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await canvas.getByRole('button',{name:/B-1 空席/}).click();
   await expect(current).toContainText('割当完了');
   await expect(other).toHaveCount(0);
+  // 通常のIDトークン更新を模擬し、同じ本人と端末の割当案が消えないことを確認する。
+  const renewed=await page.evaluate(async config=>{
+    const {createFirebasePrincipals}=await import('/src/adapters/firebase/principals.ts');
+    const {refreshFictionalTokens}=await import('/tests/emulator/sdk-fixture.mjs');
+    return refreshFictionalTokens(createFirebasePrincipals(config,9291));
+  },fixture);
+  expect(renewed).toBeTruthy();
+  await expect(draft.locator('tbody tr')).toHaveCount(5);
   await page.getByRole('link',{name:'← 公演詳細へ'}).click();
   const leave=page.getByRole('dialog',{name:'変更が保存されていません'});
   await expect(leave.getByRole('button',{name:'保存せず移動'})).toHaveCSS('background-color','rgb(255, 240, 239)');

@@ -72,6 +72,12 @@ test('SEAT263-B01 ログインしても未承認端末の座席編集は開か�
 
     await open.click();
     await expect(target.getByRole('heading', { name: '架空の座席区画' })).toBeVisible();
+    const renewed=await target.evaluate(async ()=>{
+      const {refreshFictionalTokens}=await import('/tests/emulator/sdk-fixture.mjs');
+      return refreshFictionalTokens(window.devicePrincipals);
+    });
+    expect(renewed).toBeTruthy();
+    await expect(target.getByRole('heading', { name: '架空の座席区画' })).toBeVisible();
     await target.getByRole('button', { name: '下書きを共有', exact: true }).click();
     await target.getByRole('dialog').getByRole('button', { name: '共有する' }).click();
     await expect(target.getByText('下書きを共有しました。共有版 1（未確定）')).toBeVisible();

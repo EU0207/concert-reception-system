@@ -17,6 +17,18 @@ export async function signInFictionalGoogle(principals, identity) {
   return signInWithCredential(principals.humanAuth, GoogleAuthProvider.credential(JSON.stringify({ ...identity, email_verified: true })));
 }
 
+/** 同一の本人・端末のIDトークンを更新し、認証時刻と資格が変わらないことを確認する。 */
+export async function refreshFictionalTokens(principals) {
+  if (principals.humanAuth.emulatorConfig?.host !== '127.0.0.1' ||
+      principals.deviceAuth.emulatorConfig?.host !== '127.0.0.1') throw Error('EMULATOR_REQUIRED');
+  const users=[principals.humanAuth.currentUser,principals.deviceAuth.currentUser];
+  const before=await Promise.all(users.map(user=>user.getIdTokenResult()));
+  // エミュレーターの発行時刻が秒単位なので、新しい発行時刻になるまで待つ。
+  await new Promise(resolve=>setTimeout(resolve,1100));
+  const after=await Promise.all(users.map(user=>user.getIdTokenResult(true)));
+  return before.every((token,index)=>token.token!==after[index].token&&token.authTime===after[index].authTime);
+}
+
 /** ローカルdemoに接続した端末DBだけを、直接要求の試験へ渡す。 */
 export function getFictionalDeviceDatabase(principals) {
   if (principals.deviceAuth.emulatorConfig?.host !== '127.0.0.1' || !principals.deviceApp.options.projectId.startsWith('demo-')) {
