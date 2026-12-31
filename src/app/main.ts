@@ -113,8 +113,7 @@ async function leaveDialog(): Promise<LeaveChoice> {
     const body = el('p', '', 'この画面で変更した内容があります。保存してから移動できます。');
     const dialog = showDialog('変更が保存されていません', body);
     const footer = dialog.querySelector('.dialog-actions')!;
-
-    footer.replaceChildren();
+    const heading = dialog.querySelector('h2')!;
 
     /** 選ばれた離脱方法を記録し、確認ダイアログを閉じる。 */
     const decide = (value: LeaveChoice) => {
@@ -122,12 +121,26 @@ async function leaveDialog(): Promise<LeaveChoice> {
       dialog.close();
     };
 
-    footer.append(
-      button('保存して移動', () => decide('save')),
-      button('保存せず移動', () => decide('discard'), 'button caution'),
-      button('編集を続ける', () => decide('continue'), 'button secondary'),
-    );
-    (footer.lastElementChild as HTMLElement).focus();
+    /** 未保存変更の破棄について、最後にもう一度確認する。 */
+    function confirmDiscard() {
+      heading.textContent = '編集内容を破棄しますか？';
+      body.textContent = '保存していない編集内容が失われます。このまま移動してもよろしいですか？';
+      const back = button('戻る', showChoices, 'button secondary');
+      footer.replaceChildren(button('破棄して移動', () => decide('discard'), 'button danger'), back);
+      back.focus();
+    }
+
+    /** 保存・破棄の選択肢を表示し、安全な編集続行を初期選択にする。 */
+    function showChoices() {
+      heading.textContent = '変更が保存されていません';
+      body.textContent = 'この画面で変更した内容があります。保存してから移動できます。';
+      const stay = button('編集を続ける', () => decide('continue'), 'button secondary');
+      footer.replaceChildren(button('保存して移動', () => decide('save')),
+        button('保存せず移動', confirmDiscard, 'button caution'), stay);
+      stay.focus();
+    }
+
+    showChoices();
     dialog.addEventListener('close', () => resolve(choice), { once: true });
   });
 }

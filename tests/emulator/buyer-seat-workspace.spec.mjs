@@ -135,6 +135,13 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await expect(leave.getByRole('button',{name:'保存せず移動'})).toHaveCSS('background-color','rgb(255, 240, 239)');
   await expect(leave.getByRole('button',{name:'保存して移動'})).toHaveClass('button');
   await expect(leave.getByRole('button',{name:'編集を続ける'})).toHaveClass('button secondary');
+  await leave.getByRole('button',{name:'保存せず移動'}).click();
+  const discard=page.getByRole('dialog',{name:'編集内容を破棄しますか？'});
+  await expect(discard).toContainText('保存していない編集内容が失われます');
+  await expect(discard.getByRole('button',{name:'破棄して移動'})).toHaveClass('button danger');
+  await expect(discard.getByRole('button',{name:'戻る'})).toBeFocused();
+  await discard.getByRole('button',{name:'戻る'}).click();
+  await expect(leave).toBeVisible();
   await leave.getByRole('button',{name:'編集を続ける'}).click();
   await expect(draft.locator('tbody tr')).toHaveCount(5);
   const returnRow=draft.getByRole('row').filter({hasText:'架空三郎'});
