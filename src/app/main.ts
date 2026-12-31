@@ -124,7 +124,7 @@ async function leaveDialog(): Promise<LeaveChoice> {
 
     footer.append(
       button('保存して移動', () => decide('save')),
-      button('保存せず移動', () => decide('discard'), 'button secondary'),
+      button('保存せず移動', () => decide('discard'), 'button caution'),
       button('編集を続ける', () => decide('continue'), 'button secondary'),
     );
     (footer.lastElementChild as HTMLElement).focus();

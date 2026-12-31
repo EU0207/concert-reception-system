@@ -130,6 +130,13 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await canvas.getByRole('button',{name:/B-1 空席/}).click();
   await expect(current).toContainText('配置完了');
   await expect(other).toHaveCount(0);
+  await page.getByRole('link',{name:'← 公演詳細へ'}).click();
+  const leave=page.getByRole('dialog',{name:'変更が保存されていません'});
+  await expect(leave.getByRole('button',{name:'保存せず移動'})).toHaveCSS('background-color','rgb(255, 240, 239)');
+  await expect(leave.getByRole('button',{name:'保存して移動'})).toHaveClass('button');
+  await expect(leave.getByRole('button',{name:'編集を続ける'})).toHaveClass('button secondary');
+  await leave.getByRole('button',{name:'編集を続ける'}).click();
+  await expect(draft.locator('tbody tr')).toHaveCount(5);
   const returnRow=draft.getByRole('row').filter({hasText:'架空三郎'});
   await expect(returnRow.getByRole('button',{name:'席を変更'})).toBeVisible();
   await returnRow.getByRole('button',{name:'取り消す'}).click();
