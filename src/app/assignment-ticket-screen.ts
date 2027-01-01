@@ -4,7 +4,7 @@ import type { createAssignmentTicketPort, ManagementSnapshot, BatchKind, BatchRe
 import { availableGeneralSeatIds,buyerSeatUnits,planBuyerSeats,buyerSeatWarnings } from '../domain/assignments/index.ts';
 import { formatSeatDisplayName } from '../domain/seats/display-name.ts';
 import { displayNumber } from '../domain/seats/validation.ts';
-import { actionGroup,button,el,formError,showDialog } from './dom.ts';
+import { actionGroup,button,el,formError,rowActionPopover,showDialog } from './dom.ts';
 import { createAssignmentSeatCanvas,enableAssignmentDrag,type SelectionDisplay } from './assignment-seat-canvas.ts';
 
 type Port=ReturnType<typeof createAssignmentTicketPort>;
@@ -637,13 +637,15 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
       }
       if(mode==='assignment'&&tab==='assigned'){
         const operations=el('td','assignment-row-actions');
-        const change=button('席替え',()=>selectRevisionPerson(row.personId),'button secondary assignment-small-button');
-        const rename=button('表示名を変更',()=>showRevision('renameSeat',[{personId:row.personId,seatId:row.seatId}]),'button secondary assignment-small-button');
-        change.disabled=rename.disabled=busy||Boolean(pending);operations.append(actionGroup(change,rename));
+        const actions=[
+          button('席替え',()=>selectRevisionPerson(row.personId),'button secondary'),
+          button('表示名を変更',()=>showRevision('renameSeat',[{personId:row.personId,seatId:row.seatId}]),'button secondary'),
+        ];
         if(!row.issued&&snapshot.state==='preparing'){
-          const clear=button('席割当を解除',()=>showRevision('clearSeat',[{personId:row.personId,seatId:'none'}]),'button danger assignment-small-button');
-          clear.disabled=busy||Boolean(pending);operations.append(clear);
+          actions.push(button('席割当を解除',()=>showRevision('clearSeat',[{personId:row.personId,seatId:'none'}]),'button caution'));
         }
+        const {trigger,menu}=rowActionPopover(row.customerLabel+'の操作',actions,busy||Boolean(pending));
+        operations.append(trigger,menu);
         tr.append(nameCell,seatCell,statusCell,operations);
       }else{
         tr.append(selectionCell,nameCell);

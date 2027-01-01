@@ -48,6 +48,29 @@ export function helpPopover(label: string, titleText: string, content: HTMLEleme
   return { trigger, help };
 }
 
+/** 一覧の行から操作を選ぶ、小さなポップオーバーを作る。 */
+export function rowActionPopover(label:string, actions:HTMLButtonElement[], disabled=false) {
+  const trigger=el('button','button secondary row-action-trigger','操作');
+  trigger.type='button';
+  trigger.setAttribute('aria-label',label);
+  trigger.disabled=disabled;
+  const arrow=el('span','row-action-arrow','▾');
+  arrow.setAttribute('aria-hidden','true');
+  trigger.append(arrow);
+
+  const menu=el('section','row-action-popover');
+  menu.id='row-actions-'+crypto.randomUUID();
+  menu.setAttribute('popover','auto');
+  menu.setAttribute('aria-label',label);
+  trigger.setAttribute('popovertarget',menu.id);
+  for(const action of actions){
+    // 操作先のダイアログや画面描画より先にメニューを閉じる。
+    action.addEventListener('click',()=>menu.hidePopover(),{capture:true});
+    menu.append(action);
+  }
+  return {trigger,menu};
+}
+
 /** ボタンや操作リンクをまとめ、折り返しても共通の間隔を維持する。 */
 export function actionGroup(...actions: HTMLElement[]): HTMLDivElement {
   const group = el('div', 'action-group');

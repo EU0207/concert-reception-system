@@ -92,6 +92,7 @@ test('TICKET112-U01 一括割当と一括発券を管理画面で確定する',a
   const rowFor=name=>page.getByRole('row').filter({has:page.getByText(name,{exact:true})});
   const moveSource=rowFor('架空太郎');
   const beforeMove=await moveSource.locator('td').nth(1).innerText();
+  await moveSource.getByRole('button',{name:/の操作$/}).click();
   await moveSource.getByRole('button',{name:'席替え'}).click();
   await canvas.getByRole('combobox',{name:'表示する区画'}).selectOption({label:'1階 ホール'});
   await canvas.locator('.seat-tile.assignment-map-available').first().click();
@@ -102,16 +103,19 @@ test('TICKET112-U01 一括割当と一括発券を管理画面で確定する',a
   const beforeSwap=await moveSource.locator('td').nth(1).innerText();
   const other=rowFor('架空花子');
   const otherSeat=await other.locator('td').nth(1).innerText();
+  await moveSource.getByRole('button',{name:/の操作$/}).click();
   await moveSource.getByRole('button',{name:'席替え'}).click();
   await canvas.getByRole('button',{name:/割当済み 架空花子/}).click();
   await expect(page.getByRole('dialog')).toContainText('席を交換');
   await page.getByRole('dialog').getByRole('button',{name:'変更を確定'}).click();
   await expect(moveSource.locator('td').nth(1)).toHaveText(otherSeat);
   await expect(other.locator('td').nth(1)).toHaveText(beforeSwap);
+  await moveSource.getByRole('button',{name:/の操作$/}).click();
   await moveSource.getByRole('button',{name:'表示名を変更'}).click();
   await page.getByRole('dialog').getByRole('textbox',{name:'座席表示名（6文字以内）'}).fill('太郎');
   await page.getByRole('dialog').getByRole('button',{name:'変更を確定'}).click();
   await expect(moveSource.getByText('表示名 太郎')).toBeVisible();
+  await moveSource.getByRole('button',{name:/の操作$/}).click();
   await moveSource.getByRole('button',{name:'席割当を解除'}).click();
   await page.getByRole('dialog').getByRole('button',{name:'解除する'}).click();
   await expect(page.getByRole('tab',{name:'席未割当 1件'})).toBeVisible();
@@ -139,6 +143,7 @@ test('TICKET112-U01 一括割当と一括発券を管理画面で確定する',a
   await page.goBack();
   await page.getByRole('tab',{name:'席割当済み 8件'}).click();
   await expect(rowFor('架空太郎').getByRole('button',{name:'席割当を解除'})).toHaveCount(0);
+  await rowFor('架空太郎').getByRole('button',{name:/の操作$/}).click();
   await rowFor('架空太郎').getByRole('button',{name:'席替え'}).click();
   await canvas.locator('.seat-tile.assignment-map-available').first().click();
   await page.getByRole('dialog').getByRole('button',{name:'変更を確定'}).click();

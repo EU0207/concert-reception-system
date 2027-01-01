@@ -388,7 +388,8 @@ p {
   line-height: 1;
 }
 
-.help-popover {
+.help-popover,
+.row-action-popover {
   inset: 72px auto auto 50%;
   transform: translateX(-50%);
   width: min(22rem, calc(100vw - 28px));
@@ -403,7 +404,8 @@ p {
 }
 
 @supports (position-area: block-end) {
-  .help-popover {
+  .help-popover,
+  .row-action-popover {
     inset: auto;
     transform: none;
     position-area: block-end span-inline-start;
@@ -1527,5 +1529,23 @@ select:not([multiple], [size]):enabled {
 /* 席設定と席替えを同じ座席表で切り替える。 */
 .assignment-tabs { display: flex; gap: .5rem; flex-wrap: wrap; }
 .assignment-tabs [aria-selected="true"] { border-color: var(--primary, #23764b); background: #e6f4ea; color: #14532d; font-weight: 700; }
-.assignment-row-actions { min-width: 12rem; }
-.assignment-row-actions > * + * { margin-top: .35rem; }
+/* 行の操作はポップオーバーで選択し、一覧の高さを変えない。 */
+.assignment-row-actions { width: 1%; white-space: nowrap; }
+.row-action-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+.row-action-arrow { font-size: .8rem; }
+.row-action-popover {
+  width: min(12rem, calc(100vw - 28px));
+  padding: 6px;
+}
+.row-action-popover:popover-open { display: grid; gap: 4px; }
+.row-action-popover .button { width: 100%; min-height: 40px; text-align: left; padding: 8px 10px; }
+.row-action-popover .button.secondary { border-color: transparent; }
+.row-action-popover .button.secondary:not(:disabled):hover { background: #f2f5f0; }

@@ -284,12 +284,15 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await page.getByRole('tab',{name:'席割当済み 4件'}).click();
   const first=page.getByRole('row').filter({has:page.getByText('架空山田1',{exact:true})});
   const before=await first.locator('td').nth(1).innerText();
+  await first.getByRole('button',{name:/の操作$/}).click();
   await first.getByRole('button',{name:'席替え'}).click();
   await canvas.locator('.seat-tile[aria-pressed=true]').click();
   await expect(canvas.locator('.seat-tile[aria-pressed=true]')).toHaveCount(0);
+  await first.getByRole('button',{name:/の操作$/}).click();
   await first.getByRole('button',{name:'席替え'}).click();
   await canvas.locator('.seat-stage-label').click();
   await expect(canvas.locator('.seat-tile[aria-pressed=true]')).toHaveCount(0);
+  await first.getByRole('button',{name:/の操作$/}).click();
   await first.getByRole('button',{name:'席替え'}).click();
   await canvas.getByRole('combobox',{name:'表示する区画'}).selectOption({label:'1階 ホール'});
   await canvas.locator('.seat-tile.assignment-map-available').first().click();
@@ -298,6 +301,7 @@ test('BUYER387-U01 初回連席と分割確認、確定後の個別席替え',as
   await expect(first.locator('td').nth(1)).not.toHaveText(before);
   for(let i=1;i<=4;i++){
     const row=page.getByRole('row').filter({has:page.getByText('架空山田'+i,{exact:true})});
+    await row.getByRole('button',{name:/の操作$/}).click();
     await row.getByRole('button',{name:'席割当を解除'}).click();
     await page.getByRole('dialog').getByRole('button',{name:'解除する'}).click();
     await expect(row).toHaveCount(0);
