@@ -48,6 +48,14 @@ async function prepare() {
     lines:[{name:'D'},{name:'E'}]}).after;
   const secondSection=secondLayout.sections.find(model=>model.section.sectionId!==section.sectionId).section;
   const layout=numberInitial(secondLayout,secondSection.sectionId,Object.fromEntries(secondSection.cells.map(cell=>[cell.cellId,'seat']))).after;
+  // 緊急情報の表示確認用データ。通常のレビュー公演と分離する。
+  if(new URL(location.href).searchParams.has('emergency')){
+    const seats=layout.sections[0].seats;
+    const changes=[['add','追加の補助席'],['number','表記を会場に合わせた'],['position','通路を確保した']];
+    for(const [index,[kind,reason]] of changes.entries()){
+      seats[index].emergencyChange={kind,reason,operationId:crypto.randomUUID(),markedAt:Date.now()};
+    }
+  }
   const basis=await port.sharedSeats.initialPublication.basis(),operationId=crypto.randomUUID();
   const plan=planSharedDraft({layout},basis,operationId,{});
   const versions={layoutRevision:0,assignmentRevision:0,ticketRevision:0,attendeeRevision:0,

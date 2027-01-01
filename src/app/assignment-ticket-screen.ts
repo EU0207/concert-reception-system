@@ -377,7 +377,8 @@ export function createAssignmentTicketScreen(port:Port,mode:'assignment'|'ticket
     const removable=tab==='unassigned'&&!busy&&!pending&&activePersonId?activePersonId:undefined;
     if(snapshot&&mode==='assignment')seatCanvas.render(snapshot,tab==='assigned'?[]:proposal,
       busy||Boolean(pending),tab==='assigned'?chooseRevisionSeat:chooseSeat,tab==='assigned',
-      selectionLabel(),removable?()=>removePlannedSeat(removable):undefined);
+      selectionLabel(),removable?()=>removePlannedSeat(removable):undefined,
+      Boolean(tab==='assigned'?revisionPersonId:targetPerson()));
   }
 
   /** 確定結果を画面へ反映する。版が一致すれば本文の再読取りは発生しない。 */

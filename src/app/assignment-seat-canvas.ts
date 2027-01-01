@@ -1,7 +1,7 @@
 // 確定済み座席と今回の割当案を、同じ座席表に表示する。
 
 import type { ManagementSnapshot } from '../adapters/firebase/assignment-ticket-port.ts';
-import type { CellKind } from '../domain/seats/types.ts';
+import type { CellKind, Seat } from '../domain/seats/types.ts';
 import { displayNumber } from '../domain/seats/validation.ts';
 import { formatSeatDisplayName } from '../domain/seats/display-name.ts';
 import { button,el,helpPopover } from './dom.ts';
@@ -154,6 +154,19 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
   const views=new Map<string,SeatCanvasView>();
   let sectionId:string|undefined;
   let selectedCellId:string|undefined;
+  let inspectedSeatId:string|undefined;
+
+  /** 選択した緊急変更席の種別と理由を表示する。席の状態や割当は更新しない。 */
+  function showEmergencyDetails(seat?:Seat) {
+    const details=element.querySelector<HTMLElement>('.assignment-emergency-details');
+    if(!details)return;
+    details.replaceChildren();
+    details.hidden=!seat?.emergencyChange;
+    if(!seat?.emergencyChange)return;
+    const change=seat.emergencyChange;
+    const labels={add:'緊急追加です',number:'緊急の席番号変更です',position:'緊急の席位置変更です'};
+    details.append(el('strong','',displayNumber(seat)+' ／ '+labels[change.kind]),el('p','',change.reason));
+  }
 
   /** 一覧から指定された割当予定席を座席表の選択対象にする。 */
   function focusSeat(snapshot:ManagementSnapshot,seatId:string,select=true) {
@@ -161,11 +174,13 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     if(!section)return;
     sectionId=section.section.sectionId;
     selectedCellId=select?section.section.cells.find(cell=>cell.seatId===seatId)?.cellId:undefined;
+    inspectedSeatId=select?seatId:undefined;
   }
 
   /** 保存済みの状態と確定前の案を重ね、選択可能な席を表示する。 */
   function render(snapshot:ManagementSnapshot,proposal:readonly Target[],
-    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false,selectionDisplay?:SelectionDisplay,onRemove?:()=>void) {
+    disabled:boolean,onSeat:(seatId:string)=>void,revisionMode=false,selectionDisplay?:SelectionDisplay,onRemove?:()=>void,
+    hasPlacementTarget=false) {
     const previous=element.querySelector<HTMLElement>('.seat-canvas');
     const previousView=previous?.dataset.sectionId?views.get(previous.dataset.sectionId):undefined;
     if(previous?.isConnected&&previousView){previousView.left=previous.scrollLeft;previousView.top=previous.scrollTop;}
@@ -187,8 +202,8 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     sectionChoice.value=sectionId;
     sectionChoice.addEventListener('change',()=>{
       sectionId=sectionChoice.value;
-      selectedCellId=undefined;
-      render(snapshot,proposal,disabled,onSeat,revisionMode,selectionDisplay,onRemove);
+      clearSelection();
+      render(snapshot,proposal,disabled,onSeat,revisionMode,selectionDisplay,onRemove,hasPlacementTarget);
     });
     const field=el('label','seat-field','区画');
     field.append(sectionChoice);
@@ -208,6 +223,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     }
     steps.append(el('strong','','操作方法'),instructions);
     helpContent.append(legend,steps);
+    if(seats.some(seat=>seat.emergencyChange))helpContent.append(el('p','','茶色の丸が付いた席は、選択すると緊急変更の内容と理由を確認できます。'));
     if(!revisionMode)helpContent.append(el('p','','ドラッグ＆ドロップ（スマートフォンでは長押し）でも席の割当・交換ができます。'));
     const {trigger,help}=helpPopover('座席表の見方・操作方法','座席表の見方・操作方法',helpContent);
     if(selectionDisplay){
@@ -221,7 +237,10 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
     const controls=el('div','assignment-map-controls');
     controls.append(field);
     if(onRemove)controls.append(button('取り消す',onRemove,'button danger assignment-small-button'));
-    element.append(controls);
+    const details=el('div','assignment-emergency-details');
+    details.setAttribute('role','status');
+    element.append(controls,details);
+    showEmergencyDetails(inspectedSeatId?seatsById.get(inspectedSeatId):undefined);
     const {canvas,map}=createSeatGrid(section,cell=>{
       const seat=cell.seatId?seatsById.get(cell.seatId):undefined;
       const line=section.lineSettings[section.axis==='horizontal'?cell.row:cell.column];
@@ -234,6 +253,7 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
       const stateLabel=state==='available'?'空席':state==='confirmed'?'割当済み':state==='planned'?'今回の割当予定':
         seat?.category==='reserved'?'確保席':seat?.category==='special'?'特別席':seat?'利用不可':cellLabels[cell.kind];
       const person=assigned??plannedRow;
+      const canOperate=state==='available'||state==='planned'||revisionMode&&state==='confirmed';
       const tile=button(label,()=>{
         if(!seat)return;
         if(selectedCellId===cell.cellId){
@@ -242,11 +262,22 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
           return;
         }
         selectedCellId=cell.cellId;
+        inspectedSeatId=seat.seatId;
+        showEmergencyDetails(seat);
+        // 詳細だけを見る場合でも既存の席割当操作と区別する。
+        if(seat.emergencyChange&&(!canOperate||state==='available'&&!hasPlacementTarget)){
+          render(snapshot,proposal,disabled,onSeat,revisionMode,selectionDisplay,onRemove,hasPlacementTarget);
+          element.querySelector<HTMLElement>(`[data-cell-id="${cell.cellId}"]`)?.focus({preventScroll:true});
+          return;
+        }
         onSeat(seat.seatId);
+        inspectedSeatId=seat.seatId;
+        showEmergencyDetails(seat);
       },`seat-tile cell-${cell.kind} assignment-map-${state}`);
       tile.dataset.cellId=cell.cellId;
       if(seat)tile.dataset.seatId=seat.seatId;
-      tile.disabled=disabled||!seat||(state!=='available'&&state!=='planned'&&!(revisionMode&&state==='confirmed'));
+      tile.disabled=disabled||!seat||(!canOperate&&!seat.emergencyChange);
+      if(seat?.emergencyChange)tile.classList.add('assignment-emergency-seat');
       tile.setAttribute('aria-label',`${section.name} ${label} ${stateLabel}${person?' '+person.customerLabel:''}`);
       tile.setAttribute('aria-pressed',String(cell.cellId===selectedCellId));
       tile.title=stateLabel+(person?' ／ '+person.customerLabel:'');
@@ -292,7 +323,11 @@ export function createAssignmentSeatCanvas(onClearSelection:()=>void,onDropPerso
   }
 
   /** 確定や案の解除後には選択枠を外す。 */
-  function clearSelection(){selectedCellId=undefined;}
+  function clearSelection(){
+    selectedCellId=undefined;
+    inspectedSeatId=undefined;
+    showEmergencyDetails();
+  }
 
   return {element,render,focusSeat,revealSelected,clearSelection};
 }
