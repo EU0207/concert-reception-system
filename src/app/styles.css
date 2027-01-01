@@ -1530,6 +1530,9 @@ select:not([multiple], [size]):enabled {
 .assignment-tabs { display: flex; gap: .5rem; flex-wrap: wrap; }
 .assignment-tabs [aria-selected="true"] { border-color: var(--primary, #23764b); background: #e6f4ea; color: #14532d; font-weight: 700; }
 /* 行の操作はポップオーバーで選択し、一覧の高さを変えない。 */
+/* 割当済み一覧の先頭はチェック欄ではなく氏名なので、名前が読める幅を確保する。 */
+.assignment-confirmed-layout .assignment-table td:first-child { width: auto; min-width: 6em; }
+.assignment-confirmed-layout .assignment-table td:nth-child(3) { width: 1%; white-space: nowrap; }
 .assignment-row-actions { width: 1%; white-space: nowrap; }
 .row-action-trigger {
   display: inline-flex;
