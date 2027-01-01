@@ -1,6 +1,6 @@
 // 一般受付と臨時運営担当者の任命・解除を表示し、固定入力の保存と結果回収へ接続する。
 
-import { actionGroup, button, el, formError, showDialog } from './dom.ts';
+import { actionGroup, button, el, formError, helpPopover, showDialog } from './dom.ts';
 import { watchDialogValidity } from './dialog-validation.ts';
 import { createRoleDisplayClock, staffRoleDisplayName, temporaryTermEnded } from './staff-role-display.ts';
 import { TEMPORARY_PERMISSIONS } from '../domain/authorization/types.ts';
@@ -31,28 +31,14 @@ function message(cause: unknown): string {
 /** スタッフ一覧の見出しから、3つの公演内の役割の違いを確認できるようにする。 */
 function roleHeading() {
   const header = el('div', 'staff-role-heading');
-  const trigger = el('button', 'staff-role-info');
-  const glyph = el('span', '', 'i');
-  glyph.setAttribute('aria-hidden', 'true');
-  trigger.append(glyph);
-  trigger.type = 'button';
-  trigger.setAttribute('aria-label', 'スタッフの役割の違いを確認');
-
-  const help = el('section', 'staff-role-help');
-  const title = el('h3', '', 'スタッフの役割の違い');
   const list = el('dl');
   for (const [name, text] of [
     ['代理管理者', '公演準備や当日の管理操作を、管理者に代わって行います。'],
     ['臨時運営担当者', '通常の受付に加え、任期中に割り当てられた当日の運営業務を行います。'],
     ['一般受付担当者', 'QR受付や、受付で発生した例外の報告など、通常の受付業務を行います。'],
   ]) list.append(el('dt', '', name), el('dd', '', text));
-  help.id = `staff-role-help-${crypto.randomUUID()}`;
-  title.id = `${help.id}-title`;
-  help.setAttribute('popover', 'auto');
-  help.setAttribute('aria-labelledby', title.id);
-  trigger.setAttribute('popovertarget', help.id);
+  const {trigger,help}=helpPopover('スタッフの役割の違いを確認','スタッフの役割の違い',list,'i');
   header.append(el('h2', '', 'スタッフの役割変更'), trigger, help);
-  help.append(title, list);
   return header;
 }
 

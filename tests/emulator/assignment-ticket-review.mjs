@@ -60,7 +60,11 @@ async function prepare() {
     assertAuthorized(){},withOwnership:withSeatOperationOwnership});
   await controller.run(operationId,'send');
   const names=['架空太郎','架空花子','架空次郎','架空美咲','架空三郎','架空さくら','架空みどり','架空健'];
-  await port.customers.registerBatch(crypto.randomUUID(),names.map(name=>({name,personId:crypto.randomUUID(),buyerId:crypto.randomUUID()})),await port.customers.basis());
+  const buyer=crypto.randomUUID();
+  const grouped=new URL(location.href).searchParams.has('buyers');
+  const people=names.map((name,index)=>({name:grouped&&index<4?'架空山田':name,personId:crypto.randomUUID(),
+    buyerId:grouped&&index<4?buyer:crypto.randomUUID()}));
+  await port.customers.registerBatch(crypto.randomUUID(),people,await port.customers.basis());
   await setPreparedPersistence(principals,true);
   port.dispose();
   location.replace('/#/events/'+performanceId+'/assignments');

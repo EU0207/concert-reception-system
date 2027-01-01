@@ -135,6 +135,8 @@ export function mountSeatCanvasNavigation(
   });
   canvas.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'touch' || event.button !== 0) return;
+    // 配置済みの席をドラッグするときはネイティブのドラッグ操作を優先する。
+    if(event.target instanceof Element&&event.target.closest('[draggable="true"]'))return;
     suppressClick = false;
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY,
       left: canvas.scrollLeft, top: canvas.scrollTop, moved: false };
@@ -143,7 +145,9 @@ export function mountSeatCanvasNavigation(
   canvas.addEventListener('pointerup', finishPointer);
   canvas.addEventListener('pointercancel', finishPointer);
   canvas.addEventListener('lostpointercapture', finishPointer);
-  canvas.addEventListener('dragstart', (event) => event.preventDefault());
+  canvas.addEventListener('dragstart', (event) => {
+    if(!(event.target instanceof Element)||!event.target.closest('[draggable="true"]'))event.preventDefault();
+  });
   canvas.addEventListener('click', (event) => {
     if (!suppressClick) return;
     event.preventDefault();

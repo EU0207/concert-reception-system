@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createLayout, createSection, numberInitial, addManualSeat, SeatDomainError } from '../../../src/domain/seats/index.ts';
 import { autoAllocate, listAssignmentCandidates, manualAssign, clearAssignment, splitGroup,
-  unlockGroup, reallocateGroup, undoReallocation, validateAllocation } from '../../../src/domain/assignments/index.ts';
+  unlockGroup, reallocateGroup, undoReallocation, validateAllocation, planBuyerSeats, buyerSeatWarnings, buyerSeatUnits } from '../../../src/domain/assignments/index.ts';
 
 const uuid = n => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 const scope = { environmentId: uuid(1), performanceId: uuid(2) };
@@ -412,3 +412,28 @@ for (const count of [500, 600, 1000]) for (const mode of ['roster', 'random']) {
     assert.deepEqual(autoAllocate(s, c), r); validateAllocation(r.after);
   });
 }
+
+// DD91-T104 購入者IDで初回連席を判断し、同名の別購入者は独立させる。
+test('BUYER387-T01 初回の購入席を同じ購入者IDだけで連席化する',()=>{
+  const s=fixture(['GG.GGGG','GGGG'],people(6,false));
+  const rows=s.people.map((row,index)=>({personId:row.attendeeId,buyerId:index<4?uuid(301):uuid(302+index),buyerName:'山田',
+    rosterOrder:row.rosterOrder,active:true,issued:false,seatId:'none'}));
+  const selected=new Set(rows.map(row=>row.personId));
+  const targets=planBuyerSeats(s.layout.sections,rows,selected);
+  assert.deepEqual(targets.slice(0,4).map(row=>row.seatId),[3,4,5,6].map(position=>seatAt(s,position)));
+  assert.equal(buyerSeatWarnings(s.layout.sections,rows,targets).length,0);
+  assert.equal(buyerSeatUnits(rows).get(rows[4].personId).length,1);
+  rows[0].seatId=targets[0].seatId;
+  assert.equal(buyerSeatUnits(rows).get(rows[1].personId).length,1);
+  assert.equal(buyerSeatWarnings(s.layout.sections,rows,targets.slice(1,2)).length,0);
+});
+
+test('BUYER387-T02 連席の不足は分割案として確認し、全席未設定で再計算できる',()=>{
+  const s=fixture(['GG.GG'],people(4,false));
+  const rows=s.people.map(row=>({personId:row.attendeeId,buyerId:uuid(301),buyerName:'山田',rosterOrder:row.rosterOrder,active:true,issued:false,seatId:'none'}));
+  const selected=new Set([rows[0].personId]);
+  const targets=planBuyerSeats(s.layout.sections,rows,selected);
+  assert.equal(targets.length,4);
+  assert.equal(buyerSeatWarnings(s.layout.sections,rows,targets).length,1);
+  assert.equal(buyerSeatWarnings(s.layout.sections,rows,targets.slice(0,1)).length,1);
+});

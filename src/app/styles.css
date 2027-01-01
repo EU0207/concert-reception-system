@@ -358,7 +358,7 @@ p {
   margin: 0;
 }
 
-.staff-role-info {
+.help-trigger {
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -371,12 +371,12 @@ p {
   border-radius: 8px;
 }
 
-.staff-role-info:hover,
-.staff-role-heading:has(.staff-role-help:popover-open) .staff-role-info {
+.help-trigger:hover,
+:is(.staff-role-heading,.assignment-map-heading):has(.help-popover:popover-open) > .help-trigger {
   background: #eaf5f2;
 }
 
-.staff-role-info span {
+.help-trigger span {
   display: grid;
   place-items: center;
   width: 18px;
@@ -388,7 +388,8 @@ p {
   line-height: 1;
 }
 
-.staff-role-help {
+.help-popover,
+.row-action-popover {
   inset: 72px auto auto 50%;
   transform: translateX(-50%);
   width: min(22rem, calc(100vw - 28px));
@@ -403,7 +404,8 @@ p {
 }
 
 @supports (position-area: block-end) {
-  .staff-role-help {
+  .help-popover,
+  .row-action-popover {
     inset: auto;
     transform: none;
     position-area: block-end span-inline-start;
@@ -412,29 +414,29 @@ p {
   }
 }
 
-.staff-role-help h3 {
+.help-popover h3 {
   margin: 0 0 10px;
   font-size: 1rem;
 }
 
-.staff-role-help dl {
+.help-popover dl {
   margin: 0;
   display: grid;
   gap: 4px;
 }
 
-.staff-role-help dt {
+.help-popover dt {
   font-weight: 650;
 }
 
-.staff-role-help dd {
+.help-popover dd {
   margin: 0 0 8px;
   color: #405853;
   font-size: 0.88rem;
   line-height: 1.6;
 }
 
-.staff-role-help dd:last-child {
+.help-popover dd:last-child {
   margin-block-end: 0;
 }
 
@@ -469,9 +471,30 @@ p {
 }
 
 /* 一括座席設定・発券は対象一覧と状態を同じ行で表示する。 */
-.assignment-summary { display: grid; grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); gap: 10px; }
-.assignment-count { display: grid; gap: 4px; border: 1px solid #dce2d8; padding: 12px 14px; border-radius: 8px; }
-.assignment-count strong { font-size: 1.4rem; }
+/* 集計値はボタンと区別した読み取り専用の横並び表示にする。 */
+.assignment-summary {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  margin: 0;
+  padding-block: 12px;
+  border-block: 1px solid #dce2d8;
+}
+.assignment-count {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  padding-inline: clamp(8px,2vw,20px);
+}
+.assignment-count + .assignment-count { border-inline-start: 1px solid #dce2d8; }
+.assignment-count dt { font-size: .85rem; line-height: 1.4; }
+.assignment-count dd {
+  margin: 0;
+  font-size: 1.7rem;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
 .assignment-table-scroll { overflow-x: auto; }
 .assignment-table { width: 100%; border-collapse: collapse; font-size: .9rem; text-align: left; }
 .assignment-table th, .assignment-table td { padding: 10px; border-bottom: 1px solid #dce2d8; vertical-align: middle; }
@@ -484,15 +507,126 @@ p {
 .assignment-map-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
-  grid-template-areas: "list map";
+  grid-template-areas: "list map" "draft map";
+  grid-template-rows: min-content 1fr;
   align-items: start;
   gap: 16px;
 }
-.assignment-map-layout > .assignment-table-scroll,
-.assignment-map-layout > p { grid-area: list; min-width: 0; }
+.assignment-map-layout.assignment-confirmed-layout { grid-template-areas: "list map"; grid-template-rows: auto; }
+.assignment-customer-column { grid-area: list; min-width: 0; }
+.assignment-draft-list { grid-area: draft; min-width: 0; }
+.assignment-customer-column .assignment-table-scroll,
+.assignment-draft-list .assignment-table-scroll { max-height: min(45vh,420px); overflow: auto; }
+.assignment-customer-column .assignment-table th,
+.assignment-draft-list .assignment-table th { position: sticky; top: 0; z-index: 1; }
 .assignment-seat-map { grid-area: map; min-width: 0; }
-.assignment-map-legend { display: flex; flex-wrap: wrap; gap: 8px; }
-.assignment-legend-item { padding: 4px 8px; border: 1px solid; border-radius: 6px; font-size: .8rem; }
+.assignment-seat-map.stack {
+  grid-template-columns: auto minmax(0,1fr) auto;
+  gap: 10px;
+}
+.assignment-map-heading { display: contents; }
+.assignment-map-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.assignment-map-controls .seat-field { flex: 1 1 150px; }
+.assignment-seat-map > :not(.assignment-map-heading) { grid-column: 1 / -1; }
+.assignment-seat-map .assignment-map-heading > h3 { grid-column: 1; align-self: center; margin: 0; }
+.assignment-map-heading > .help-trigger { grid-column: 3; align-self: center; width: 36px; height: 36px; }
+.assignment-map-heading .help-popover { width: min(28rem, calc(100vw - 28px)); }
+.assignment-seat-map .assignment-map-heading .help-popover h3 { margin: 0 0 12px; }
+.assignment-map-help-content { display: grid; gap: 10px; }
+.assignment-map-help-content p,
+.assignment-map-help-steps { margin: 0; color: #263632; font-size: .9rem; line-height: 1.6; }
+.assignment-map-help-steps ol { margin: 4px 0 0; padding-inline-start: 1.4rem; }
+.assignment-seat-count { white-space: nowrap; text-align: center; }
+.assignment-current-selection {
+  grid-column: 2;
+  position: sticky;
+  top: 12px;
+  z-index: 3;
+  justify-self: end;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #95b8ae;
+  border-radius: 8px;
+  background: #e5f3ee;
+  color: #205b55;
+  box-shadow: 0 2px 7px #205b5520;
+}
+.assignment-selection-multiple {
+  border-color: #b6a2d2;
+  background: #f0e9fa;
+  color: #5b3781;
+  box-shadow: 0 2px 7px #5b378120;
+}
+.assignment-selection-complete { background: #edf6e9; border-color: #a1b995; color: #355c38; }
+.assignment-selection-none {
+  border-color: #dce2d8;
+  background: #f6f7f5;
+  color: #69766b;
+  box-shadow: none;
+}
+.assignment-current-selection span { font-size: .8rem; }
+.assignment-table tr[draggable="true"], .assignment-seat-map .seat-tile[draggable="true"] { cursor: grab; }
+.assignment-table tr[draggable="true"]:active, .assignment-seat-map .seat-tile[draggable="true"]:active { cursor: grabbing; }
+.assignment-table tr[draggable="true"]:active > td,
+.assignment-table tr.assignment-touch-dragging > td { background: #dcece4; }
+.assignment-seat-map .seat-tile.assignment-touch-dragging { box-shadow: inset 0 0 0 3px #477458; }
+.assignment-table tr[draggable="true"], .assignment-seat-map .seat-tile[draggable="true"] {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.assignment-seat-map .seat-tile.assignment-drop-target { box-shadow: inset 0 0 0 3px #477458; background: #dcece4; }
+.assignment-connection-warning { margin: 0; padding: 8px 12px; color: #76500b; background: #fff1cf; border-radius: 6px; }
+.assignment-draft-table td:first-child { width: auto; }
+.assignment-swap-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #dce2d8;
+  border-radius: 10px;
+}
+.assignment-swap-person { font-size: 1.05rem; color: #263632; overflow-wrap: anywhere; }
+.assignment-swap-route {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+  align-items: center;
+  gap: 8px;
+}
+.assignment-swap-seat {
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding: 10px;
+  border-radius: 7px;
+  background: #f2f5f0;
+  color: #263632;
+  overflow-wrap: anywhere;
+}
+.assignment-swap-after { background: #e5f3ee; color: #205b55; }
+.assignment-swap-caption { font-size: .78rem; font-weight: 600; }
+.assignment-swap-section { font-size: .82rem; }
+.assignment-swap-number { font-size: 1.45rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.assignment-swap-arrow {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #edf1ec;
+  color: #205b55;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.assignment-map-legend { display: flex; flex-wrap: wrap; gap: 6px; }
+.assignment-legend-item { padding: 4px 7px; border: 1px solid; border-radius: 6px; font-size: .8rem; white-space: nowrap; }
+@media (max-width: 380px) {
+  .assignment-map-legend { display: grid; grid-template-columns: repeat(2, max-content); }
+}
 .assignment-map-available { background: #fff; color: #164a3b; border-color: #a9c5b6; }
 .assignment-legend-item.assignment-map-confirmed,
 .assignment-seat-map .seat-tile.assignment-map-confirmed { background: #e1edf5; color: #244966; border-color: #729bb8; }
@@ -500,10 +634,32 @@ p {
 .assignment-seat-map .seat-tile.assignment-map-planned { background: #fff1cf; color: #76500b; border-color: #c58c2e; }
 .assignment-legend-item.assignment-map-unavailable,
 .assignment-seat-map .seat-tile.cell-seat.assignment-map-unavailable { background: #eeefed; color: #566059; border-color: #b0b9ae; }
+.assignment-seat-map .seat-tile:not([data-seat-id]) { pointer-events: none; }
 .assignment-seat-map .seat-tile:disabled { opacity: 1; cursor: default; }
-.assignment-seat-map .seat-tile[aria-pressed='true'] { border-color: #205b55; box-shadow: inset 0 0 0 2px #205b55; }
+.assignment-seat-map .seat-tile[aria-pressed='true'] {
+  position: relative;
+  border-color: #205b55;
+  box-shadow: none;
+}
+.assignment-selected-outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.assignment-selected-dash {
+  animation: assignment-selected-dash 1.2s linear infinite;
+}
+@keyframes assignment-selected-dash {
+  to { stroke-dashoffset: -12; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .assignment-selected-dash { animation: none; }
+}
 @media(max-width: 960px) {
-  .assignment-map-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "map" "list"; }
+  .assignment-map-layout.assignment-confirmed-layout { grid-template-areas: "list" "map"; }
+  .assignment-map-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "list" "map" "draft"; grid-template-rows: auto; }
 }
 
 /* 公演準備の情報枠と機能ボタン。 */
@@ -635,14 +791,28 @@ p {
 
 .seat-canvas {
   min-width: 0;
-  max-height: 430px;
-  overflow: auto;
+  height: 430px;
+  box-sizing: border-box;
+  overflow: scroll;
   border: 1px solid #bfd0c7;
   border-radius: 12px;
   background: #edf3eb;
   cursor: grab;
   touch-action: pan-x pan-y;
   user-select: none;
+}
+
+/* 倍率を変更しても移動操作の位置とスクロール用の領域を維持する。 */
+.seat-canvas::-webkit-scrollbar { width: 12px; height: 12px; }
+.seat-canvas::-webkit-scrollbar-track,
+.seat-canvas::-webkit-scrollbar-corner { background: #e0e5e0; }
+.seat-canvas::-webkit-scrollbar-thumb {
+  background: #a4afa8;
+  border: 2px solid #e0e5e0;
+  border-radius: 8px;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .seat-canvas { scrollbar-color: #a4afa8 #e0e5e0; }
 }
 
 .seat-canvas.is-panning,
@@ -1359,5 +1529,36 @@ select:not([multiple], [size]):enabled {
 /* 席設定と席替えを同じ座席表で切り替える。 */
 .assignment-tabs { display: flex; gap: .5rem; flex-wrap: wrap; }
 .assignment-tabs [aria-selected="true"] { border-color: var(--primary, #23764b); background: #e6f4ea; color: #14532d; font-weight: 700; }
-.assignment-row-actions { min-width: 12rem; }
-.assignment-row-actions > * + * { margin-top: .35rem; }
+/* 行の操作はポップオーバーで選択し、一覧の高さを変えない。 */
+/* 割当済み一覧の先頭はチェック欄ではなく氏名なので、名前が読める幅を確保する。 */
+.assignment-confirmed-layout .assignment-table td:first-child { width: auto; min-width: 6em; }
+.assignment-confirmed-layout .assignment-table td:nth-child(3) { width: 1%; white-space: nowrap; }
+.assignment-row-actions { width: 1%; white-space: nowrap; }
+.row-action-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+/* 開いている操作ボタンを示し、メニューとの対応を分かりやすくする。 */
+.row-action-trigger:has(+ .row-action-popover:popover-open) {
+  background: #e5f3ee;
+  border-color: #739e8e;
+  color: #205b55;
+}
+.row-action-arrow { font-size: .8rem; }
+.row-action-trigger:has(+ .row-action-popover:popover-open) .row-action-arrow { transform: rotate(180deg); }
+.row-action-popover {
+  width: min(12rem, calc(100vw - 28px));
+  padding: 6px;
+}
+@supports (position-area: block-end) {
+  .row-action-popover { margin: 1px 0; }
+}
+.row-action-popover:popover-open { display: grid; gap: 4px; }
+.row-action-popover .button { width: 100%; min-height: 40px; text-align: left; padding: 8px 10px; }
+.row-action-popover .button.secondary { border-color: transparent; }
+.row-action-popover .button.secondary:not(:disabled):hover { background: #f2f5f0; }

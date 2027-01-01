@@ -460,6 +460,7 @@ test('DD91-T19・T41 離脱保存と破棄を区別し、別公演には下書�
   await addSection(page, '破棄する区画');
   await page.getByRole('link', { name: '← 公演の準備へ' }).click();
   await page.getByRole('button', { name: '保存せず移動' }).click();
+  await page.getByRole('dialog', { name: '編集内容を破棄しますか？' }).getByRole('button', { name: '破棄して移動' }).click();
   await page.getByRole('link', { name: '← 公演一覧へ' }).click();
   await page.getByRole('link', { name: /冬のピアノリサイタル/ }).click();
   await page.getByRole('link', { name: '会場席の編集' }).click();
@@ -535,6 +536,7 @@ test('DD91-T31 区画ごとのセル設定を保存し、切替の取消しと�
   await page.getByRole('button', { name: '通路に', exact: true }).click();
   await picker.selectOption({ label: '後方席' });
   await page.getByRole('button', { name: '保存せず移動' }).click();
+  await page.getByRole('dialog', { name: '編集内容を破棄しますか？' }).getByRole('button', { name: '破棄して移動' }).click();
   await expect(page.getByRole('heading', { name: '後方席', exact: true })).toBeVisible();
   await picker.selectOption({ label: '前方席' });
   await expect(page.getByRole('button', { name: '1行1列 未', exact: true })).toBeVisible();

@@ -341,26 +341,41 @@ export async function createAuthorizationPort(
     return state;
   };
 
-  /** 本人・端末の認証資格の変更を監視する。 */
-  const watchAuth = (auth: FirebasePrincipals['humanAuth']) => {
-    let initial = true;
+  const boundHumanUid = identity.uid;
+  let lastHumanIdentity = identity;
+  let humanTokenVersion = 0;
 
-    disposers.push(
-      onIdTokenChanged(auth, () => {
-        if (initial) {
-          initial = false;
+  /** 本人・端末の資格が実際に変わった場合に現在認可を失効させる。 */
+  function invalidateIdentity() {
+    identity = null;
+    invalidate('identity');
+  }
 
-          return;
-        }
+  // SDKの通知には同じ本人の通常トークン更新も含まれるため、認可に関係する値で区別する。
+  disposers.push(
+    onIdTokenChanged(principals.humanAuth, (user) => {
+      const version = ++humanTokenVersion;
+      if (!user || user.uid !== boundHumanUid) {
+        invalidateIdentity();
+        return;
+      }
 
-        identity = null;
-        invalidate('identity');
-      }),
-    );
-  };
-
-  watchAuth(principals.humanAuth);
-  watchAuth(principals.deviceAuth);
+      void readHumanIdentity(principals).then((current) => {
+        if (disposed || version !== humanTokenVersion) return;
+        const changed = current.uid !== lastHumanIdentity.uid ||
+          current.provider !== lastHumanIdentity.provider ||
+          current.emailVerified !== lastHumanIdentity.emailVerified ||
+          current.authenticatedAt !== lastHumanIdentity.authenticatedAt;
+        lastHumanIdentity = current;
+        if (changed) invalidateIdentity();
+      }, () => {
+        if (!disposed && version === humanTokenVersion) invalidateIdentity();
+      });
+    }),
+    onIdTokenChanged(principals.deviceAuth, (user) => {
+      if (user?.uid !== deviceUid || !user.isAnonymous) invalidateIdentity();
+    }),
+  );
 
   const metadataWatches = [
     watch(humanDatabase, `${root}/roles/${identity.uid}`),
@@ -403,7 +418,10 @@ export async function createAuthorizationPort(
     identity = null;
     identity = await readHumanIdentity(principals);
     requireValue(
-      (identity.provider === 'password' || identity.emailVerified) && principals.deviceAuth.currentUser?.uid === deviceUid,
+      identity.uid === boundHumanUid &&
+        (identity.provider === 'password' || identity.emailVerified) &&
+        principals.deviceAuth.currentUser?.uid === deviceUid &&
+        principals.deviceAuth.currentUser.isAnonymous,
       'CURRENT_IDENTITY_MISMATCH',
     );
 

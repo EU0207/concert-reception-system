@@ -27,7 +27,7 @@ interface PersonRow {
 
 export interface ManagementSnapshot {
   scope:Scope; commitRevision:number; controlRevision:number; layout:ConfirmedSeatGeneration;
-  rows:(PersonRow & {personId:string;buyerName:string;paid:boolean;issued:boolean;credentialRef:string;currentCycle:number;credentialVersion:number;eligible:boolean})[];
+  rows:(PersonRow & {personId:string;buyerId:string;buyerName:string;customerLabel:string;paid:boolean;issued:boolean;credentialRef:string;currentCycle:number;credentialVersion:number;eligible:boolean})[];
   state:AuthorizationSnapshot['state'];
 }
 export type RevisionKind='moveSeat'|'swapSeats'|'clearSeat'|'renameSeat';
@@ -266,11 +266,18 @@ export function createAssignmentTicketPort(context: {
       const buyerId=links[personId];
       const buyer = buyerId ? buyers[buyerId] : undefined;
       requireValue(isId(personId) && profiles[personId] && buyer && typeof buyer.name === 'string','INCOMPLETE_MANAGEMENT_ROSTER');
-      return { ...row,personId,buyerName:buyer.name,paid:profiles[personId].paid === true,
+      return { ...row,personId,buyerId:buyerId!,buyerName:buyer.name,customerLabel:buyer.name,paid:profiles[personId].paid === true,
         issued: Boolean(reception['i-'+personId]?.credentialRef),
         credentialRef:reception['i-'+personId]?.credentialRef??'',eligible:reception['i-'+personId]?.eligible??false,
         currentCycle:reception['i-'+personId]?.currentCycle??0,credentialVersion:reception['i-'+personId]?.credentialVersion??0 };
     }).sort((a,b)=>a.rosterOrder-b.rosterOrder);
+    // 購入者の既存正本から来場者の連番を導出する。追加の連席状態は保存しない。
+    const counts=new Map<string,number>(),ordinals=new Map<string,number>();
+    for(const row of rows)counts.set(row.buyerId,(counts.get(row.buyerId)??0)+1);
+    for(const row of rows){
+      const ordinal=(ordinals.get(row.buyerId)??0)+1;ordinals.set(row.buyerId,ordinal);
+      if((counts.get(row.buyerId)??0)>1)row.customerLabel=row.buyerName+ordinal;
+    }
     const result = { scope:context.scope,commitRevision:revision,controlRevision:control,layout,rows,state:snapshot.state };
     managementCache = result;
     draftAccess=access;
