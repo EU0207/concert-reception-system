@@ -527,6 +527,18 @@ p {
 .assignment-map-heading { display: contents; }
 .assignment-map-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 .assignment-map-controls .seat-field { flex: 1 1 150px; }
+.assignment-seat-map .assignment-emergency-seat { position: relative; }
+.assignment-seat-map .assignment-emergency-seat::after {
+  content: ''; position: absolute; top: 4px; right: 4px;
+  width: 8px; height: 8px; border-radius: 50%; background: #a65b14;
+  border: 1px solid white; pointer-events: none;
+}
+.assignment-emergency-details {
+  padding: 8px 12px; border: 1px solid #d9ad70; border-radius: 8px;
+  background: #fff5e6; color: #79480e; overflow-wrap: anywhere;
+}
+.assignment-emergency-details p { margin: 4px 0 0; }
+.assignment-emergency-details[hidden] { display: none; }
 .assignment-seat-map > :not(.assignment-map-heading) { grid-column: 1 / -1; }
 .assignment-seat-map .assignment-map-heading > h3 { grid-column: 1; align-self: center; margin: 0; }
 .assignment-map-heading > .help-trigger { grid-column: 3; align-self: center; width: 36px; height: 36px; }
