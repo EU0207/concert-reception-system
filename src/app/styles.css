@@ -1543,10 +1543,20 @@ select:not([multiple], [size]):enabled {
   padding: 6px 10px;
   white-space: nowrap;
 }
+/* 開いている操作ボタンを示し、メニューとの対応を分かりやすくする。 */
+.row-action-trigger:has(+ .row-action-popover:popover-open) {
+  background: #e5f3ee;
+  border-color: #739e8e;
+  color: #205b55;
+}
 .row-action-arrow { font-size: .8rem; }
+.row-action-trigger:has(+ .row-action-popover:popover-open) .row-action-arrow { transform: rotate(180deg); }
 .row-action-popover {
   width: min(12rem, calc(100vw - 28px));
   padding: 6px;
+}
+@supports (position-area: block-end) {
+  .row-action-popover { margin: 1px 0; }
 }
 .row-action-popover:popover-open { display: grid; gap: 4px; }
 .row-action-popover .button { width: 100%; min-height: 40px; text-align: left; padding: 8px 10px; }
